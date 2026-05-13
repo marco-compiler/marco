@@ -22,6 +22,7 @@
 #include "marco/Dialect/BaseModelica/Transforms/FunctionMangling.h"
 #include "marco/Dialect/BaseModelica/Transforms/FunctionScalarization.h"
 #include "marco/Dialect/BaseModelica/Transforms/FunctionUnwrap.h"
+#include "marco/Dialect/BaseModelica/Transforms/GenerateFMUXML.h"
 #include "marco/Dialect/BaseModelica/Transforms/IDA.h"
 #include "marco/Dialect/BaseModelica/Transforms/InitialConditionsSolving.h"
 #include "marco/Dialect/BaseModelica/Transforms/InliningAttributeInsertion.h"

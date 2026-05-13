@@ -962,6 +962,18 @@ void CodeGenAction::buildMLIRModelSolvingPipeline(mlir::PassManager &pm) {
   // substitutions.
   pm.addPass(mlir::createCanonicalizerPass());
 
+  // emit fmu xml
+  if (ci.getFrontendOptions().fmu) {
+    if(!ci.getFrontendOptions().fmuXmlPath.empty()){
+      std::unique_ptr<llvm::raw_ostream> xmlFile = ci.createOutputFile(ci.getFrontendOptions().fmuXmlPath, false);
+      pm.addPass(mlir::bmodelica::createGenerateFMUXMLPass(std::move(xmlFile)
+        ));
+    }else {
+      pm.addPass(mlir::bmodelica::createGenerateFMUXMLPass());
+    }
+    
+  }
+
   if (ci.getCodeGenOptions().singleValuedInductionElimination) {
     pm.addPass(mlir::bmodelica::createSingleValuedInductionEliminationPass());
   }

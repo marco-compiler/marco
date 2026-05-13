@@ -647,6 +647,26 @@ def IDAPass : Pass<"ida", "mlir::ModuleOp">
 }
 
 //===---------------------------------------------------------------------===//
+// FMI3
+//===---------------------------------------------------------------------===//
+
+def GenerateFMUXMLPass
+    : Pass<"generate-fmu-xml", "mlir::ModuleOp">
+{
+    let summary = "Generate the FMU's modelDescription.xml file";
+
+    let description = [{
+        Generate the FMU's modelDescription.xml file.
+    }];
+
+    let dependentDialects = [
+        "mlir::bmodelica::BaseModelicaDialect"
+    ];
+
+    let constructor = "mlir::bmodelica::createGenerateFMUXMLPass()";
+}
+
+//===---------------------------------------------------------------------===//
 // Lowering
 //===---------------------------------------------------------------------===//
 

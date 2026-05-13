@@ -74,6 +74,11 @@ struct FrontendOptions {
   // Emit the IR needed for the verification of the simulation data.
   std::string verificationModelPath = "";
 
+  // FMU options
+  bool fmu = false;
+  int fmiVersion = 0;
+  std::string fmuXmlPath = "";
+
   bool shouldPrintIR() const;
 };
 } // namespace marco::frontend

@@ -427,6 +427,10 @@ static void parseFrontendArgs(marco::frontend::FrontendOptions &options,
       options.programAction = EmitObject;
       break;
 
+    // TODO: fmu programAction
+    case options::OPT_fmu:
+      options.programAction = EmitLLVMBitcode;
+      break;
     default: {
       llvm_unreachable("Invalid option in group!");
     }
@@ -494,6 +498,22 @@ static void parseFrontendArgs(marco::frontend::FrontendOptions &options,
           args.getLastArg(options::OPT_variable_filter)) {
     options.variableFilter = arg->getValue();
   }
+
+  // FMU options
+  options.fmu = args.hasArg(options::OPT_fmu);
+
+  if (const llvm::opt::Arg *arg = args.getLastArg(options::OPT_fmi_version)) {
+    llvm::StringRef value = arg->getValue();
+    value.getAsInteger(0, options.fmiVersion);
+    llvm::outs() << "fmi-version = " << options.fmiVersion << "\n";
+  }
+  
+  if (const llvm::opt::Arg *arg = args.getLastArg(options::OPT_fmu_xml_path)) {
+    llvm::StringRef value = arg->getValue();
+    options.fmuXmlPath = value.str();
+    llvm::outs() << "fmu-xml-path = " << options.fmuXmlPath << "\nfmu-option = " << options.fmu << "\n";   
+  }
+
 }
 
 static void parseCodegenArgs(marco::frontend::CodegenOptions &options,
