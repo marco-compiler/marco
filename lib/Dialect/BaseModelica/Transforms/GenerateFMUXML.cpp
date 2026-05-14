@@ -3,6 +3,12 @@
 #include "marco/Dialect/BaseModelica/Transforms/GenerateFMUXML.h"
 #include "marco/Dialect/BaseModelica/IR/Dialect.h"
 #include "llvm/Support/Debug.h"
+#include "llvm/Support/Chrono.h"
+#include "llvm/Support/FormatVariadic.h"
+#include "llvm/ADT/TypeSwitch.h"
+
+#include <random>
+
 
 namespace mlir::bmodelica {
 #define GEN_PASS_DEF_GENERATEFMUXMLPASS
@@ -20,29 +26,77 @@ public:
   void addHeader(){
     os << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n";
   }
-  
-  void addInlineTag(llvm::StringRef tagName, std::initializer_list<std::pair<llvm::StringRef, llvm::StringRef>> attrs){
-    os << "<" << tagName;
+
+  void printAttrs(std::initializer_list<std::pair<llvm::StringRef, std::string>> attrs){
     for(auto attr : attrs){
-      os << " " << attr.first << "=" << attr.second;
+      if(!attr.second.empty()){
+        os << " " << attr.first << "=\"" << attr.second << "\"";
+      } 
     }
+  }
+
+  void openTag(llvm::StringRef tagName, std::initializer_list<std::pair<llvm::StringRef, std::string>> attrs, int level) {
+    os.indent(level*2);
+    os << "<" << tagName;
+    printAttrs(attrs);
+    os << ">\n";
+  }
+
+  void closeTag(llvm::StringRef tagName, int level) {
+    os.indent(level*2);
+    os << "</" << tagName << ">\n";
+  }
+  
+  void addInlineTag(llvm::StringRef tagName, std::initializer_list<std::pair<llvm::StringRef, std::string>> attrs){
+    os << "<" << tagName;
+    printAttrs(attrs);
     os << "/>\n";    
   }
 
-  void addTag(llvm::StringRef tagName, std::initializer_list<std::pair<llvm::StringRef, llvm::StringRef>> attrs, 
-  std::initializer_list<std::pair<llvm::StringRef, std::initializer_list<std::pair<llvm::StringRef, llvm::StringRef>>>>children){
-    os << "<" << tagName;
-    for(auto attr : attrs){
-      os << " " << attr.first << "=" << attr.second;
+  void addTag(llvm::StringRef tagName, std::initializer_list<std::pair<llvm::StringRef, std::string>> attrs, 
+  std::initializer_list<std::pair<llvm::StringRef, std::initializer_list<std::pair<llvm::StringRef, std::string>>>>children,
+  int level
+  ){
+    os.indent(level*2);
+    if(!children.size()){
+      addInlineTag(tagName, attrs);
+    }else{
+      os << "<" << tagName;
+      printAttrs(attrs);
+      os << ">\n";
+      for(auto child : children){
+        os.indent((level+1)*2);
+        addInlineTag(child.first, child.second);
+      }
+      os.indent(level*2);
+      os << "</" << tagName << ">\n";
     }
-    os << ">\n";
-    for(auto child : children){
-      os << "  ";
-      addInlineTag(child.first, child.second);
-    }
-    os << "<" << tagName << ">\n";
   }
 
+  // TODO InstanceToken must be stored for FMI
+  llvm::StringRef generateInstanceToken(llvm::StringRef modelName){
+    
+    std::mt19937 localGen(llvm::hash_value(modelName));
+    llvm::SmallString<36> token;
+    std::uniform_int_distribution<> hexDist(0, 15);
+    for(int i = 0; i<36; i++){
+      if(i == 8 || i == 13 || i == 18 || i == 23){
+        token.push_back('-');
+      }else{
+        int offset = hexDist(localGen);
+        token.push_back(offset<10? ('0'+offset) : ('a'+offset-10));
+      }
+    }
+    llvm::SmallString<38> result;
+    ("{"+token+"}").toStringRef(result);
+    return result;
+  }
+
+  std::string getTime(){
+    llvm::sys::TimePoint<> time = std::chrono::system_clock::now();
+    std::string date = llvm::formatv("{0:%Y-%m-%dT%H:%M:%SZ}", time).str();
+    return date;
+  }
 };
 }
 
@@ -62,7 +116,9 @@ private:
   mlir::LogicalResult processModelOp(ModelOp modelOp);
   void emitXML(ModelOp modelOp);
   int64_t getScalarEquationsCount(llvm::ArrayRef<EquationInstanceOp> equations);
-
+  std::string getType(VariableOp var);
+  std::string getVariability(VariableOp var);
+  std::string getCausality(VariableOp var);
 };
 } // namespace
 
@@ -103,6 +159,7 @@ void GenerateFMUXMLPass::emitXML(ModelOp modelOp) {
   modelOp.collectMainEquations(dynamicEquations);
   for(auto var : vars){
     llvm::errs() << var.getName() << " " << var.getSymName() << "\n";
+    llvm::errs() << var.getDimensionsConstraints() << " " << var.getType() << "\n";
   }
 
   int64_t numOfScalarInitialEquations =
@@ -116,7 +173,34 @@ void GenerateFMUXMLPass::emitXML(ModelOp modelOp) {
 
   XmlBuilder xml(ostream? *ostream : llvm::outs());
   xml.addHeader();
-  xml.addInlineTag("fmiModelDescription", {{"fmiVersion", "3"}, {"modelName", modelOp.getName()}});
+  // open the main tag
+  xml.openTag("fmiModelDescription", 
+    //attrs
+    {{"fmiVersion", "3"}, {"modelName", modelOp.getName().str()}, 
+    {"instanceToken", xml.generateInstanceToken(modelOp.getName()).str()}, 
+    {"generationTool", "MARCO"}, {"generationDateAndTime", xml.getTime()},
+    {"variableNamingConvention", "structured"}}, 
+    //tag level
+    0);  
+  // add <CoSimulation>
+  xml.addTag("CoSimulation", 
+    {{"modelIdentifier", modelOp.getSymName().str()}, 
+    {"canHandleVariableCommunicationStepSize", "true"}
+    }, {}, 1);
+  // open <ModelVariables>
+  xml.openTag("ModelVariables", {}, 1);
+
+  // TODO must be stored for reference in FMI
+  int id = 0;
+  for(auto var : vars){
+    xml.addTag(getType(var), {
+      {"name", var.getSymName().str()}, {"valueReference", std::to_string(id++)},
+      {"variability", getVariability(var)}, {"causality", getCausality(var)} 
+    }, {}, 2);
+  }
+  xml.closeTag("ModelVariables", 1); 
+  // close
+  xml.closeTag("fmiModelDescription", 0);
 }
 
 int64_t GenerateFMUXMLPass::getScalarEquationsCount(
@@ -138,8 +222,37 @@ int64_t GenerateFMUXMLPass::getScalarEquationsCount(
   return result;
 }
 
+std::string GenerateFMUXMLPass::getType(VariableOp var){
+  return llvm::TypeSwitch<mlir::Type, std::string>(
+      var.getVariableType().getElementType()
+    ).Case<RealType>([](auto t){return "Float64";})
+    .Case<IntegerType>([](auto t){return "Int32";})
+    .Case<BooleanType>([](auto t){return "Boolean";})
+    .Default([](auto t){return "Else";});
+}
 
+std::string GenerateFMUXMLPass::getVariability(VariableOp var){
+  if(var.isConstant()){
+      return "constant";
+    }else if(var.isDiscrete()){
+      return "discrete";
+    }else{
+      return "";
+    }
+}
 
+std::string GenerateFMUXMLPass::getCausality(VariableOp var){
+  if(var.isParameter()){
+      return "parameter";
+    }
+    if(var.isInput()){
+      return "input";
+    }
+    if(var.isOutput()){
+      return "output";
+    }
+    return "";
+}
 
 namespace mlir::bmodelica {
 
