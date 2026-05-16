@@ -27,7 +27,7 @@ public:
     os << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n";
   }
 
-  void printAttrs(std::initializer_list<std::pair<llvm::StringRef, std::string>> attrs){
+  void printAttrs(llvm::SmallVector<std::pair<llvm::StringRef, std::string>> attrs){
     for(auto attr : attrs){
       if(!attr.second.empty()){
         os << " " << attr.first << "=\"" << attr.second << "\"";
@@ -35,7 +35,7 @@ public:
     }
   }
 
-  void openTag(llvm::StringRef tagName, std::initializer_list<std::pair<llvm::StringRef, std::string>> attrs, int level) {
+  void openTag(llvm::StringRef tagName, llvm::SmallVector<std::pair<llvm::StringRef, std::string>> attrs, int level) {
     os.indent(level*2);
     os << "<" << tagName;
     printAttrs(attrs);
@@ -47,14 +47,14 @@ public:
     os << "</" << tagName << ">\n";
   }
   
-  void addInlineTag(llvm::StringRef tagName, std::initializer_list<std::pair<llvm::StringRef, std::string>> attrs){
+  void addInlineTag(llvm::StringRef tagName, llvm::SmallVector<std::pair<llvm::StringRef, std::string>> attrs){
     os << "<" << tagName;
     printAttrs(attrs);
     os << "/>\n";    
   }
 
-  void addTag(llvm::StringRef tagName, std::initializer_list<std::pair<llvm::StringRef, std::string>> attrs, 
-  std::initializer_list<std::pair<llvm::StringRef, std::initializer_list<std::pair<llvm::StringRef, std::string>>>>children,
+  void addTag(llvm::StringRef tagName, llvm::SmallVector<std::pair<llvm::StringRef, std::string>> attrs, 
+  llvm::SmallVector<std::pair<llvm::StringRef, llvm::SmallVector<std::pair<llvm::StringRef, std::string>>>>children,
   int level
   ){
     os.indent(level*2);
@@ -123,6 +123,7 @@ private:
   std::string getCausality(VariableOp var);
   std::string getVariability(VariableOp var);
   std::string getStartValue(VariableOp var);
+  llvm::SmallVector<std::pair<llvm::StringRef, llvm::SmallVector<std::pair<llvm::StringRef, std::string>>>> getDimensions(VariableOp var);
 };
 } // namespace
 
@@ -212,7 +213,7 @@ void GenerateFMUXMLPass::emitXML(ModelOp modelOp) {
       {"name", var.getSymName().str()}, {"valueReference", std::to_string(id++)},
       {"causality", getCausality(var)}, {"variability", getVariability(var)},
       {"start", getStartValue(var)} 
-    }, {}, 2);
+    }, {getDimensions(var)}, 2);
   }
   xml.closeTag("ModelVariables", 1); 
   // close
@@ -245,7 +246,9 @@ std::string GenerateFMUXMLPass::getType(VariableOp var){
     ).Case<RealType>([](auto t){return "Float64";})
     .Case<IntegerType>([](auto t){return "Int32";})
     .Case<BooleanType>([](auto t){return "Boolean";})
-    .Default([](auto t){return "Else";});
+    .Default([&](auto t){ 
+      var.getVariableType().getElementType().dump(); 
+      return "Else";});
 }
 
 std::string GenerateFMUXMLPass::getCausality(VariableOp var){
@@ -298,7 +301,31 @@ std::string GenerateFMUXMLPass::getStartValue(VariableOp var){
               auto value = mlir::dyn_cast<BooleanAttr>(valueAttr).getValue();
               return value? "true":"false";
             })
-          .Default([](auto t){
+          .Case<mlir::TensorType>([&](auto t){
+              std::string result = "";
+              if(auto valuesAttr = mlir::dyn_cast<DenseRealElementsAttr>(valueAttr)){
+                for(auto v : valuesAttr.getValues()){
+                  result.append(llvm::formatv(" {0}", v.convertToDouble()).str());
+                }
+                result = result.substr(1);
+              }
+              if(auto valuesAttr = mlir::dyn_cast<DenseIntegerElementsAttr>(valueAttr)){
+                for(auto v : valuesAttr.getValues()){
+                  result.append(llvm::formatv(" {0}", v).str());
+                }
+                result = result.substr(1);
+              }
+              if(auto valuesAttr = mlir::dyn_cast<DenseBooleanElementsAttr>(valueAttr)){
+                for(auto v : valuesAttr.getValues()){
+                  result.append(llvm::formatv(" {0}", v?"true":"false").str());
+                }
+                result = result.substr(1);
+              }
+              
+              return result;
+            })
+          .Default([&](auto t){
+              valueAttr.getType().dump();
               return "";
             });
       }
@@ -306,6 +333,16 @@ std::string GenerateFMUXMLPass::getStartValue(VariableOp var){
   }
   return "";
 }
+
+llvm::SmallVector<std::pair<llvm::StringRef, llvm::SmallVector<std::pair<llvm::StringRef, std::string>>>> GenerateFMUXMLPass::getDimensions(VariableOp var){
+  llvm::SmallVector<std::pair<llvm::StringRef, llvm::SmallVector<std::pair<llvm::StringRef, std::string>>>> dimensions; 
+  
+  for(auto v : var.getVariableType().getShape()){
+    dimensions.push_back({"Dimension", {{"start", std::to_string(v)}}});
+  }
+  return dimensions;
+}
+
 
 namespace mlir::bmodelica {
 
