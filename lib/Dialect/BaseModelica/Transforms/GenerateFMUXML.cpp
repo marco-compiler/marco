@@ -104,6 +104,8 @@ namespace {
 class GenerateFMUXMLPass
     : public mlir::bmodelica::impl::GenerateFMUXMLPassBase<GenerateFMUXMLPass> {
       std::shared_ptr<llvm::raw_ostream> ostream;
+      llvm::StringMap<StartOp> startOps;
+      
 public:
   using GenerateFMUXMLPassBase<GenerateFMUXMLPass>::GenerateFMUXMLPassBase; 
   GenerateFMUXMLPass() {}
@@ -114,11 +116,13 @@ public:
 
 private:
   mlir::LogicalResult processModelOp(ModelOp modelOp);
+  void generateStartMap(ModelOp modelOp);
   void emitXML(ModelOp modelOp);
   int64_t getScalarEquationsCount(llvm::ArrayRef<EquationInstanceOp> equations);
   std::string getType(VariableOp var);
-  std::string getVariability(VariableOp var);
   std::string getCausality(VariableOp var);
+  std::string getVariability(VariableOp var);
+  std::string getStartValue(VariableOp var);
 };
 } // namespace
 
@@ -138,10 +142,18 @@ void GenerateFMUXMLPass::runOnOperation() {
 }
 
 mlir::LogicalResult GenerateFMUXMLPass::processModelOp(ModelOp modelOp) {
+  generateStartMap(modelOp);
   emitXML(modelOp);   
   return mlir::success();        
 }
-                                                
+        
+void GenerateFMUXMLPass::generateStartMap(ModelOp modelOp) {
+  for (StartOp startOp : modelOp.getOps<StartOp>()) {
+    assert(startOp.getVariable().getNestedReferences().empty());
+    startOps[startOp.getVariable().getRootReference()] = startOp;
+  }
+}
+
 
 void GenerateFMUXMLPass::emitXML(ModelOp modelOp) {
 
@@ -157,9 +169,12 @@ void GenerateFMUXMLPass::emitXML(ModelOp modelOp) {
   modelOp.collectVariables(vars);
   modelOp.collectInitialEquations(initialEquations);
   modelOp.collectMainEquations(dynamicEquations);
-  for(auto var : vars){
-    llvm::errs() << var.getName() << " " << var.getSymName() << "\n";
-    llvm::errs() << var.getDimensionsConstraints() << " " << var.getType() << "\n";
+  for(auto eq : initialEquations){
+    eq.dump();
+    llvm::errs() << eq.getMatch().name << "\n"; // << var.getSymName() << "\n";
+    //llvm::errs() << "\n";
+     
+    // llvm::errs() << var.getDimensionsConstraints() << " " << var.getType() << "\n";
   }
 
   int64_t numOfScalarInitialEquations =
@@ -195,7 +210,8 @@ void GenerateFMUXMLPass::emitXML(ModelOp modelOp) {
   for(auto var : vars){
     xml.addTag(getType(var), {
       {"name", var.getSymName().str()}, {"valueReference", std::to_string(id++)},
-      {"variability", getVariability(var)}, {"causality", getCausality(var)} 
+      {"causality", getCausality(var)}, {"variability", getVariability(var)},
+      {"start", getStartValue(var)} 
     }, {}, 2);
   }
   xml.closeTag("ModelVariables", 1); 
@@ -222,6 +238,7 @@ int64_t GenerateFMUXMLPass::getScalarEquationsCount(
   return result;
 }
 
+
 std::string GenerateFMUXMLPass::getType(VariableOp var){
   return llvm::TypeSwitch<mlir::Type, std::string>(
       var.getVariableType().getElementType()
@@ -229,16 +246,6 @@ std::string GenerateFMUXMLPass::getType(VariableOp var){
     .Case<IntegerType>([](auto t){return "Int32";})
     .Case<BooleanType>([](auto t){return "Boolean";})
     .Default([](auto t){return "Else";});
-}
-
-std::string GenerateFMUXMLPass::getVariability(VariableOp var){
-  if(var.isConstant()){
-      return "constant";
-    }else if(var.isDiscrete()){
-      return "discrete";
-    }else{
-      return "";
-    }
 }
 
 std::string GenerateFMUXMLPass::getCausality(VariableOp var){
@@ -252,6 +259,52 @@ std::string GenerateFMUXMLPass::getCausality(VariableOp var){
       return "output";
     }
     return "";
+}
+
+std::string GenerateFMUXMLPass::getVariability(VariableOp var){
+  if(var.isConstant()){
+      return "constant";
+    }else if(var.isDiscrete()){
+      return "discrete";
+    }else{
+      if(auto startOp = startOps[var.getSymName()]){
+        if(startOp.getFixed()){
+          return "fixed";
+        }
+      }
+      return "";
+    }
+}
+
+std::string GenerateFMUXMLPass::getStartValue(VariableOp var){
+  if(auto startOp = startOps[var.getSymName()]){
+    if(!startOp.getImplicit()){
+      mlir::Block &block = startOp.getBodyRegion().front();
+      // check first Operand of the last YieldOp (if ConstantOp OK)
+      auto op = mlir::dyn_cast<YieldOp>(block.getTerminator());
+      // add start attr only if constant type
+      if(auto c = op.getOperand(0).getDefiningOp<ConstantOp>()){ 
+        auto valueAttr = c.getValue();
+        return llvm::TypeSwitch<mlir::Type, std::string>(valueAttr.getType())
+          .Case<RealType>([&](auto t){
+              auto value = mlir::dyn_cast<RealAttr>(valueAttr).getValue();
+              return llvm::formatv("{0}", value.convertToDouble()).str();
+            })
+          .Case<IntegerType>([&](auto t){
+              auto value = mlir::dyn_cast<IntegerAttr>(valueAttr).getValue();
+              return std::to_string(value.getSExtValue());
+            })
+          .Case<BooleanType>([&](auto t){
+              auto value = mlir::dyn_cast<BooleanAttr>(valueAttr).getValue();
+              return value? "true":"false";
+            })
+          .Default([](auto t){
+              return "";
+            });
+      }
+    }
+  }
+  return "";
 }
 
 namespace mlir::bmodelica {
