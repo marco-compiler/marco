@@ -19,20 +19,38 @@ namespace mlir::bmodelica {
 using namespace ::mlir::bmodelica;
 
 namespace{
+
+struct FMUVariable{
+  unsigned valueReference;
+  std::string type;
+  llvm::StringRef derived;
+  std::string causality;
+  std::string variability;
+  llvm::SmallVector<std::string> dependencies; 
+  llvm::SmallVector<unsigned> initialDep;
+  llvm::SmallVector<unsigned> dynamicDep;
+  llvm::SmallVector<unsigned> dimensions;
+  llvm::SmallVector<std::variant<bool, int64_t, double>> startValue;
+};
 // store info for FMI
 struct FMUInfo {
+  std::string modelName;
   std::string instanceToken;
-  llvm::StringMap<int> valueReferences;
-  llvm::StringMap<llvm::StringRef> derivatives;
+  llvm::StringMap<FMUVariable> variables;
+  //llvm::StringMap<int> valueReferences;
+  //llvm::StringMap<std::string> type;
+  //llvm::StringMap<llvm::StringRef> derivatives;
   llvm::SmallVector<std::string> outputs;
   llvm::SmallVector<std::string> unknowns;
-  llvm::StringMap<llvm::SmallVector<std::string>> dependencies;
+  //llvm::StringMap<llvm::SmallVector<std::string>> dependencies;
 };
 }
 
 namespace {
 class XmlBuilder {
   llvm::raw_ostream &os;
+  unsigned level=0;
+  llvm::SmallVector<llvm::StringRef> openTags;
 public:
   XmlBuilder(llvm::raw_ostream &os) : os(os){}
 
@@ -40,42 +58,105 @@ public:
     os << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n";
   }
 
-  void printAttrs(llvm::SmallVector<std::pair<llvm::StringRef, std::string>> attrs){
-    for(auto attr : attrs){
-      if(!attr.second.empty()){
-        os << " " << attr.first << "=\"" << attr.second << "\"";
-      } 
+  template <typename T>
+  void printAttr(llvm::StringRef attrName, T& attrValue){
+    if(!llvm::formatv("{0}", attrValue).str().empty()){
+      os << " " << attrName << "=\"" << attrValue << "\"";
     }
   }
 
-  void openTag(llvm::StringRef tagName, llvm::SmallVector<std::pair<llvm::StringRef, std::string>> attrs, int level) {
-    os.indent(level*2);
-    os << "<" << tagName;
-    printAttrs(attrs);
-    os << ">\n";
+  template <typename T>
+  void printAttrVec(llvm::StringRef attrName, llvm::SmallVector<T> attrValues){
+    if(!attrValues.empty()){
+        os << " " << attrName << "=\"";
+        unsigned i = 0;
+        for(auto value : attrValues){
+          os << value;
+          if(++i == attrValues.size()){
+            os << "\"";
+          }else{
+            os << " ";
+          }
+        }
+    }
   }
 
-  void closeTag(llvm::StringRef tagName, int level) {
-    os.indent(level*2);
-    os << "</" << tagName << ">\n";
+  void printAttrVariant(llvm::StringRef attrName, llvm::SmallVector<std::variant<bool, int64_t, double>> attrValues){
+    if(!attrValues.empty()){
+      os << " " << attrName << "=\"";
+      unsigned i = 0;
+      for(auto value: attrValues){
+        std::visit([&](auto&& arg) {
+          os << llvm::formatv("{0}", arg);
+        }, value);
+        if(++i == attrValues.size()){
+            os << "\"";
+          }else{
+            os << " ";
+        }
+      }
+    }
+  }
+
+  template<typename T = std::string>
+  void printAttrs(llvm::SmallVector<std::pair<llvm::StringRef, T>> attrs){
+    for(auto attr : attrs){
+       printAttr(attr.first, attr.second);
+    }
+  }
+
+  template<typename T = std::string>
+  void openTag(llvm::StringRef tagName, llvm::SmallVector<std::pair<llvm::StringRef, T>> attrs, bool end = true) {
+    os.indent(level++*2);
+    os << "<" << tagName;
+    printAttrs(attrs);
+
+    if(end){
+      os << ">\n";
+      openTags.push_back(tagName);
+    }else{
+      openTags.push_back(tagName);
+      openTags.push_back(">");
+    }
+  }
+
+  void closeTag(bool inlineTag=false, bool all=false) {
+    if(!openTags.empty()){
+      if(openTags.back()==">"){
+        if(inlineTag){
+          os << "/";
+          openTags.pop_back(); // extra pop for tag name stored at addTag timeù
+          level--;
+        }
+        os << ">\n";
+        openTags.pop_back(); 
+      }else{
+        os.indent(--level*2);
+        os << "</" << openTags.back() << ">\n";
+        openTags.pop_back();
+      }
+      if(all){
+        closeTag(false, true);
+      }
+    }
   }
   
-  void addInlineTag(llvm::StringRef tagName, llvm::SmallVector<std::pair<llvm::StringRef, std::string>> attrs){
+  template<typename T = std::string>
+  void addInlineTag(llvm::StringRef tagName, llvm::SmallVector<std::pair<llvm::StringRef, T>> attrs){
     os << "<" << tagName;
     printAttrs(attrs);
     os << "/>\n";    
   }
 
-  void addTag(llvm::StringRef tagName, llvm::SmallVector<std::pair<llvm::StringRef, std::string>> attrs, 
-  llvm::SmallVector<std::pair<llvm::StringRef, llvm::SmallVector<std::pair<llvm::StringRef, std::string>>>>children,
-  int level
-  ){
+  template<typename T = std::string>
+  void addTag(llvm::StringRef tagName, llvm::SmallVector<std::pair<llvm::StringRef, T>> attrs, 
+  llvm::SmallVector<std::pair<llvm::StringRef, llvm::SmallVector<std::pair<llvm::StringRef, std::string>>>>children = {}){
     os.indent(level*2);
     if(!children.size()){
       addInlineTag(tagName, attrs);
     }else{
       os << "<" << tagName;
-      printAttrs(attrs);
+      printAttrs<T>(attrs);
       os << ">\n";
       for(auto child : children){
         os.indent((level+1)*2);
@@ -84,12 +165,82 @@ public:
       os.indent(level*2);
       os << "</" << tagName << ">\n";
     }
+      
   }
 
   std::string getTime(){
     llvm::sys::TimePoint<> time = std::chrono::system_clock::now();
     std::string date = llvm::formatv("{0:%Y-%m-%dT%H:%M:%SZ}", time).str();
     return date;
+  }
+
+  void addModelDescriptionSection(FMUInfo info){
+    openTag("fmiModelDescription", 
+    //attrs
+    {{"fmiVersion", "3"}, {"modelName", info.modelName}, 
+    {"instanceToken", info.instanceToken}, 
+    {"generationTool", "MARCO"}, {"generationDateAndTime", getTime()},
+    {"variableNamingConvention", "structured"}});
+  }
+
+  void addCosimulationSection(FMUInfo info){
+    addTag("CoSimulation",
+    // CoSimulation attrs 
+    {{"modelIdentifier", info.modelName}, 
+    {"canHandleVariableCommunicationStepSize", "true"}
+    }, {});
+  }
+
+  void addModelVariablesSection(FMUInfo info){
+    openTag("ModelVariables", {});
+    for(auto var : info.variables.keys()){
+      FMUVariable variable = info.variables[var];
+    
+      openTag(variable.type, {{"name", var.str()}}, false);
+      printAttr("valueReference", variable.valueReference);
+      printAttrs({{"causality", variable.causality}, {"variability", variable.variability}});
+      printAttrVariant("start", variable.startValue);
+      if(!variable.derived.empty()){
+        printAttr("derivative", info.variables[variable.derived].valueReference);
+      }
+      closeTag(variable.dimensions.size()==0);
+      for(auto dim : variable.dimensions){
+        addTag<unsigned>("Dimension", {{"start", dim}});
+      }
+      if(variable.dimensions.size()>0){
+        closeTag();
+      }
+    }
+    closeTag();
+  }
+
+  void addModelStructureSection(FMUInfo info){
+    // open <ModelStructure>
+    openTag("ModelStructure", {});
+    for(auto output : info.outputs){
+      addTag<unsigned>("Output", {{"valueReference", info.variables[output].valueReference}}, {});
+    }
+    for(auto var : info.variables.keys()){
+      FMUVariable variable = info.variables[var];
+      if(!variable.derived.empty()){
+        openTag<unsigned>("ContinuousStateDerivative", {
+          {"valueReference", variable.valueReference}}, false);
+        printAttrVec("dependencies", variable.dynamicDep);
+        llvm::SmallVector<std::string> depKinds(variable.dynamicDep.size(), "dependent");
+        printAttrVec("dependenciesKind", depKinds);
+        closeTag(true);
+      }
+    }
+    for(auto unknown : info.unknowns){
+      FMUVariable variable = info.variables[unknown];
+      openTag<unsigned>("InitialUnknown", {
+        {"valueReference", variable.valueReference}}, false);
+      printAttrVec("dependencies", variable.initialDep);
+      llvm::SmallVector<std::string> depKinds(variable.initialDep.size(), "dependent");
+      printAttrVec("dependenciesKind", depKinds);
+      closeTag(true);
+    }
+    closeTag();
   }
 };
 }
@@ -115,14 +266,16 @@ private:
   void generateFMUInfo(ModelOp modelOp); // TODO InstanceToken must be stored for FMI
   std::string generateInstanceToken(llvm::StringRef modelName);
   void generateDependenciesMap(ModelOp modelOp);
+  void generateDynamicDependencies (ModelOp modelOp);
 
-  void emitXML(ModelOp modelOp);
+  void emitXML();
   std::string getType(VariableOp var);
   std::string getCausality(VariableOp var);
   std::string getVariability(VariableOp var);
-  std::string getStartValue(VariableOp var);
-  llvm::SmallVector<std::pair<llvm::StringRef, llvm::SmallVector<std::pair<llvm::StringRef, std::string>>>> getDimensions(VariableOp var);
-  llvm::SmallVector<unsigned> getDependencies (llvm::StringRef var);
+  llvm::SmallVector<std::variant<bool, int64_t, double>> getStartValue(VariableOp var);
+  llvm::SmallVector<unsigned> getDimensions(VariableOp var);
+  llvm::SmallVector<unsigned> getInitialDependencies (llvm::StringRef var);
+  
   
 };
 } // namespace
@@ -145,7 +298,7 @@ void GenerateFMUXMLPass::runOnOperation() {
 mlir::LogicalResult GenerateFMUXMLPass::processModelOp(ModelOp modelOp) {
   generateStartMap(modelOp);
   generateFMUInfo(modelOp);
-  emitXML(modelOp);   
+  emitXML();   
   return mlir::success();        
 }
         
@@ -160,15 +313,30 @@ void GenerateFMUXMLPass::generateFMUInfo(ModelOp modelOp) {
   llvm::SmallVector<VariableOp> vars;
   modelOp.collectVariables(vars);
   
+  // assign Model name
+  info.modelName = modelOp.getSymName();
   // assign for each variable a valueReference
   int i = 0;
   for(auto var: vars){
-    info.valueReferences[var.getSymName()] = i++;
+    llvm::StringRef varName = var.getSymName();
+    info.variables[varName].valueReference = i++;
+    info.variables[varName].causality = getCausality(var);
+    info.variables[varName].variability = getVariability(var);
+    info.variables[varName].type = getType(var);
+    info.variables[varName].dimensions = getDimensions(var);
+    info.variables[varName].startValue = getStartValue(var);
   }
+  generateDependenciesMap(modelOp);
   // map the derivatives to derived variable
   for(auto der : modelOp.getDerivativesMap().getDerivedVariables()){
-    info.derivatives[modelOp.getDerivativesMap().getDerivative(der).value().getRootReference()] = der.getRootReference();
+    info.variables[modelOp.getDerivativesMap().getDerivative(der).value().getRootReference()].derived = der.getRootReference();
   }
+  generateDynamicDependencies(modelOp);
+  // assign initial dependencies for unknown variables
+  for(auto unknown : info.unknowns){
+    info.variables[unknown].initialDep = getInitialDependencies(unknown);
+  }
+
   // generate a instanceToken
   info.instanceToken = generateInstanceToken(modelOp.getSymName());
 
@@ -197,105 +365,63 @@ void GenerateFMUXMLPass::generateDependenciesMap(ModelOp modelOp){
   modelOp.collectInitialEquations(initialEqs);
 
   for(auto unknown : info.unknowns){
-    llvm::errs() << "Enter For " << unknown << "\n";
     for(auto initialEq : initialEqs){
       if(initialEq.getMatch().name.getRootReference() == unknown){
         
         for(auto varGet : initialEq.getTemplate().getOps<VariableGetOp>()){
-          varGet.dump();
           // add variables which get is present in the initial eq
           if(varGet.getVariable() != unknown){
-            info.dependencies[unknown].push_back(varGet.getVariable().str());
+            info.variables[unknown].dependencies.push_back(varGet.getVariable().str());
           }
-        }
-          
-        
+        }    
       }
     }
-    llvm::errs() << "Size For " << unknown << " = " << info.dependencies[unknown].size() << "\n";
   }
 }
 
-void GenerateFMUXMLPass::emitXML(ModelOp modelOp) {
+void GenerateFMUXMLPass::generateDynamicDependencies(ModelOp modelOp){
+  // Generate Dynamic Dependencies
+  llvm::SmallVector<EquationInstanceOp> dynamicEqs;
+  llvm::SmallSetVector<unsigned, 1> dependencies;
 
-  llvm::ArrayRef<llvm::StringRef> attrs;
-  llvm::SmallVector<VariableOp> vars;
-  llvm::SmallVector<EquationInstanceOp> initialEquations;
-  llvm::SmallVector<EquationInstanceOp> dynamicEquations;
-  llvm::SmallVector<SCCOp> initialSCCs;
-  attrs = modelOp.getAttributeNames();
-  for(auto attr : attrs){
-    llvm::errs() << attr << " " << modelOp.getSymNameAttr() << " "<< modelOp.getSymNameAttr().getValue() << " " << modelOp.getSymName();
+  modelOp.collectMainEquations(dynamicEqs);
+
+  for(auto unknown : info.unknowns){
+    if(!info.variables[unknown].derived.empty()){
+      for(auto eq : dynamicEqs){
+        if(eq.getMatch().name.getRootReference() == unknown){
+          for(auto varGet : eq.getTemplate().getOps<VariableGetOp>()){
+            // add variables which get is present in the initial eq
+            FMUVariable var = info.variables[varGet.getVariable()];
+            if(varGet.getVariable() != unknown && var.variability.empty()){ // implicit var
+              // info.variables[unknown].dynamicDep.push_back(var.valueReference);
+              dependencies.insert(var.valueReference); // no duplicate
+            }
+          }
+          info.variables[unknown].dynamicDep = dependencies.takeVector();
+        }
+      }
+    }
   }
-  llvm::errs() << "\n";
-  modelOp.collectVariables(vars);
-  modelOp.collectInitialEquations(initialEquations);
-  modelOp.collectMainEquations(dynamicEquations);
+}
+
+void GenerateFMUXMLPass::emitXML() {
 
   XmlBuilder xml(ostream? *ostream : llvm::outs());
   xml.addHeader();
   // open the main tag
-  xml.openTag("fmiModelDescription", 
-    //attrs
-    {{"fmiVersion", "3"}, {"modelName", modelOp.getName().str()}, 
-    {"instanceToken", info.instanceToken}, 
-    {"generationTool", "MARCO"}, {"generationDateAndTime", xml.getTime()},
-    {"variableNamingConvention", "structured"}}, 
-    //tag level
-    0);  
+  xml.addModelDescriptionSection(info);
   // add <CoSimulation>
-  xml.addTag("CoSimulation", 
-    {{"modelIdentifier", modelOp.getSymName().str()}, 
-    {"canHandleVariableCommunicationStepSize", "true"}
-    }, {}, 1);
+  xml.addCosimulationSection(info);
 
-  // open <ModelVariables>
-  xml.openTag("ModelVariables", {}, 1);
-  for(auto var : vars){
-    xml.addTag(getType(var), {
-      {"name", var.getSymName().str()}, {"valueReference", std::to_string(info.valueReferences[var.getSymName()])},
-      {"causality", getCausality(var)}, {"variability", getVariability(var)},
-      {"start", getStartValue(var)} 
-    }, {getDimensions(var)}, 2);
-  }
-  xml.closeTag("ModelVariables", 1);
+  // add <ModelVariables>
+  xml.addModelVariablesSection(info);
   
-  // find dependencies to all unknown vars
-  generateDependenciesMap(modelOp);
-
-
-  // open <ModelStructure>
-  xml.openTag("ModelStructure", {}, 1);
-  for(auto output : info.outputs){
-    xml.addTag("Output", {{"valueReference", std::to_string(info.valueReferences[output])}}, {}, 2);
-  }
-  for(auto var : vars){
-    llvm::StringRef name = var.getSymName();
-    if(info.derivatives.contains(name)){
-      xml.addTag("ContinuousStateDerivative", {
-        {"valueReference", std::to_string(info.valueReferences[name])},
-        {"dependencies", std::to_string(info.valueReferences[info.derivatives[name]])},
-        {"dependenciesKind", "dependent"}
-      }, {}, 2);
-    }
-  }
-  auto getString = [](llvm::SmallVector<unsigned> vec){
-    std::string result;
-    for(auto v : vec){
-      result.append(llvm::formatv(" {0}", v));
-    }
-    return result.substr(1);
-  };
-  for(auto unknown : info.unknowns){
-    xml.addTag("InitialUnknown", {
-      {"valueReference", std::to_string(info.valueReferences[unknown])},
-      {"dependencies", getString(getDependencies(unknown))}    
-  }, {}, 2);
-  }
+  // add <ModelStructure>
+  xml.addModelStructureSection(info);
   
-
   // close
-  xml.closeTag("fmiModelDescription", 0);
+  xml.closeTag(false, true);
 }
 
 std::string GenerateFMUXMLPass::getType(VariableOp var){
@@ -338,7 +464,7 @@ std::string GenerateFMUXMLPass::getVariability(VariableOp var){
     }
 }
 
-std::string GenerateFMUXMLPass::getStartValue(VariableOp var){
+llvm::SmallVector<std::variant<bool, int64_t, double>> GenerateFMUXMLPass::getStartValue(VariableOp var){
   if(auto startOp = startOps[var.getSymName()]){
     if(!startOp.getImplicit()){
       mlir::Block &block = startOp.getBodyRegion().front();
@@ -347,83 +473,83 @@ std::string GenerateFMUXMLPass::getStartValue(VariableOp var){
       // add start attr only if constant type
       if(auto c = op.getOperand(0).getDefiningOp<ConstantOp>()){ 
         auto valueAttr = c.getValue();
-        return llvm::TypeSwitch<mlir::Type, std::string>(valueAttr.getType())
-          .Case<RealType>([&](auto t){
+        return llvm::TypeSwitch<mlir::Type, llvm::SmallVector<std::variant<bool, int64_t, double>>>(valueAttr.getType())
+          .Case<RealType>([&](auto t) -> llvm::SmallVector<std::variant<bool, int64_t, double>>{
               auto value = mlir::dyn_cast<RealAttr>(valueAttr).getValue();
-              return llvm::formatv("{0}", value.convertToDouble()).str();
+              return {value.convertToDouble()};
             })
-          .Case<IntegerType>([&](auto t){
+          .Case<IntegerType>([&](auto t) -> llvm::SmallVector<std::variant<bool, int64_t, double>>{
               auto value = mlir::dyn_cast<IntegerAttr>(valueAttr).getValue();
-              return std::to_string(value.getSExtValue());
+              return {value.getSExtValue()};
             })
-          .Case<BooleanType>([&](auto t){
+          .Case<BooleanType>([&](auto t) -> llvm::SmallVector<std::variant<bool, int64_t, double>>{
               auto value = mlir::dyn_cast<BooleanAttr>(valueAttr).getValue();
-              return value? "true":"false";
+              return {value};
             })
-          .Case<mlir::TensorType>([&](auto t){
-              std::string result = "";
-              if(auto valuesAttr = mlir::dyn_cast<DenseRealElementsAttr>(valueAttr)){
+          .Case<mlir::TensorType>([&](auto t) -> llvm::SmallVector<std::variant<bool, int64_t, double>>{
+            llvm::SmallVector<std::variant<bool, int64_t, double>> result;  
+            if(auto valuesAttr = mlir::dyn_cast<DenseRealElementsAttr>(valueAttr)){
                 for(auto v : valuesAttr.getValues()){
-                  result.append(llvm::formatv(" {0}", v.convertToDouble()).str());
+                  result.push_back(v.convertToDouble());
                 }
-                result = result.substr(1);
               }
               if(auto valuesAttr = mlir::dyn_cast<DenseIntegerElementsAttr>(valueAttr)){
                 for(auto v : valuesAttr.getValues()){
-                  result.append(llvm::formatv(" {0}", v).str());
+                  result.push_back(v);
                 }
-                result = result.substr(1);
               }
               if(auto valuesAttr = mlir::dyn_cast<DenseBooleanElementsAttr>(valueAttr)){
                 for(auto v : valuesAttr.getValues()){
-                  result.append(llvm::formatv(" {0}", v?"true":"false").str());
+                  result.push_back(v);
                 }
-                result = result.substr(1);
               }
               
               return result;
             })
-          .Default([&](auto t){
+          .Default([&](auto t) -> llvm::SmallVector<std::variant<bool, int64_t, double>>{
               valueAttr.getType().dump();
-              return "";
+              return {};
             });
       }
     }
   }
   // add variables without start value in unknows
   info.unknowns.push_back(var.getSymName().str());
-  return "";
+  return {};
 }
 
-llvm::SmallVector<std::pair<llvm::StringRef, llvm::SmallVector<std::pair<llvm::StringRef, std::string>>>> 
-  GenerateFMUXMLPass::getDimensions(VariableOp var){
-  llvm::SmallVector<std::pair<llvm::StringRef, llvm::SmallVector<std::pair<llvm::StringRef, std::string>>>> dimensions; 
-  
+llvm::SmallVector<unsigned> GenerateFMUXMLPass::getDimensions(VariableOp var){
+  llvm::SmallVector<unsigned> dimensions;
   for(auto v : var.getVariableType().getShape()){
-    dimensions.push_back({"Dimension", {{"start", std::to_string(v)}}});
+    dimensions.push_back(v);
   }
   return dimensions;
 }
 
-llvm::SmallVector<unsigned> GenerateFMUXMLPass::getDependencies(llvm::StringRef var){
+llvm::SmallVector<unsigned> GenerateFMUXMLPass::getInitialDependencies(llvm::StringRef var){
   llvm::SmallSetVector<unsigned, 1> dependencies;
-  auto deps = info.dependencies[var];
+  auto deps = info.variables[var].dependencies;
   if(!deps.empty()){
     for(auto dep : deps){
-      if(!info.dependencies.contains(dep)){
+      FMUVariable depVar = info.variables[dep];
+      if(depVar.dependencies.empty()){
         //dependencies.push_back(info.valueReferences[dep]);
-        dependencies.insert(info.valueReferences[dep]);
+        // except dependecy to state variable 
+        if(!depVar.causality.empty()) {
+          dependencies.insert(depVar.valueReference);
+        }
       }else{
-        //dependencies.append(getDependencies(dep));
-        auto parentDep = getDependencies(dep);
+        //dependencies.append(getInitialDependencies(dep));
+        auto parentDep = getInitialDependencies(dep);
         dependencies.insert(parentDep.begin(), parentDep.end());
       }
     }
   }
-  //llvm::sort(dependencies);
+  // llvm::sort(dependencies);
   //dependencies.erase(std::unique(dependencies.begin(), dependencies.end()), dependencies.end());
   return dependencies.takeVector();
 }
+
 
 namespace mlir::bmodelica {
 
