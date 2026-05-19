@@ -964,13 +964,12 @@ void CodeGenAction::buildMLIRModelSolvingPipeline(mlir::PassManager &pm) {
 
   // emit fmu xml
   if (ci.getFrontendOptions().fmu) {
+    std::unique_ptr<llvm::raw_ostream> xmlFile;
     if(!ci.getFrontendOptions().fmuXmlPath.empty()){
-      std::unique_ptr<llvm::raw_ostream> xmlFile = ci.createOutputFile(ci.getFrontendOptions().fmuXmlPath, false);
-      pm.addPass(mlir::bmodelica::createGenerateFMUXMLPass(std::move(xmlFile)
-        ));
-    }else {
-      pm.addPass(mlir::bmodelica::createGenerateFMUXMLPass());
+      xmlFile = ci.createOutputFile(ci.getFrontendOptions().fmuXmlPath, false);
     }
+    pm.addPass(mlir::bmodelica::createGenerateFMUXMLPass());
+    
     
   }
 
