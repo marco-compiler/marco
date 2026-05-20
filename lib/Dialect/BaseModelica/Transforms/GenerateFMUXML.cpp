@@ -27,7 +27,7 @@ struct FMUVariable{
   llvm::StringRef derived;
   std::string causality;
   std::string variability;
-  llvm::SmallVector<std::string> dependencies; 
+  bool algebraic = false;
   llvm::SmallVector<unsigned> initialDep;
   llvm::SmallVector<unsigned> dynamicDep;
   llvm::SmallVector<unsigned> dimensions;
@@ -43,6 +43,9 @@ struct FMUInfo {
   //llvm::StringMap<llvm::StringRef> derivatives;
   llvm::SmallVector<std::string> outputs;
   llvm::SmallVector<std::string> unknowns;
+  llvm::SmallVector<std::string> states;
+  llvm::StringMap<llvm::SmallVector<std::string>> initialDependencies;
+  llvm::StringMap<llvm::SmallVector<std::string>> dynamicDependencies;
   //llvm::StringMap<llvm::SmallVector<std::string>> dependencies;
 };
 }
@@ -228,7 +231,9 @@ public:
     }
 
     for(auto unknown : info.unknowns) {
-      printMSTags("InitialUnknown", info.variables.lookup(unknown), info.variables.lookup(unknown).initialDep);
+      if(!info.variables.lookup(unknown).algebraic){
+        printMSTags("InitialUnknown", info.variables.lookup(unknown), info.variables.lookup(unknown).initialDep);
+      }  
     }
 
     // for(auto output : info.outputs){
@@ -284,7 +289,6 @@ private:
   void generateFMUInfo(ModelOp modelOp); // TODO InstanceToken must be stored for FMI
   std::string generateInstanceToken(llvm::StringRef modelName);
   void generateDependenciesMap(ModelOp modelOp);
-  void generateDynamicDependencies (ModelOp modelOp);
 
   void emitXML();
   std::string getType(VariableOp var);
@@ -293,6 +297,7 @@ private:
   StartValuesType getStartValue(VariableOp var);
   llvm::SmallVector<unsigned> getDimensions(VariableOp var);
   llvm::SmallVector<unsigned> getInitialDependencies (llvm::StringRef var);
+  llvm::SmallVector<unsigned> getDynamicDependencies (llvm::StringRef var);
 
   StartValuesType getStartValuesType(const mlir::TypedAttr &valueAttr);
   
@@ -335,8 +340,15 @@ void GenerateFMUXMLPass::generateFMUInfo(ModelOp modelOp) {
   
   // assign Model name
   info.modelName = modelOp.getSymName();
+
+  // create the Time variable independent with valueReference = 0
+  llvm::StringRef time = "time";
+  info.variables[time].valueReference = 0;
+  info.variables[time].causality = "independent";
+  info.variables[time].type = "Float64";
+
   // assign for each variable a valueReference
-  int i = 0;
+  int i = 1;
   for(auto var: vars){
     llvm::StringRef varName = var.getSymName();
     info.variables[varName].valueReference = i++;
@@ -346,15 +358,17 @@ void GenerateFMUXMLPass::generateFMUInfo(ModelOp modelOp) {
     info.variables[varName].dimensions = getDimensions(var);
     info.variables[varName].startValue = getStartValue(var);
   }
-  generateDependenciesMap(modelOp);
   // map the derivatives to derived variable
   for(auto der : modelOp.getDerivativesMap().getDerivedVariables()){
     info.variables[modelOp.getDerivativesMap().getDerivative(der).value().getRootReference()].derived = der.getRootReference();
+    info.states.push_back(der.getRootReference().str());
+    // llvm::errs() << info.states.back() << " is a State Variable.\n";
   }
-  generateDynamicDependencies(modelOp);
-  // assign initial dependencies for unknown variables
+  generateDependenciesMap(modelOp);
+  // assign dependencies for unknown variables
   for(auto unknown : info.unknowns){
     info.variables[unknown].initialDep = getInitialDependencies(unknown);
+    info.variables[unknown].dynamicDep = getDynamicDependencies(unknown);
   }
 
   // generate a instanceToken
@@ -382,58 +396,35 @@ std::string GenerateFMUXMLPass:: generateInstanceToken(llvm::StringRef modelName
 
 void GenerateFMUXMLPass::generateDependenciesMap(ModelOp modelOp){
   llvm::SmallVector<EquationInstanceOp> initialEqs;
+  llvm::SmallVector<EquationInstanceOp> dynamicEqs;
+
   modelOp.collectInitialEquations(initialEqs);
+  modelOp.collectMainEquations(dynamicEqs);
 
   for(auto unknown : info.unknowns){
     for(auto initialEq : initialEqs){
       if(initialEq.getMatch().name.getRootReference() == unknown){
-        
         for(auto varGet : initialEq.getTemplate().getOps<VariableGetOp>()){
           // add variables which get is present in the initial eq
           if(varGet.getVariable() != unknown){
-            info.variables[unknown].dependencies.push_back(varGet.getVariable().str());
+            info.initialDependencies[unknown].push_back(varGet.getVariable().str());
           }
         }    
       }
     }
-  }
-}
-
-void GenerateFMUXMLPass::generateDynamicDependencies(ModelOp modelOp){
-  // Generate Dynamic Dependencies
-  llvm::SmallVector<EquationInstanceOp> dynamicEqs;
-
-  modelOp.collectMainEquations(dynamicEqs);
-
-  for(auto unknown : info.unknowns){
-    llvm::SmallSetVector<unsigned, 1> dependencies;
-    // for derivatives dependencies
-    if(!info.variables[unknown].derived.empty() ){
-      for(auto eq : dynamicEqs){
-        if(eq.getMatch().name.getRootReference() == unknown){
-          for(auto varGet : eq.getTemplate().getOps<VariableGetOp>()){
-            // add variables which get is present in the dynamic eq
-            FMUVariable var = info.variables[varGet.getVariable()];
-            if(varGet.getVariable() != unknown && var.causality.empty()){ // continuous variables
-              // info.variables[unknown].dynamicDep.push_back(var.valueReference);
-              dependencies.insert(var.valueReference); // no duplicate
-            }
+    for(auto dynamicEq : dynamicEqs) {
+      if(dynamicEq.getMatch().name.getRootReference() == unknown){
+        for(auto varGet : dynamicEq.getTemplate().getOps<VariableGetOp>()){
+          // add variables which get is present in the dynamic eq
+          if(varGet.getVariable() != unknown){
+            info.dynamicDependencies[unknown].push_back(varGet.getVariable().str());
           }
-          info.variables[unknown].dynamicDep = dependencies.takeVector();
         }
-      }
-    } else if(info.variables[unknown].causality=="output"){  // output dependencies
-      for(auto eq : dynamicEqs){
-        if(eq.getMatch().name.getRootReference() == unknown){
-          for(auto varGet : eq.getTemplate().getOps<VariableGetOp>()){
-            // add variables which get is present in the dynamic eq
-            FMUVariable var = info.variables[varGet.getVariable()];
-            if(varGet.getVariable() != unknown){ // all possible variables
-              dependencies.insert(var.valueReference); 
-            }
-          }
-          info.variables[unknown].dynamicDep = dependencies.takeVector();
-        }
+        // find the algebraic variables
+        if(info.variables[unknown].causality.empty() && info.variables[unknown].derived.empty()){
+          // llvm::errs() << unknown << " is an Algebraic Variable.\n";
+          info.variables[unknown].algebraic = true;
+        }    
       }
     }
   }
@@ -500,8 +491,7 @@ std::string GenerateFMUXMLPass::getVariability(VariableOp var){
 
 StartValuesType GenerateFMUXMLPass::getStartValue(VariableOp var){
   if(auto startOp = startOps[var.getSymName()]){
-    // no start value for local variables from start
-    if(!info.variables.lookup(var.getSymName()).causality.empty()){ //if(!startOp.getImplicit()){
+    if(!startOp.getImplicit()){
       mlir::Block &block = startOp.getBodyRegion().front();
       // check first Operand of the last YieldOp (if ConstantOp OK)
       auto op = mlir::dyn_cast<YieldOp>(block.getTerminator());
@@ -509,11 +499,15 @@ StartValuesType GenerateFMUXMLPass::getStartValue(VariableOp var){
       if(auto c = op.getOperand(0).getDefiningOp<ConstantOp>()){ 
         auto valueAttr = c.getValue();
         return getStartValuesType(valueAttr);
+      }else if(info.variables[var.getSymName()].causality=="parameter"){
+        // change parameter to calculatedParameter (if no ConstantOp)
+        info.variables[var.getSymName()].causality="calculatedParameter";
       }
-    }
+    } 
+    // add variables without start value in unknows
+    info.unknowns.push_back(var.getSymName().str());
   }
-  // add variables without start value in unknows
-  info.unknowns.push_back(var.getSymName().str());
+  
   return {};
 }
 
@@ -570,20 +564,22 @@ llvm::SmallVector<unsigned> GenerateFMUXMLPass::getDimensions(VariableOp var){
 
 llvm::SmallVector<unsigned> GenerateFMUXMLPass::getInitialDependencies(llvm::StringRef var){
   llvm::SmallSetVector<unsigned, 1> dependencies;
-  auto deps = info.variables[var].dependencies;
+  auto deps = info.initialDependencies.lookup(var);
   if(!deps.empty()){
     for(auto dep : deps){
       FMUVariable depVar = info.variables[dep];
-      if(depVar.dependencies.empty()){
+      if(info.initialDependencies.lookup(dep).empty()){
         //dependencies.push_back(info.valueReferences[dep]);
         // except dependecy to state variable 
         if(!depVar.causality.empty()) {
           dependencies.insert(depVar.valueReference);
         }
       }else{
-        //dependencies.append(getInitialDependencies(dep));
-        auto parentDep = getInitialDependencies(dep);
-        dependencies.insert(parentDep.begin(), parentDep.end());
+        // do not solve parameter's dependencies
+        if(depVar.causality != "calculatedParameter"){  
+          auto parentDep = getInitialDependencies(dep);
+          dependencies.insert(parentDep.begin(), parentDep.end());
+        }
       }
     }
   }
@@ -592,6 +588,65 @@ llvm::SmallVector<unsigned> GenerateFMUXMLPass::getInitialDependencies(llvm::Str
   return dependencies.takeVector();
 }
 
+llvm::SmallVector<unsigned> GenerateFMUXMLPass::getDynamicDependencies(llvm::StringRef var){
+ llvm::SmallSetVector<unsigned, 1> dependencies;
+  auto deps = info.dynamicDependencies.lookup(var);
+  if(!deps.empty()){
+    for(auto dep : deps){
+      FMUVariable depVar = info.variables[dep];
+      if(info.dynamicDependencies.lookup(dep).empty()){
+        // dependecy to state variable 
+        if(depVar.causality.empty() || depVar.causality == "input") {
+          dependencies.insert(depVar.valueReference);
+        }
+      }else{
+        auto parentDep = getDynamicDependencies(dep);
+        dependencies.insert(parentDep.begin(), parentDep.end());
+      }
+    }
+  }
+  // llvm::sort(dependencies);
+  //dependencies.erase(std::unique(dependencies.begin(), dependencies.end()), dependencies.end());
+  return dependencies.takeVector();
+
+  // // Generate Dynamic Dependencies
+  // llvm::SmallVector<EquationInstanceOp> dynamicEqs;
+
+  // modelOp.collectMainEquations(dynamicEqs);
+
+  // for(auto unknown : info.unknowns){
+  //   llvm::SmallSetVector<unsigned, 1> dependencies;
+  //   // for derivatives dependencies
+  //   if(!info.variables[unknown].derived.empty() ){
+  //     for(auto eq : dynamicEqs){
+  //       if(eq.getMatch().name.getRootReference() == unknown){
+  //         for(auto varGet : eq.getTemplate().getOps<VariableGetOp>()){
+  //           // add variables which get is present in the dynamic eq
+  //           FMUVariable var = info.variables[varGet.getVariable()];
+  //           if(varGet.getVariable() != unknown && var.causality.empty()){ // continuous variables
+  //             // info.variables[unknown].dynamicDep.push_back(var.valueReference);
+  //             dependencies.insert(var.valueReference); // no duplicate
+  //           }
+  //         }
+  //         info.variables[unknown].dynamicDep = dependencies.takeVector();
+  //       }
+  //     }
+  //   } else if(info.variables[unknown].causality=="output"){  // output dependencies
+  //     for(auto eq : dynamicEqs){
+  //       if(eq.getMatch().name.getRootReference() == unknown){
+  //         for(auto varGet : eq.getTemplate().getOps<VariableGetOp>()){
+  //           // add variables which get is present in the dynamic eq
+  //           FMUVariable var = info.variables[varGet.getVariable()];
+  //           if(varGet.getVariable() != unknown){ // all possible variables
+  //             dependencies.insert(var.valueReference); 
+  //           }
+  //         }
+  //         info.variables[unknown].dynamicDep = dependencies.takeVector();
+  //       }
+  //     }
+  //   }
+  // }
+}
 
 namespace mlir::bmodelica {
 
