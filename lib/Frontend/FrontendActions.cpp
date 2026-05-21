@@ -968,9 +968,7 @@ void CodeGenAction::buildMLIRModelSolvingPipeline(mlir::PassManager &pm) {
     if(!ci.getFrontendOptions().fmuXmlPath.empty()){
       xmlFile = ci.createOutputFile(ci.getFrontendOptions().fmuXmlPath, false);
     }
-    pm.addPass(mlir::bmodelica::createGenerateFMUXMLPass());
-    
-    
+    pm.addPass(mlir::bmodelica::createGenerateFMUXMLPass(std::move(xmlFile)));
   }
 
   if (ci.getCodeGenOptions().singleValuedInductionElimination) {
