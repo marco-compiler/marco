@@ -1,4 +1,4 @@
-// RUN: modelica-opt %s --split-input-file --convert-bmodelica-to-runtime-call | FileCheck %s
+// RUN: marco-opt %s --split-input-file --convert-bmodelica-to-runtime-call | FileCheck %s
 
 // CHECK: runtime.function private @_Mones_void_ai64(memref<*xi64>)
 
@@ -12,6 +12,6 @@
 // CHECK: return %[[to_tensor]]
 
 func.func @foo(%arg0: index, %arg1: index) -> tensor<?x?xi64> {
-    %0 = bmodelica.ones %arg0, %arg1 : (index, index) -> tensor<?x?xi64>
+    %0 = bmodelica.ones %arg0, %arg1 : index, index -> tensor<?x?xi64>
     func.return %0 : tensor<?x?xi64>
 }

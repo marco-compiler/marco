@@ -1,4 +1,4 @@
-// RUN: modelica-opt %s --split-input-file --generate-runtime-verification | FileCheck %s
+// RUN: marco-opt %s --split-input-file --generate-runtime-verification | FileCheck %s
 
 // CHECK-LABEL: @Test
 // CHECK-SAME: (%{{.*}}: tensor<?x?xf64>, %[[arg1:.*]]: index)
@@ -12,6 +12,6 @@ func.func @Test(%arg0: tensor<?x?xf64>, %arg1: index) -> index {
     // CHECK:       %[[condition:.*]] = bmodelica.and %[[lbCondition]], %[[ubCondition]]
     // CHECK:       bmodelica.yield %[[condition]]
 
-    %0 = bmodelica.size %arg0, %arg1 : (tensor<?x?xf64>, index) -> index
+    %0 = bmodelica.size %arg0, %arg1 : tensor<?x?xf64>, index -> index
     func.return %0 : index
 }

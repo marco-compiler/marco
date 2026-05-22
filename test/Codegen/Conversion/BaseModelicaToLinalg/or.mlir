@@ -1,4 +1,4 @@
-// RUN: modelica-opt %s --split-input-file --convert-bmodelica-to-linalg | FileCheck %s
+// RUN: marco-opt %s --split-input-file --convert-bmodelica-to-linalg | FileCheck %s
 
 // CHECK: #[[map:.*]] = affine_map<(d0, d1, d2, d3) -> (d0, d1, d2, d3)>
 
@@ -13,7 +13,7 @@
 // CHECK:   return %[[result]]
 
 func.func @staticTensors(%arg0 : tensor<3x4x5x6xi1>, %arg1 : tensor<3x4x5x6xi1>) -> tensor<3x4x5x6xi1> {
-    %0 = bmodelica.or %arg0, %arg1 : (tensor<3x4x5x6xi1>, tensor<3x4x5x6xi1>) -> tensor<3x4x5x6xi1>
+    %0 = bmodelica.or %arg0, %arg1 : tensor<3x4x5x6xi1>, tensor<3x4x5x6xi1> -> tensor<3x4x5x6xi1>
     func.return %0 : tensor<3x4x5x6xi1>
 }
 
@@ -30,6 +30,6 @@ func.func @staticTensors(%arg0 : tensor<3x4x5x6xi1>, %arg1 : tensor<3x4x5x6xi1>)
 // CHECK:   return %[[result]]
 
 func.func @dynamicTensors(%arg0 : tensor<3x?x5xi1>, %arg1 : tensor<3x?x5xi1>) -> tensor<3x?x5xi1> {
-    %0 = bmodelica.or %arg0, %arg1 : (tensor<3x?x5xi1>, tensor<3x?x5xi1>) -> tensor<3x?x5xi1>
+    %0 = bmodelica.or %arg0, %arg1 : tensor<3x?x5xi1>, tensor<3x?x5xi1> -> tensor<3x?x5xi1>
     func.return %0 : tensor<3x?x5xi1>
 }

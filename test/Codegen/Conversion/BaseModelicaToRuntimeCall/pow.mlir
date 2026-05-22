@@ -1,4 +1,4 @@
-// RUN: modelica-opt %s --split-input-file --convert-bmodelica-to-runtime-call | FileCheck %s
+// RUN: marco-opt %s --split-input-file --convert-bmodelica-to-runtime-call | FileCheck %s
 
 // CHECK: runtime.function private @_Mpow_f64_f64_f64(f64, f64) -> f64
 
@@ -8,6 +8,6 @@
 // CHECK: return %[[result]]
 
 func.func @foo(%arg0: f64, %arg1: f64) -> f64 {
-    %0 = bmodelica.pow %arg0, %arg1 : (f64, f64) -> f64
+    %0 = bmodelica.pow %arg0, %arg1 : f64, f64 -> f64
     func.return %0 : f64
 }
