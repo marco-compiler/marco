@@ -22,15 +22,15 @@ namespace{
 using StartValuesType = std::variant<llvm::SmallVector<bool>,llvm::SmallVector<int64_t>, llvm::SmallVector<double>>;
 
 struct FMUVariable{
-  unsigned valueReference;
+  unsigned int valueReference;
   std::string type;
   llvm::StringRef derived;
   std::string causality;
   std::string variability;
   bool algebraic = false;
-  llvm::SmallVector<unsigned> initialDep;
-  llvm::SmallVector<unsigned> dynamicDep;
-  llvm::SmallVector<unsigned> dimensions;
+  llvm::SmallVector<unsigned int> initialDep;
+  llvm::SmallVector<unsigned int> dynamicDep;
+  llvm::SmallVector<unsigned int> dimensions;
   StartValuesType startValue;
 };
 // store info for FMI
@@ -53,7 +53,7 @@ struct FMUInfo {
 namespace {
 class XmlBuilder {
   llvm::raw_ostream &os;
-  unsigned level=0;
+  unsigned int level=0;
   llvm::SmallVector<llvm::StringRef> openTags;
 public:
   XmlBuilder(llvm::raw_ostream &os) : os(os){}
@@ -158,7 +158,7 @@ public:
       
   }
 
-  std::string getTime(){
+  static std::string getTime(){
     llvm::sys::TimePoint<> time = std::chrono::system_clock::now();
     std::string date = llvm::formatv("{0:%Y-%m-%dT%H:%M:%SZ}", time).str();
     return date;
@@ -197,7 +197,7 @@ public:
       }
       closeTag(variable.dimensions.size()==0);
       for(auto dim : variable.dimensions){
-        addTag<unsigned>("Dimension", {{"start", dim}});
+        addTag<unsigned int>("Dimension", {{"start", dim}});
       }
       if(variable.dimensions.size()>0){
         closeTag();
@@ -211,9 +211,9 @@ public:
     openTag("ModelStructure", {});
     
     auto printMSTags = [&] (llvm::StringRef tagName, const FMUVariable &variable, llvm::ArrayRef<unsigned> deps){
-      openTag<unsigned>(tagName, {
+      openTag<unsigned int>(tagName, {
       {"valueReference", variable.valueReference}}, false);
-      printAttrVec<unsigned>("dependencies", deps);
+      printAttrVec<unsigned int>("dependencies", deps);
       llvm::SmallVector<std::string> depKinds(deps.size(), "dependent");
       printAttrVec<std::string>("dependenciesKind", depKinds);
       closeTag(true);
@@ -295,9 +295,9 @@ private:
   std::string getCausality(VariableOp var);
   std::string getVariability(VariableOp var);
   StartValuesType getStartValue(VariableOp var);
-  llvm::SmallVector<unsigned> getDimensions(VariableOp var);
-  llvm::SmallVector<unsigned> getInitialDependencies (llvm::StringRef var);
-  llvm::SmallVector<unsigned> getDynamicDependencies (llvm::StringRef var);
+  llvm::SmallVector<unsigned int> getDimensions(VariableOp var);
+  llvm::SmallVector<unsigned int> getInitialDependencies (llvm::StringRef var);
+  llvm::SmallVector<unsigned int> getDynamicDependencies (llvm::StringRef var);
 
   StartValuesType getStartValuesType(const mlir::TypedAttr &valueAttr);
   
@@ -554,7 +554,7 @@ StartValuesType GenerateFMUXMLPass::getStartValuesType(const mlir::TypedAttr &va
     });
 }
 
-llvm::SmallVector<unsigned> GenerateFMUXMLPass::getDimensions(VariableOp var){
+llvm::SmallVector<unsigned int> GenerateFMUXMLPass::getDimensions(VariableOp var){
   llvm::SmallVector<unsigned> dimensions;
   for(auto v : var.getVariableType().getShape()){
     dimensions.push_back(v);
@@ -562,8 +562,8 @@ llvm::SmallVector<unsigned> GenerateFMUXMLPass::getDimensions(VariableOp var){
   return dimensions;
 }
 
-llvm::SmallVector<unsigned> GenerateFMUXMLPass::getInitialDependencies(llvm::StringRef var){
-  llvm::SmallSetVector<unsigned, 1> dependencies;
+llvm::SmallVector<unsigned int> GenerateFMUXMLPass::getInitialDependencies(llvm::StringRef var){
+  llvm::SmallSetVector<unsigned int, 1> dependencies;
   auto deps = info.initialDependencies.lookup(var);
   if(!deps.empty()){
     for(auto dep : deps){
@@ -588,8 +588,8 @@ llvm::SmallVector<unsigned> GenerateFMUXMLPass::getInitialDependencies(llvm::Str
   return dependencies.takeVector();
 }
 
-llvm::SmallVector<unsigned> GenerateFMUXMLPass::getDynamicDependencies(llvm::StringRef var){
- llvm::SmallSetVector<unsigned, 1> dependencies;
+llvm::SmallVector<unsigned int> GenerateFMUXMLPass::getDynamicDependencies(llvm::StringRef var){
+ llvm::SmallSetVector<unsigned int, 1> dependencies;
   auto deps = info.dynamicDependencies.lookup(var);
   if(!deps.empty()){
     for(auto dep : deps){
