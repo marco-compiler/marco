@@ -27,6 +27,7 @@ struct FMUVariable{
   llvm::StringRef derived;
   std::string causality;
   std::string variability;
+  std::string initial;
   bool algebraic = false;
   llvm::SmallVector<unsigned int> initialDep;
   llvm::SmallVector<unsigned int> dynamicDep;
@@ -47,6 +48,7 @@ struct FMUInfo {
   llvm::StringMap<llvm::SmallVector<std::string>> initialDependencies;
   llvm::StringMap<llvm::SmallVector<std::string>> dynamicDependencies;
   //llvm::StringMap<llvm::SmallVector<std::string>> dependencies;
+  double startTime, endTime;
 };
 }
 
@@ -183,6 +185,14 @@ public:
     }, {});
   }
 
+  void addDefaultExperiment(const FMUInfo &info){
+    addTag<float>("DefaultExperiment",
+    {{"startTime", info.startTime}, 
+    {"stopTime", info.endTime},
+    {"tolerance", 0.0001},
+    }, {});
+  }
+
   void addModelVariablesSection(const FMUInfo &info){
     openTag("ModelVariables", {});
     for(auto var : info.variables.keys()){
@@ -190,7 +200,8 @@ public:
     
       openTag(variable.type, {{"name", var.str()}}, false);
       printAttr("valueReference", variable.valueReference);
-      printAttrs<std::string>({{"causality", variable.causality}, {"variability", variable.variability}});
+      printAttrs<std::string>({{"causality", variable.causality}, {"variability", variable.variability},
+      {"initial", variable.initial}});
       printAttrVariant("start", variable.startValue);
       if(!variable.derived.empty()){
         printAttr("derivative", info.variables.lookup(variable.derived).valueReference);
@@ -289,6 +300,7 @@ private:
   void generateFMUInfo(ModelOp modelOp); // TODO InstanceToken must be stored for FMI
   std::string generateInstanceToken(llvm::StringRef modelName);
   void generateDependenciesMap(ModelOp modelOp);
+  void setExperimentTime(ModelOp modelOp);
 
   void emitXML();
   std::string getType(VariableOp var);
@@ -298,7 +310,6 @@ private:
   llvm::SmallVector<unsigned int> getDimensions(VariableOp var);
   llvm::SmallVector<unsigned int> getInitialDependencies (llvm::StringRef var);
   llvm::SmallVector<unsigned int> getDynamicDependencies (llvm::StringRef var);
-
   StartValuesType getStartValuesType(const mlir::TypedAttr &valueAttr);
   
   
@@ -328,10 +339,12 @@ mlir::LogicalResult GenerateFMUXMLPass::processModelOp(ModelOp modelOp) {
 }
         
 void GenerateFMUXMLPass::generateStartMap(ModelOp modelOp) {
-  for (StartOp startOp : modelOp.getOps<StartOp>()) {
-    assert(startOp.getVariable().getNestedReferences().empty());
-    startOps[startOp.getVariable().getRootReference()] = startOp;
-  }
+  modelOp.walk([&](StartOp startOp) {
+    if(!startOp.getEach()){
+      startOps[startOp.getVariable().getRootReference()] = startOp;
+    }
+  });
+  
 }
 
 void GenerateFMUXMLPass::generateFMUInfo(ModelOp modelOp) {
@@ -373,7 +386,8 @@ void GenerateFMUXMLPass::generateFMUInfo(ModelOp modelOp) {
 
   // generate a instanceToken
   info.instanceToken = generateInstanceToken(modelOp.getSymName());
-
+  // Set experiment start time and end time
+  setExperimentTime(modelOp);
 }
 
 std::string GenerateFMUXMLPass:: generateInstanceToken(llvm::StringRef modelName){
@@ -399,7 +413,7 @@ void GenerateFMUXMLPass::generateDependenciesMap(ModelOp modelOp){
   llvm::SmallVector<EquationInstanceOp> dynamicEqs;
 
   modelOp.collectInitialEquations(initialEqs);
-  modelOp.collectMainEquations(dynamicEqs);
+  modelOp.collectDynamicEquations(dynamicEqs);
 
   for(auto unknown : info.unknowns){
     for(auto initialEq : initialEqs){
@@ -430,6 +444,20 @@ void GenerateFMUXMLPass::generateDependenciesMap(ModelOp modelOp){
   }
 }
 
+void GenerateFMUXMLPass::setExperimentTime(ModelOp modelOp){
+  std::optional<mlir::FloatAttr> startTime, endTime;
+  if (auto startTimeInner = modelOp->getAttrOfType<mlir::FloatAttr>(
+              modelOp.getExperimentStartTimeAttrName())) {
+        startTime = startTimeInner;
+      }
+  if (auto endTimeInner = modelOp->getAttrOfType<mlir::FloatAttr>(
+              modelOp.getExperimentEndTimeAttrName())) {
+        endTime = endTimeInner;
+  }
+  info.startTime = startTime.has_value()? startTime.value().getValue().convertToDouble() : 0;
+  info.endTime = endTime.has_value()? endTime.value().getValue().convertToDouble() : 10;   
+}
+
 void GenerateFMUXMLPass::emitXML() {
 
   XmlBuilder xml(ostream? *ostream : llvm::outs());
@@ -438,7 +466,8 @@ void GenerateFMUXMLPass::emitXML() {
   xml.addModelDescriptionSection(info);
   // add <CoSimulation>
   xml.addCosimulationSection(info);
-
+  // add <DefaultExperiment>
+  xml.addDefaultExperiment(info);
   // add <ModelVariables>
   xml.addModelVariablesSection(info);
   
@@ -451,12 +480,12 @@ void GenerateFMUXMLPass::emitXML() {
 
 std::string GenerateFMUXMLPass::getType(VariableOp var){
   return llvm::TypeSwitch<mlir::Type, std::string>(
-      var.getVariableType().getElementType()
+      var.getType().getElementType()
     ).Case<RealType>([](auto t){return "Float64";})
     .Case<IntegerType>([](auto t){return "Int32";})
     .Case<BooleanType>([](auto t){return "Boolean";})
     .Default([&](auto t){ 
-      var.getVariableType().getElementType().dump(); 
+      var.getType().getElementType().dump(); 
       return "Else";});
 }
 
@@ -480,10 +509,8 @@ std::string GenerateFMUXMLPass::getVariability(VariableOp var){
     }else if(var.isDiscrete()){
       return "discrete";
     }else{
-      if(auto startOp = startOps[var.getSymName()]){
-        if(startOp.getFixed()){
-          return "fixed";
-        }
+      if(var.isParameter()){
+        return "fixed";
       }
       return ""; // continuous
     }
@@ -497,9 +524,12 @@ StartValuesType GenerateFMUXMLPass::getStartValue(VariableOp var){
       auto op = mlir::dyn_cast<YieldOp>(block.getTerminator());
       // add start attr only if constant type
       if(auto c = op.getOperand(0).getDefiningOp<ConstantOp>()){ 
+        if((info.variables[var.getSymName()].causality.empty() || var.isOutput()) && startOp.getFixed()){ // local or output
+          info.variables[var.getSymName()].initial = "exact";
+        }
         auto valueAttr = c.getValue();
         return getStartValuesType(valueAttr);
-      }else if(info.variables[var.getSymName()].causality=="parameter"){
+      }else if(var.isParameter()){
         // change parameter to calculatedParameter (if no ConstantOp)
         info.variables[var.getSymName()].causality="calculatedParameter";
       }
@@ -556,7 +586,7 @@ StartValuesType GenerateFMUXMLPass::getStartValuesType(const mlir::TypedAttr &va
 
 llvm::SmallVector<unsigned int> GenerateFMUXMLPass::getDimensions(VariableOp var){
   llvm::SmallVector<unsigned> dimensions;
-  for(auto v : var.getVariableType().getShape()){
+  for(auto v : var.getType().getShape()){
     dimensions.push_back(v);
   }
   return dimensions;
