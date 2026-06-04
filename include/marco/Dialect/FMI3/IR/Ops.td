@@ -31,7 +31,7 @@ class FMI3_Op<string mnemonic, list<Trait> traits = []> :
 
 
 def FMI3_VariableOp : FMI3_Op<"variable",
-    [HasParent<"mlir::ModuleOp">, Symbol]>
+    [HasParent<"mlir::ModuleOp">]>
 {
     let summary = "Variable of FMU Instance.";
 
@@ -40,7 +40,7 @@ def FMI3_VariableOp : FMI3_Op<"variable",
     }];
 
     let arguments = (ins
-        SymbolNameAttr:$sym_name,
+        StrAttr:$name,
         TypeAttr:$type,
         I64ArrayAttr:$dimensions,
         I32Attr:$value_reference,
@@ -53,7 +53,7 @@ def FMI3_VariableOp : FMI3_Op<"variable",
     let results = (outs);
 
     let assemblyFormat = [{
-    $sym_name 
+    $name 
     `vr` `=` $value_reference 
     `causality` `=` $causality 
     `variability` `=` $variability 
@@ -81,6 +81,49 @@ def FMI3_ModelNameOp : FMI3_Op<"model_name",
     let arguments = (ins StrAttr:$name);
 
     let assemblyFormat = "$name attr-dict";
+}
+
+def FMI3_ModelDescOp : FMI3_Op<"model_desc",
+    [HasParent<"mlir::ModuleOp">]>
+{
+     let summary = [{
+        Operation holding the information about the model.
+    }];
+
+    let description = [{
+        The operation holds the information about the FMU instance.
+    }];
+
+    let arguments = (ins 
+        StrAttr:$generationDateAndTime,
+        DefaultValuedAttr<StrAttr, "\"3\"">:$version,
+        DefaultValuedAttr<StrAttr, "\"MARCO\"">:$generationTool,
+        DefaultValuedAttr<StrAttr, "\"structured\"">:$naming_convention,
+        DefaultValuedAttr<BoolAttr, "false">:$isCoSimulation
+        );
+
+    let assemblyFormat = "attr-dict";
+}
+
+def FMI3_CosimulationOp : FMI3_Op<"model_CoSimulation",
+    [HasParent<"mlir::ModuleOp">]>
+{
+     let summary = [{
+        Operation holding the information about Cosimulation.
+    }];
+
+    let description = [{
+        The operation holds the information about the Cosimulation attrs of FMU instance.
+    }];
+
+    let arguments = (ins 
+        StrAttr:$modelIdentifier,
+        DefaultValuedAttr<BoolAttr, "false">:$canHandleVariableCommunicationStepSize,
+        DefaultValuedAttr<BoolAttr, "false">:$needsExecutionTool,
+        DefaultValuedAttr<I32Attr, "0">:$maxOutputDerivativeOrder
+        );
+
+    let assemblyFormat = "attr-dict";
 }
 
 def FMI3_NumberOfVariablesOp : FMI3_Op<"number_of_variables",
@@ -223,10 +266,10 @@ def FMI3_InitialDepOp : FMI3_Op<"initial_dep",
     }];
 
     let arguments = (ins 
-        SymbolNameAttr:$sym_name,
+        I32Attr:$value_reference,
         I32ArrayAttr:$initial_deps);
 
-    let assemblyFormat = "$sym_name attr-dict";
+    let assemblyFormat = "`vr` `=` $value_reference attr-dict";
 }
 
 def FMI3_DynamicDepOp : FMI3_Op<"dynamic_dep",
@@ -241,10 +284,10 @@ def FMI3_DynamicDepOp : FMI3_Op<"dynamic_dep",
     }];
 
     let arguments = (ins 
-        SymbolNameAttr:$sym_name,
+        I32Attr:$value_reference,
         I32ArrayAttr:$dynamic_deps);
 
-    let assemblyFormat = "$sym_name attr-dict";
+    let assemblyFormat = "`vr` `=` $value_reference attr-dict";
 }
 
 def FMI3_StartOp : FMI3_Op<"start",
