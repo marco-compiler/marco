@@ -666,6 +666,23 @@ def GenerateFMUXMLPass
     let constructor = "mlir::bmodelica::createGenerateFMUXMLPass()";
 }
 
+def InsertFMI3InfoPass
+    : Pass<"insert-fmi3-info", "mlir::ModuleOp">
+{
+    let summary = "Extract the FMI3 info";
+
+    let description = [{
+        Extract the info for the fmi3 dialect.
+    }];
+
+    let dependentDialects = [
+        "mlir::bmodelica::BaseModelicaDialect",
+        "mlir::fmi3::FMI3Dialect"
+    ];
+
+    let constructor = "mlir::bmodelica::createInsertFMI3InfoPass()";
+}
+
 //===---------------------------------------------------------------------===//
 // Lowering
 //===---------------------------------------------------------------------===//

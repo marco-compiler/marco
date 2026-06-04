@@ -18,4 +18,12 @@ class FMI3_Type<
 {
     let mnemonic = ?;
 }
+
+def StringType : FMI3_Type<"String">
+{
+    let summary = "String.";
+    let mnemonic = "string";
+    let description = "Type associated to a string.";
+}
+
 #endif // MARCO_DIALECT_FMI3_IR_TYPES_TD

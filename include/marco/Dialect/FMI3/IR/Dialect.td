@@ -7,7 +7,7 @@ include "mlir/IR/OpBase.td"
 // FMI3 dialect
 //===---------------------------------------------------------------------===//
 
-def Runtime_Dialect : Dialect {
+def FMI3_Dialect : Dialect {
     let name = "fmi3";
     let summary = "MLIR FMI3 dialect.";
 

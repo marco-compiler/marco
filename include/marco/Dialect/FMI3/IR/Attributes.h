@@ -2,6 +2,7 @@
 #define MARCO_DIALECT_FMI3_ATTRIBUTES_H
 
 #include "marco/Dialect/Modeling/IR/Attributes.h"
+#include "marco/Dialect/FMI3/IR/Enums.h"
 #include "mlir/IR/Attributes.h"
 #include "mlir/IR/BuiltinAttributeInterfaces.h"
 #include "mlir/Support/StorageUniquer.h"

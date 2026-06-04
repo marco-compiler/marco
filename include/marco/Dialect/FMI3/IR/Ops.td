@@ -2,6 +2,7 @@
 #define MARCO_DIALECT_FMI3_IR_OPS_TD
 
 include "marco/Dialect/FMI3/IR/Attributes.td"
+include "marco/Dialect/FMI3/IR/Enums.td"
 include "marco/Dialect/FMI3/IR/Types.td"
 include "marco/Dialect/FMI3/IR/Dialect.td"
 include "marco/Dialect/Modeling/IR/Properties.td"
@@ -43,15 +44,21 @@ def FMI3_VariableOp : FMI3_Op<"variable",
         TypeAttr:$type,
         I64ArrayAttr:$dimensions,
         I32Attr:$value_reference,
-        VarCausalityAttr:$causality,
-        VarVariabilityAttr:$variability,
-        BoolAttr:$is_exact_initial,
-        BoolAttr:$is_algebraic
+        VarCausality:$causality,
+        VarVariability:$variability,
+        DefaultValuedAttr<BoolAttr, "false">:$is_exact_initial,
+        DefaultValuedAttr<BoolAttr, "false">:$is_algebraic
         );
 
     let results = (outs);
 
-    let assemblyFormat = "$sym_name attr-dict `:` $type";
+    let assemblyFormat = [{
+    $sym_name 
+    `vr` `=` $value_reference 
+    `causality` `=` $causality 
+    `variability` `=` $variability 
+    attr-dict `:` $type 
+}];
 }
 
 def FMI3_ModelNameOp : FMI3_Op<"model_name",
@@ -143,29 +150,37 @@ def FMI3_VariableRanksOp : FMI3_Op<"variable_ranks",
     let assemblyFormat = "$ranks attr-dict";
 }
 
-def FMI3_DerivativesMapOp : FMI3_Op<"derivatives_map",
+def FMI3_DerivativeOp : FMI3_Op<"derivative",
     [HasParent<"mlir::ModuleOp">]>
 {
     let summary = [{
-        Operation holding the derivative index of each variable.
+        Operation holding the derived variable of the variable.
     }];
-
     let description = [{
-        The operation holds the list of derivative mappings.
-        The i-th element of the array contains the index of the derivative of
-        variable i.
-        The value -1 is used to indicate that the variable has no derivative.
-
-        Example:
-
-        ```mlir
-        fmi3.derivatives_map [-1, 2, -1]
-        ```
+        The operation holds the derived variable.
     }];
+    let arguments = (ins
+        I32Attr:$value_reference,
+        I32Attr:$derived_vr
+        );
 
-    let arguments = (ins I64ArrayAttr:$derivatives);
+    let assemblyFormat = "`vr` `=` $value_reference attr-dict";
+}
 
-    let assemblyFormat = "$derivatives attr-dict";
+def FMI3_OutputListOp : FMI3_Op<"outputs",
+    [HasParent<"mlir::ModuleOp">]>
+{
+   
+    let summary = [{
+        Operation holding the list of the outputs' value references.
+    }];
+    let description = [{
+        The operation holds the list of the outputs' value references.
+    }]; 
+    let arguments = (ins
+        I32ArrayAttr:$outputs);
+
+    let assemblyFormat = "$outputs attr-dict";
 }
 
 def FMI3_StartTimeOp : FMI3_Op<"start_time",
@@ -192,11 +207,11 @@ def FMI3_InstanceTokenOp : FMI3_Op<"instance_token",
     let description = [{
         The operation holds the information about the uuid instance token of the FMU instance.
     }];
-    let arguments = (ins StringAttr:$instance_token);
+    let arguments = (ins StrAttr:$instance_token);
     let assemblyFormat = "$instance_token attr-dict";
 }
 
-def FMI3_InitialDepOp : FMI3<"initial_dep",
+def FMI3_InitialDepOp : FMI3_Op<"initial_dep",
     [HasParent<"mlir::ModuleOp">]>
 {
     let summary = [{
@@ -209,12 +224,12 @@ def FMI3_InitialDepOp : FMI3<"initial_dep",
 
     let arguments = (ins 
         SymbolNameAttr:$sym_name,
-        I64ArrayAttr:$initial_deps);
+        I32ArrayAttr:$initial_deps);
 
     let assemblyFormat = "$sym_name attr-dict";
 }
 
-def FMI3_DynamicDepOp : FMI3<"dynamic_dep",
+def FMI3_DynamicDepOp : FMI3_Op<"dynamic_dep",
     [HasParent<"mlir::ModuleOp">]>
 {
     let summary = [{
@@ -227,12 +242,12 @@ def FMI3_DynamicDepOp : FMI3<"dynamic_dep",
 
     let arguments = (ins 
         SymbolNameAttr:$sym_name,
-        I64ArrayAttr:$dynamic_deps);
+        I32ArrayAttr:$dynamic_deps);
 
     let assemblyFormat = "$sym_name attr-dict";
 }
 
-def FMI3_StartOp : FMI3<"start",
+def FMI3_StartOp : FMI3_Op<"start",
     [HasParent<"mlir::ModuleOp">]>
 {
     let summary = [{
@@ -244,10 +259,28 @@ def FMI3_StartOp : FMI3<"start",
     }];
 
     let arguments = (ins 
-        SymbolNameAttr:$sym_name,
+        I32Attr:$value_reference,
         TypeAttr:$type,
         OptionalAttr<AnyAttr>:$start_value);
 
-    let assemblyFormat = "$sym_name attr-dict `:` $type";
+    let assemblyFormat = "`vr` `=` $value_reference attr-dict `:` $type";
+}
+
+def FMI3_InitialUnknownOp : FMI3_Op<"unknown",
+    [HasParent<"mlir::ModuleOp">]>
+{
+    let summary = [{
+        Operation holding the initial unknown variables.
+    }];
+
+    let description = [{
+        The operation holds the list of variables without start values.
+    }];
+
+    let arguments = (ins
+        I32ArrayAttr:$unknowns
+    );
+
+    let assemblyFormat = "$unknowns attr-dict";
 }
 #endif // MARCO_DIALECT_FMI3_IR_OPS_TD

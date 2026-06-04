@@ -5,8 +5,6 @@ include "marco/Dialect/FMI3/IR/Dialect.td"
 include "mlir/IR/AttrTypeBase.td"
 include "mlir/IR/BuiltinAttributeInterfaces.td"
 
-include "mlir/IR/EnumAttr.td"
-
 //===---------------------------------------------------------------------===//
 // FMI3 attribute definitions
 //===---------------------------------------------------------------------===//
@@ -57,49 +55,6 @@ def FMI3_CoSimulationAttr
         DefaultValuedParameter<"bool", "false">:$needsExecutionTool,
         DefaultValuedParameter<"uint32_t", "false">:$maxOutputDerivativeOrder);
     let assemblyFormat = "`<` struct(params) `>`";
-}
-
-def FMI3_VarCausality : I32EnumAttr<
-    "Causality", "FMI Variable causality",
-    [
-        I32EnumAttrCase<"Parameter", 0, "parameter">,
-        I32EnumAttrCase<"Calculated Parameter", 1, "calculatedParameter">,
-        I32EnumAttrCase<"Input", 2, "input">,
-        I32EnumAttrCase<"Output", 3, "output">,
-        I32EnumAttrCase<"Local", 4, "local">,
-        I32EnumAttrCase<"Independent", 5, "independent">,
-    ]> {
-    let cppNamespace = "::mlir::fmi3";
-}
-
-def FMI3_VarCausalityAttr
-    : EnumAttr<FMI_Dialect, FMI3_VarCausality, "causality">
-{
-    let summary = "Variable's Causality.";
-    let description = [{
-        Attribute representing a variable's causality.
-    }];
-}
-
-def FMI3_VarVariability : I32EnumAttr<
-    "Variability", "FMI Variable variability",
-    [
-        I32EnumAttrCase<"Constant", 0, "constant">,
-        I32EnumAttrCase<"Discrete", 1, "discrete">,
-        I32EnumAttrCase<"Continuous", 2, "continuous">,
-        I32EnumAttrCase<"Fixed", 3, "fixed">,
-        I32EnumAttrCase<"Tunable", 4, "tunable">
-    ]> {
-    let cppNamespace = "::mlir::fmi3";
-}
-
-def FMI3_VarVariabilityAttr
-    : EnumAttr<FMI_Dialect, FMI3_VarVariability, "variablility">
-{
-    let summary = "Variable's Variability.";
-    let description = [{
-        Attribute representing a variable's variability.
-    }];
 }
 
 #endif // MARCO_DIALECT_FMI3_IR_ATTRIBUTES_TD
