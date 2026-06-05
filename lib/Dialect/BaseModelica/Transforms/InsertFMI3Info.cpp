@@ -31,7 +31,7 @@ public:
 
 private:
   static std::string getTime();
-  std::string generateInstanceToken(llvm::StringRef modelName);
+  std::string generateInstantiationToken(llvm::StringRef modelName);
   mlir::fmi3::VariableOp createVariableOp(mlir::OpBuilder &builder, mlir::ModuleOp moduleOp, VariableOp var, int index, StartOp start, bool isState, llvm::SmallVector<int32_t> &unknowns);
   mlir::Type getType(mlir::OpBuilder &builder, VariableOp var);
   mlir::fmi3::Causality getCausality(VariableOp var);
@@ -71,7 +71,7 @@ mlir::LogicalResult InsertFMI3InfoPass::processModelOp(ModelOp modelOp) {
   
   // Model Instance Token
   builder.setInsertionPointToEnd(moduleOp.getBody());
-  builder.create<mlir::fmi3::InstanceTokenOp>(modelOp.getLoc(), generateInstanceToken(modelOp.getSymName()));
+  builder.create<mlir::fmi3::InstantiationTokenOp>(modelOp.getLoc(), generateInstantiationToken(modelOp.getSymName()));
   
   // Model Description
   builder.setInsertionPointToEnd(moduleOp.getBody());
@@ -236,7 +236,7 @@ std::string InsertFMI3InfoPass::getTime(){
     return date;
   }
 
-std::string InsertFMI3InfoPass::generateInstanceToken(llvm::StringRef modelName){
+std::string InsertFMI3InfoPass::generateInstantiationToken(llvm::StringRef modelName){
     
     std::mt19937 localGen(llvm::hash_value(modelName));
     llvm::SmallString<36> token;
@@ -404,7 +404,7 @@ llvm::SmallVector<int32_t> InsertFMI3InfoPass::getDynamicDependencies(int32_t va
       auto depVar = varOps.lookup(dep);
       if(dynamicDependencies.lookup(dep).empty()){
         // dependecy to state variable 
-        if(depVar.getCausality()==mlir::fmi3::Causality::Local || depVar.getCausality()==mlir::fmi3::Causality::Input || !depVar.getIsAlgebraic()) {
+        if((depVar.getCausality()==mlir::fmi3::Causality::Local || depVar.getCausality()==mlir::fmi3::Causality::Input) && !depVar.getIsAlgebraic()) {
           dependencies.insert(dep);
         }
       }else{

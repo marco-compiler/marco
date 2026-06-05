@@ -78,9 +78,9 @@ def FMI3_ModelNameOp : FMI3_Op<"model_name",
         ```
     }];
 
-    let arguments = (ins StrAttr:$name);
+    let arguments = (ins StrAttr:$modelName);
 
-    let assemblyFormat = "$name attr-dict";
+    let assemblyFormat = "$modelName attr-dict";
 }
 
 def FMI3_ModelDescOp : FMI3_Op<"model_desc",
@@ -96,10 +96,10 @@ def FMI3_ModelDescOp : FMI3_Op<"model_desc",
 
     let arguments = (ins 
         StrAttr:$generationDateAndTime,
-        DefaultValuedAttr<StrAttr, "\"3\"">:$version,
+        DefaultValuedAttr<StrAttr, "\"3\"">:$fmiVersion,
         DefaultValuedAttr<StrAttr, "\"MARCO\"">:$generationTool,
         DefaultValuedAttr<StrAttr, "\"structured\"">:$naming_convention,
-        DefaultValuedAttr<BoolAttr, "false">:$isCoSimulation
+        DefaultValuedAttr<BoolAttr, "true">:$isCoSimulation
         );
 
     let assemblyFormat = "attr-dict";
@@ -240,7 +240,7 @@ def FMI3_EndTimeOp : FMI3_Op<"end_time",
     let assemblyFormat = "($end_time^) : (`unspecified`)? attr-dict";
 }
 
-def FMI3_InstanceTokenOp : FMI3_Op<"instance_token",
+def FMI3_InstantiationTokenOp : FMI3_Op<"instantiation_token",
     [HasParent<"mlir::ModuleOp">]>
 {
     let summary = [{
@@ -250,8 +250,8 @@ def FMI3_InstanceTokenOp : FMI3_Op<"instance_token",
     let description = [{
         The operation holds the information about the uuid instance token of the FMU instance.
     }];
-    let arguments = (ins StrAttr:$instance_token);
-    let assemblyFormat = "$instance_token attr-dict";
+    let arguments = (ins StrAttr:$instantiation_token);
+    let assemblyFormat = "$instantiation_token attr-dict";
 }
 
 def FMI3_InitialDepOp : FMI3_Op<"initial_dep",
