@@ -54,6 +54,8 @@
 #include "llvm/Support/Program.h"
 #include "llvm/Support/ToolOutputFile.h"
 #include "llvm/TargetParser/Host.h"
+#include "marco/Dialect/FMI3/IR/Dialect.h"
+#include "marco/Dialect/FMI3/Transforms/Passes.h"
 
 using namespace ::marco;
 using namespace ::marco::frontend;
@@ -955,6 +957,9 @@ void CodeGenAction::buildMLIRModelSolvingPipeline(mlir::PassManager &pm) {
     pm.addPass(mlir::bmodelica::createVariablesPromotionPass());
   }
 
+  
+
+
   // Try to solve the cycles by substitution.
   pm.addPass(createMLIRSCCSolvingBySubstitutionPass());
 
@@ -962,13 +967,15 @@ void CodeGenAction::buildMLIRModelSolvingPipeline(mlir::PassManager &pm) {
   // substitutions.
   pm.addPass(mlir::createCanonicalizerPass());
 
-  // emit fmu xml
+    // emit fmu xml
   if (ci.getFrontendOptions().fmu) {
+    pm.addPass(mlir::bmodelica::createInsertFMI3InfoPass());
     std::unique_ptr<llvm::raw_ostream> xmlFile;
     if(!ci.getFrontendOptions().fmuXmlPath.empty()){
       xmlFile = ci.createOutputFile(ci.getFrontendOptions().fmuXmlPath, false);
     }
-    pm.addPass(mlir::bmodelica::createGenerateFMUXMLPass(std::move(xmlFile)));
+    pm.addPass(mlir::fmi3::createExportFMI3XMLPass(std::move(xmlFile)));
+    //pm.addPass(mlir::bmodelica::createGenerateFMUXMLPass(std::move(xmlFile)));
   }
 
   if (ci.getCodeGenOptions().singleValuedInductionElimination) {

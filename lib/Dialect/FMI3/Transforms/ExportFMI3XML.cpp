@@ -48,13 +48,13 @@ public:
     auto typedAttr = mlir::dyn_cast<mlir::TypedAttr>(startAttr);
     llvm::TypeSwitch<mlir::TypedAttr>(typedAttr)
         .Case<mlir::FloatAttr>([&](mlir::FloatAttr attr){
-          printAttr(attrName, attr.getValue().convertToDouble());
+          printAttrVec<double>(attrName, {attr.getValue().convertToDouble()});
         })
         .Case<mlir::IntegerAttr>([&](mlir::IntegerAttr attr){
-          printAttr(attrName, attr.getInt());
+          printAttrVec<llvm::APInt>(attrName, {attr.getValue()});
         })
         .Case<mlir::BoolAttr>([&](mlir::BoolAttr attr){
-          printAttr(attrName, attr.getValue());
+          printAttrVec<bool>(attrName, {attr.getValue()});
         })
         .Case<mlir::ArrayAttr>([&](mlir::ArrayAttr attrs){
           llvm::SmallVector<bool> values = llvm::to_vector(attrs.getAsValueRange<mlir::BoolAttr>());
@@ -251,7 +251,7 @@ void ExportFMI3XMLPass::runOnOperation() {
     if(var.getVariability() != Variability::Continuous){
       xml.printAttr("variability", var.getVariability());
     }
-    if(var.getIsExactInitial() && (var.getCausality()==Causality::Local || var.getCausality()==Causality::Output)){
+    if(var.getIsExactInitial() &&  var.getVariability()!=Variability::Constant && (var.getCausality()==Causality::Local || var.getCausality()==Causality::Output)){
       xml.printAttr("initial", "exact");
     }
     if(auto start = starts.lookup(var.getValueReference())){
