@@ -1060,6 +1060,9 @@ void CodeGenAction::buildMLIRLoweringPipeline(mlir::PassManager &pm) {
 
   pm.addPass(mlir::createKINSOLToFuncConversionPass());
   pm.addPass(mlir::createRuntimeToFuncConversionPass());
+  if(ci.getFrontendOptions().fmu){
+    pm.addPass(mlir::createFMI3ToFuncConversionPass());
+  }
   pm.addNestedPass<mlir::func::FuncOp>(mlir::createCanonicalizerPass());
 
   // Recreate structured control flow whenever possible.

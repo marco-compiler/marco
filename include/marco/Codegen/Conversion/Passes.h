@@ -20,6 +20,7 @@
 #include "marco/Codegen/Conversion/RuntimeToFunc/RuntimeToFunc.h"
 #include "marco/Codegen/Conversion/RuntimeToLLVM/RuntimeToLLVM.h"
 #include "marco/Codegen/Conversion/SUNDIALSToFunc/SUNDIALSToFunc.h"
+#include "marco/Codegen/Conversion/FMI3ToFunc/FMI3ToFunc.h"
 
 namespace marco::codegen {
 /// Generate the code for registering passes

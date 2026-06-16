@@ -2,6 +2,7 @@
 
 #include "marco/Dialect/BaseModelica/Transforms/InsertFMI3Info.h"
 #include "marco/Dialect/BaseModelica/IR/Dialect.h"
+#include "mlir/Dialect/MemRef/IR/MemRef.h"
 #include "marco/Dialect/FMI3/IR/Dialect.h"
 #include "llvm/Support/Debug.h"
 #include "llvm/Support/Chrono.h"
@@ -33,6 +34,7 @@ private:
   static std::string getTime();
   std::string generateInstantiationToken(llvm::StringRef modelName);
   mlir::fmi3::VariableOp createVariableOp(mlir::OpBuilder &builder, mlir::ModuleOp moduleOp, VariableOp var, int index, StartOp start, bool isState, llvm::SmallVector<int32_t> &unknowns);
+  mlir::fmi3::VariableSetterOp createVariableSetterOp(mlir::OpBuilder &builder, mlir::Location loc, VariableOp varOp, mlir::fmi3::VariableOp var);
   mlir::Type getType(mlir::OpBuilder &builder, VariableOp var);
   mlir::fmi3::Causality getCausality(VariableOp var);
   mlir::fmi3::Variability getVariability(VariableOp var);
@@ -109,6 +111,12 @@ mlir::LogicalResult InsertFMI3InfoPass::processModelOp(ModelOp modelOp) {
   llvm::SmallVector<int32_t> dynamics;
   llvm::StringMap<int32_t> variables;
   llvm::DenseMap<int32_t, mlir::fmi3::VariableOp> varOps;
+  llvm::SmallVector<int32_t> floats;
+  llvm::SmallVector<mlir::Attribute> floats_dim;
+  llvm::SmallVector<int32_t> ints;
+  llvm::SmallVector<mlir::Attribute> ints_dim;
+  llvm::SmallVector<int32_t> bools;
+  llvm::SmallVector<mlir::Attribute> bools_dim;
   
   // Model States
   llvm::SmallVector<std::pair<llvm::StringRef, llvm::StringRef>> states;
@@ -151,7 +159,34 @@ mlir::LogicalResult InsertFMI3InfoPass::processModelOp(ModelOp modelOp) {
     }
     auto start = starts.lookup(variable.getSymName());
     varOps[i] = createVariableOp(builder, moduleOp, variable, i, start, isState, unknowns);
+    llvm::TypeSwitch<mlir::Type>(variable.getType().getElementType())
+      .Case<RealType>([&](auto t){
+        floats.push_back(i);
+        floats_dim.push_back(varOps[i].getDimensions());
+      })
+      .Case<IntegerType>([&](auto t){
+        ints.push_back(i);
+        ints_dim.push_back(varOps[i].getDimensions());
+      })
+      .Case<BooleanType>([&](auto t){
+        bools.push_back(i);
+        bools_dim.push_back(varOps[i].getDimensions());
+      });
+    createVariableSetterOp(builder, variable.getLoc(), variable, varOps[i]);
     ++i;      
+  }
+  // Model Variable Types
+  if(!floats.empty()){
+    builder.setInsertionPointToEnd(moduleOp.getBody());
+    builder.create<mlir::fmi3::FloatVarsOp>(modelOp.getLoc(), builder.getI32ArrayAttr(floats), builder.getArrayAttr(floats_dim)); 
+  }
+  if(!ints.empty()){
+    builder.setInsertionPointToEnd(moduleOp.getBody());
+    builder.create<mlir::fmi3::IntVarsOp>(modelOp.getLoc(), builder.getI32ArrayAttr(ints), builder.getArrayAttr(ints_dim)); 
+  }
+  if(!bools.empty()){
+    builder.setInsertionPointToEnd(moduleOp.getBody());
+    builder.create<mlir::fmi3::BoolVarsOp>(modelOp.getLoc(), builder.getI32ArrayAttr(bools), builder.getArrayAttr(bools_dim)); 
   }
 
   // Model State Variables and Derivatives
@@ -288,11 +323,37 @@ mlir::fmi3::VariableOp InsertFMI3InfoPass::createVariableOp(mlir::OpBuilder &bui
   return varOp;
 }  
 
+mlir::fmi3::VariableSetterOp InsertFMI3InfoPass::createVariableSetterOp(mlir::OpBuilder &builder, mlir::Location loc, VariableOp varOp, mlir::fmi3::VariableOp var){
+  bool tensorMode = true;
+  // Setter: TensorType arg
+  if(tensorMode){
+  llvm::SmallVector<int64_t> shape;
+  for(auto dim : var.getDimensions().getAsRange<mlir::IntegerAttr>()){
+    shape.push_back(dim.getInt());
+  }
+  mlir::Type inputType = varOp.getType().isScalar()? var.getType() : mlir::RankedTensorType::get(shape, var.getType());
+
+  
+  auto functionOp = builder.create<mlir::fmi3::VariableSetterOp>(
+      loc, ("var_setter_"+varOp.getSymName().str()), builder.getFunctionType(inputType, {}));
+
+  mlir::Block *entryBlock = functionOp.addEntryBlock();
+  builder.setInsertionPointToStart(entryBlock);
+
+  // mlir::Value newValue = builder.create<CastOp>(
+  //     loc, inputType, functionOp.getArgument(0));
+
+  builder.create<QualifiedVariableSetOp>(loc, varOp, functionOp.getArgument(0));
+  builder.create<mlir::fmi3::ReturnOp>(loc);
+  return functionOp;
+  }
+}
+
 mlir::Type InsertFMI3InfoPass::getType(mlir::OpBuilder &builder, VariableOp var){
   return llvm::TypeSwitch<mlir::Type, mlir::Type>(
       var.getType().getElementType()
     ).Case<RealType>([&](auto t){return builder.getF64Type();})
-    .Case<IntegerType>([&](auto t){return builder.getI32Type();})
+    .Case<IntegerType>([&](auto t){return builder.getI64Type();})
     .Case<BooleanType>([&](auto t){return builder.getI1Type();})
     .Default([&](auto t){ 
       var.getType().getElementType().dump(); 

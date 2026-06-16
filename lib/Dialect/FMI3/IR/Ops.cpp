@@ -60,6 +60,25 @@ void printPrintableIndicesList(mlir::OpAsmPrinter &printer, mlir::Operation *op,
 
 
 //===---------------------------------------------------------------------===//
-// VariableOp
+// VariableSetterOp
+namespace mlir::fmi3 {
+void VariableSetterOp::build(mlir::OpBuilder &builder, mlir::OperationState &state,
+                       llvm::StringRef name, mlir::FunctionType functionType) {
+  state.addAttribute(mlir::SymbolTable::getSymbolAttrName(),
+                     builder.getStringAttr(name));
 
+  state.addAttribute(getFunctionTypeAttrName(state.name),
+                     mlir::TypeAttr::get(functionType));
 
+  state.addRegion();
+}
+}
+
+//===---------------------------------------------------------------------===//
+// ReturnOp
+
+namespace mlir::fmi3 {
+void ReturnOp::build(mlir::OpBuilder &builder, mlir::OperationState &state) {
+  build(builder, state, {});
+}
+} // namespace mlir::fmi3

@@ -483,4 +483,27 @@ def AllToLLVMConversionPass : Pass<"convert-all-to-llvm"> {
     let constructor = "mlir::createAllToLLVMConversionPass()";
 }
 
+//===---------------------------------------------------------------------===//
+// FMI3 to Func
+//===---------------------------------------------------------------------===//
+
+def FMI3ToFuncConversionPass
+    : Pass<"convert-fmi3-to-func", "mlir::ModuleOp">
+{
+    let summary = "FMI3: conversion to Func dialect";
+
+    let description = [{
+        // TODO
+    }];
+
+    let dependentDialects = [
+        "mlir::arith::ArithDialect",
+        "mlir::cf::ControlFlowDialect",
+        "mlir::func::FuncDialect",
+        "mlir::LLVM::LLVMDialect"
+    ];
+
+    let constructor = "mlir::createFMI3ToFuncConversionPass()";
+}
+
 #endif // MARCO_CODEGEN_CONVERSION_PASSES_TD

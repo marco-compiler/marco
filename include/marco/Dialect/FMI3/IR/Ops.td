@@ -326,4 +326,150 @@ def FMI3_InitialUnknownOp : FMI3_Op<"unknown",
 
     let assemblyFormat = "$unknowns attr-dict";
 }
+
+def FMI3_FloatVarsOp : FMI3_Op<"float_vars",
+    [HasParent<"mlir::ModuleOp">]>
+{
+    let summary = [{
+        Operation holding the value reference of float type variables.
+    }];
+
+    let description = [{
+        Operation holding the value reference of float type variables.
+    }];
+
+    let arguments = (ins ArrayAttr:$vrs, ArrayAttr:$dim);
+
+    let assemblyFormat = "$vrs attr-dict";
+}
+
+def FMI3_IntVarsOp : FMI3_Op<"int_vars",
+    [HasParent<"mlir::ModuleOp">]>
+{
+    let summary = [{
+        Operation holding the value reference of integer type variables.
+    }];
+
+    let description = [{
+        Operation holding the value reference of integer type variables.
+    }];
+
+    let arguments = (ins ArrayAttr:$vrs, ArrayAttr:$dim);
+
+    let assemblyFormat = "$vrs attr-dict";
+}
+
+def FMI3_BoolVarsOp : FMI3_Op<"bool_vars",
+    [HasParent<"mlir::ModuleOp">]>
+{
+    let summary = [{
+        Operation holding the value reference of boolean type variables.
+    }];
+
+    let description = [{
+        Operation holding the value reference of boolean type variables.
+    }];
+
+    let arguments = (ins ArrayAttr:$vrs, ArrayAttr:$dim);
+
+    let assemblyFormat = "$vrs attr-dict";
+}
+
+def FMI3_VariableSetterOp : FMI3_Op<"variable_setter",
+    [Symbol,FunctionOpInterface,
+    HasParent<"mlir::ModuleOp">]>
+{
+    let summary = "Setter interface for a simulation variable.";
+
+    let description = [{
+        The operation represents a function to be called to modify the value
+        of a specific variable.
+        It takes as argument the value to be set to the variable.
+        ```
+    }];
+
+    let arguments = (ins
+        SymbolNameAttr:$sym_name,
+        TypeAttrOf<FunctionType>:$function_type,
+        OptionalAttr<DictArrayAttr>:$arg_attrs,
+        OptionalAttr<DictArrayAttr>:$res_attrs);
+
+    let regions = (region AnyRegion:$bodyRegion);
+    
+    let skipDefaultBuilders = 1;
+    let builders = [
+        OpBuilder<(ins "::llvm::StringRef":$name, "mlir::FunctionType":$type)>
+    ];
+
+    let assemblyFormat = "attr-dict `:` $bodyRegion";
+    let extraClassDeclaration = [{
+        /// @name CallableOpInterface methods
+        /// {
+
+        /// Returns the region on the current operation that is callable. This may
+        /// return null in the case of an external callable object, e.g. an external
+        /// function.
+        mlir::Region* getCallableRegion()
+        {
+            return isExternal() ? nullptr : &getBodyRegion();
+        }
+
+        /// Returns the results types that the callable region produces when
+        /// executed.
+        llvm::ArrayRef<mlir::Type> getCallableResults()
+        {
+            return getFunctionType().getResults();
+        }
+
+        /// }
+        /// @name FunctionOpInterface methods
+        /// {
+
+        /// Returns the argument types of this function.
+        llvm::ArrayRef<mlir::Type> getArgumentTypes()
+        {
+            return getFunctionType().getInputs();
+        }
+
+        /// Returns the result types of this function.
+        llvm::ArrayRef<mlir::Type> getResultTypes()
+        {
+            return getFunctionType().getResults();
+        }
+
+        /// }
+        /// @name SymbolOpInterface methods
+        /// {
+
+        bool isDeclaration()
+        {
+            return isExternal();
+        }
+
+        /// }
+    }];
+}
+
+def FMI3_ReturnOp : FMI3_Op<"return",
+    [Terminator,
+    ParentOneOf<["VariableSetterOp"]>]>
+{
+    let summary = "Function return operation.";
+
+    let description = [{
+        The `fmi3.return` operation represents a return operation within
+        a generic function. The operand number and types must match the
+        signature of the function that contains the operation.
+        ```
+    }];
+
+    let arguments = (ins Variadic<AnyType>:$values);
+    let results = (outs);
+
+    let assemblyFormat = "attr-dict ($values^ `:` type($values))?";
+
+    let builders = [
+        OpBuilder<(ins)>,
+    ];
+}
 #endif // MARCO_DIALECT_FMI3_IR_OPS_TD

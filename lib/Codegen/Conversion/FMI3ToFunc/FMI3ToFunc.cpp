@@ -1,0 +1,443 @@
+#include "marco/Codegen/Conversion/FMI3ToFunc/FMI3ToFunc.h"
+#include "marco/Dialect/FMI3/IR/Dialect.h"
+#include "mlir/Conversion/LLVMCommon/Pattern.h"
+#include "mlir/Dialect/Arith/IR/Arith.h"
+#include "mlir/Dialect/ControlFlow/IR/ControlFlowOps.h"
+#include "mlir/Dialect/Func/IR/FuncOps.h"
+#include "mlir/Dialect/LLVMIR/LLVMDialect.h"
+#include "mlir/IR/IRMapping.h"
+#include "mlir/Transforms/DialectConversion.h"
+#include "mlir/Dialect/MemRef/IR/MemRef.h"
+
+namespace mlir {
+#define GEN_PASS_DEF_FMI3TOFUNCCONVERSIONPASS
+#include "marco/Codegen/Conversion/Passes.h.inc"
+} // namespace mlir
+
+using namespace ::mlir::fmi3;
+
+namespace {
+/// Generic rewrite pattern that provides some utility functions.
+template <typename Op>
+class FMI3OpRewritePattern : public mlir::OpRewritePattern<Op> {
+public:
+  using mlir::OpRewritePattern<Op>::OpRewritePattern;
+
+protected:
+  mlir::Value createGlobalString(mlir::OpBuilder &builder, mlir::Location loc,
+                                 mlir::ModuleOp moduleOp, mlir::StringRef name,
+                                 mlir::StringRef value) const {
+    mlir::LLVM::GlobalOp global;
+
+    {
+      // Create the global at the entry of the module.
+      mlir::OpBuilder::InsertionGuard insertGuard(builder);
+      builder.setInsertionPointToStart(moduleOp.getBody());
+
+      auto type = mlir::LLVM::LLVMArrayType::get(
+          mlir::IntegerType::get(builder.getContext(), 8), value.size() + 1);
+
+      global = builder.create<mlir::LLVM::GlobalOp>(
+          loc, type, true, mlir::LLVM::Linkage::Internal, name,
+          builder.getStringAttr(
+              llvm::StringRef(value.data(), value.size() + 1)));
+    }
+
+    // Get the pointer to the first character of the global string.
+    mlir::Value globalPtr =
+        builder.create<mlir::LLVM::AddressOfOp>(loc, global);
+
+    mlir::Type type = mlir::LLVM::LLVMArrayType::get(
+        mlir::IntegerType::get(builder.getContext(), 8), value.size() + 1);
+
+    return builder.create<mlir::LLVM::GEPOp>(
+        loc, mlir::LLVM::LLVMPointerType::get(builder.getContext()), type,
+        globalPtr, llvm::ArrayRef<mlir::LLVM::GEPArg>{0, 0});
+  }
+
+  void createConstantFunc(
+      mlir::OpBuilder &builder, mlir::Location loc, llvm::StringRef name,
+      mlir::Type returnType,
+      llvm::function_ref<mlir::Value(mlir::OpBuilder &, mlir::Location)>
+          valueConstructor) const {
+    mlir::OpBuilder::InsertionGuard guard(builder);
+
+    mlir::FunctionType funcType = builder.getFunctionType({}, returnType);
+    mlir::func::FuncOp funcOp =
+        builder.create<mlir::func::FuncOp>(loc, name, funcType);
+    mlir::Block *entryBlock = funcOp.addEntryBlock();
+    builder.setInsertionPointToEnd(entryBlock);
+
+    mlir::Value value = valueConstructor(builder, loc);
+    builder.create<mlir::func::ReturnOp>(loc, value);
+  }
+};
+} // namespace
+
+namespace {
+
+class InstantiationTokenOpLowering : public FMI3OpRewritePattern<InstantiationTokenOp> {
+public:
+  using FMI3OpRewritePattern<InstantiationTokenOp>::FMI3OpRewritePattern;
+
+  mlir::LogicalResult
+  matchAndRewrite(InstantiationTokenOp op,
+                  mlir::PatternRewriter &rewriter) const override {
+    mlir::Location loc = op.getLoc();
+    auto moduleOp = op->getParentOfType<mlir::ModuleOp>();
+
+    // char* type.
+    mlir::Type opaquePtrType = mlir::LLVM::LLVMPointerType::get(getContext());
+
+    auto funcOp = rewriter.create<mlir::func::FuncOp>(
+        loc, "getInstantiationToken", rewriter.getFunctionType({}, opaquePtrType));
+
+    mlir::Block *entryBlock = funcOp.addEntryBlock();
+    rewriter.setInsertionPointToStart(entryBlock);
+
+    // Create a global string containing the token.
+    mlir::Value result =
+        createGlobalString(rewriter, loc, moduleOp, "instantiationToken", op.getInstantiationToken());
+
+    rewriter.create<mlir::func::ReturnOp>(loc, result);
+
+    rewriter.eraseOp(op);
+    return mlir::success();
+  }
+};
+
+template <typename Op>
+class GenericTypesOpLoweing : public FMI3OpRewritePattern<Op> {
+
+protected:
+  virtual std::string getFuncName() const = 0;
+  virtual mlir::Type getFuncType(mlir::PatternRewriter &rewriter) const = 0;
+  mlir::LogicalResult createGetters(mlir::PatternRewriter &rewriter, mlir::Location loc, mlir::ArrayAttr varAttrs) const {
+    
+    // Ptr to the index
+    mlir::Type ptrType =
+        mlir::LLVM::LLVMPointerType::get(rewriter.getContext());
+    
+    llvm::SmallVector<mlir::Type, 2> argTypes;
+    argTypes.push_back(rewriter.getI64Type());
+    argTypes.push_back(ptrType);
+
+    auto getfuncOp = rewriter.create<mlir::func::FuncOp>(
+        loc, "get"+getFuncName(),
+        rewriter.getFunctionType(argTypes, rewriter.getF64Type()));
+
+    // Create the entry block.
+    mlir::Block *entryBlock = getfuncOp.addEntryBlock();
+    
+    // Create the last block receiving the value to be returned.
+    mlir::Block *returnBlock = rewriter.createBlock(
+        &getfuncOp.getFunctionBody(), getfuncOp.getFunctionBody().end(),
+        rewriter.getF64Type(), loc);
+    
+    rewriter.setInsertionPointToEnd(returnBlock);
+
+    rewriter.create<mlir::func::ReturnOp>(loc, returnBlock->getArgument(0));
+    
+    // Create the blocks and the switch.
+    size_t numCases = varAttrs.size();
+    llvm::SmallVector<int64_t> caseValues(numCases);
+    llvm::SmallVector<mlir::Block *> caseBlocks(numCases);
+    llvm::SmallVector<mlir::ValueRange> caseOperandsRefs(numCases);
+
+    for(size_t i = 0; i < numCases; ++i){
+      caseValues[i] = mlir::dyn_cast<mlir::IntegerAttr>(varAttrs[i]).getInt();
+      caseBlocks[i] = rewriter.createBlock(returnBlock);
+      caseOperandsRefs[i] = {};
+    }
+
+    rewriter.setInsertionPointToStart(entryBlock);
+    mlir::Value defaultOperand = rewriter.create<mlir::arith::ConstantOp>(
+        loc, rewriter.getF64FloatAttr(0));
+
+    rewriter.create<mlir::cf::SwitchOp>(
+        loc, entryBlock->getArgument(0), returnBlock, defaultOperand,
+        rewriter.getI64TensorAttr(caseValues), caseBlocks, caseOperandsRefs);
+
+    rewriter.setInsertionPointToStart(entryBlock);
+
+    // Populate the case blocks.
+    for (auto vr : llvm::enumerate(
+             varAttrs.getAsRange<mlir::IntegerAttr>())) {
+      size_t i = vr.index();
+      rewriter.setInsertionPointToStart(caseBlocks[i]);
+      std::string name = "var_getter_"+std::to_string(vr.value().getInt()-1);
+      mlir::FlatSymbolRefAttr getterName = mlir::FlatSymbolRefAttr::get(rewriter.getContext(), name);
+      mlir::func::CallOp callOp;
+      callOp = rewriter.create<mlir::func::CallOp>(
+          loc, getterName.getValue(), rewriter.getF64Type(),
+          getfuncOp.getArgument(1));
+      rewriter.create<mlir::cf::BranchOp>(loc, returnBlock,
+                                          callOp.getResult(0));
+    }
+    rewriter.setInsertionPointAfter(getfuncOp);
+    return mlir::success();
+  }
+  mlir::LogicalResult createSetters(mlir::PatternRewriter &rewriter, mlir::Location loc, mlir::ArrayAttr varAttrs, mlir::ArrayAttr dimAttrs)const {
+    llvm::SmallVector<mlir::Type, 3> argTypes_set;
+    argTypes_set.push_back(rewriter.getI64Type());
+    argTypes_set.push_back(mlir::MemRefType::get({mlir::ShapedType::kDynamic}, getFuncType(rewriter)));
+    
+    auto setfuncOp = rewriter.create<mlir::func::FuncOp>(
+        loc, "set"+getFuncName(),
+        rewriter.getFunctionType(argTypes_set, {}));
+
+    // Create the entry block.
+    mlir::Block *entryBlock_set = setfuncOp.addEntryBlock();
+    
+    // Create the last block receiving the value to be returned.
+    mlir::Block *returnBlock_set = rewriter.createBlock(
+        &setfuncOp.getFunctionBody(), setfuncOp.getFunctionBody().end());
+
+    rewriter.setInsertionPointToEnd(returnBlock_set);
+
+    rewriter.create<mlir::func::ReturnOp>(loc);
+
+    // Create the blocks and the switch.
+    size_t numCases = varAttrs.size();
+    llvm::SmallVector<int64_t> caseValues(numCases);
+    llvm::SmallVector<mlir::Block *> caseBlocks(numCases);
+    llvm::SmallVector<mlir::ValueRange> caseOperandsRefs(numCases);
+
+    for(size_t i = 0; i < numCases; ++i){
+      caseValues[i] = mlir::dyn_cast<mlir::IntegerAttr>(varAttrs[i]).getInt();
+      caseBlocks[i] = rewriter.createBlock(returnBlock_set);
+      caseOperandsRefs[i] = {};
+    }
+
+    rewriter.setInsertionPointToStart(entryBlock_set);
+    rewriter.create<mlir::cf::SwitchOp>(
+        loc, entryBlock_set->getArgument(0), returnBlock_set, mlir::ValueRange{},
+        rewriter.getI64TensorAttr(caseValues), caseBlocks, caseOperandsRefs);
+
+    
+    //rewriter.setInsertionPointToStart(entryBlock_set);
+    // Populate the case blocks.
+    for (auto vr : llvm::enumerate(
+             varAttrs.getAsRange<mlir::IntegerAttr>())) {
+      size_t i = vr.index();
+      rewriter.setInsertionPointToStart(caseBlocks[i]);
+      std::string name = "var_setter_"+std::to_string(vr.value().getInt()-1);
+      mlir::FlatSymbolRefAttr setterName = mlir::FlatSymbolRefAttr::get(rewriter.getContext(), name);
+      mlir::ArrayAttr dim = mlir::dyn_cast<mlir::ArrayAttr>(dimAttrs[i]);
+      llvm::SmallVector<int64_t> shape;
+      int64_t size = 1;
+      for(auto d : dim.getAsRange<mlir::IntegerAttr>()){
+        shape.push_back(d.getInt());
+        size*=d.getInt();
+      }
+      llvm::SmallVector<int64_t, 1> sizeArr;
+      sizeArr.push_back(size);
+      mlir::Type inputType = mlir::MemRefType::get(sizeArr, getFuncType(rewriter));
+      mlir::Value newValue = rewriter.create<mlir::memref::CastOp>(
+        loc, inputType, setfuncOp.getArgument(1));
+      if(shape.size()>1){
+        mlir::MemRefType memRefType = mlir::MemRefType::get(shape, getFuncType(rewriter));
+        mlir::ReassociationIndices reassociation;
+        for(size_t i=0; i<shape.size(); i++){
+          reassociation.push_back(i);
+        }
+        llvm::SmallVector<mlir::ReassociationIndices> reassociationList = {reassociation};
+        newValue = rewriter.create<mlir::memref::ExpandShapeOp>(
+          loc, memRefType, newValue, reassociationList);
+      }else if(shape.empty()){
+        mlir::MemRefType memRefType = mlir::MemRefType::get(shape, getFuncType(rewriter));
+        llvm::SmallVector<mlir::ReassociationIndices> reassociationList = {};
+        newValue = rewriter.create<mlir::memref::CollapseShapeOp>(
+          loc, memRefType, newValue, reassociationList);
+      }
+
+      mlir::func::CallOp callOp;
+      callOp = rewriter.create<mlir::func::CallOp>(
+          loc, setterName.getValue(), mlir::TypeRange(), newValue);
+      rewriter.create<mlir::cf::BranchOp>(loc, returnBlock_set);
+    }
+    rewriter.setInsertionPointAfter(setfuncOp);
+
+    return mlir::success();
+  }
+
+public:
+  using FMI3OpRewritePattern<Op>::FMI3OpRewritePattern;
+  mlir::LogicalResult
+  matchAndRewrite(Op op,
+                  mlir::PatternRewriter &rewriter) const override {
+    mlir::Location loc = op.getLoc();
+
+    if (mlir::failed(createGetters(rewriter, loc, op.getVrs()))) {
+      return mlir::failure();
+    }
+    if(mlir::failed(createSetters(rewriter, loc, op.getVrs(), op.getDim()))) {
+      return mlir::failure();
+    }
+    rewriter.eraseOp(op);
+    return mlir::success();
+  }
+};
+
+class FloatVarsOpLowering : public GenericTypesOpLoweing<FloatVarsOp> {
+public:
+  using GenericTypesOpLoweing<FloatVarsOp>::GenericTypesOpLoweing;
+protected:
+  std::string getFuncName() const override {return "FloatVariableValue";}
+  mlir::Type getFuncType(mlir::PatternRewriter &rewriter) const override {return rewriter.getF64Type();
+  
+  }
+};
+
+class IntVarsOpLowering : public GenericTypesOpLoweing<IntVarsOp> {
+public:
+  using GenericTypesOpLoweing<IntVarsOp>::GenericTypesOpLoweing;
+protected:
+  std::string getFuncName() const override {return "IntegerVariableValue";}
+  mlir::Type getFuncType(mlir::PatternRewriter &rewriter) const override {return rewriter.getI64Type();}
+};
+
+class BoolVarsOpLowering : public GenericTypesOpLoweing<BoolVarsOp> {
+public:
+  using GenericTypesOpLoweing<BoolVarsOp>::GenericTypesOpLoweing;
+protected:
+  std::string getFuncName() const override {return "BooleanVariableValue";}
+  mlir::Type getFuncType(mlir::PatternRewriter &rewriter) const override {return rewriter.getI1Type();}
+};
+
+class VariableOpLowering : public FMI3OpRewritePattern<VariableOp> {
+public:
+  using FMI3OpRewritePattern<VariableOp>::FMI3OpRewritePattern;
+
+  mlir::LogicalResult
+  matchAndRewrite(VariableOp op,
+                  mlir::PatternRewriter &rewriter) const override {
+    mlir::Location loc = op.getLoc();
+
+    // Create Set function for Variable Op
+    if(op.getValueReference()>=1){
+      //auto variableMemRefType = mlir::dyn_cast<mlir::MemRefType>(op.getType());
+      llvm::SmallVector<int64_t> shape;
+      for(auto dim : op.getDimensions().getAsRange<mlir::IntegerAttr>()){
+        shape.push_back(dim.getInt());
+      }
+      mlir::MemRefType variableMemRefType = mlir::MemRefType::get(shape, op.getType());
+      mlir::Type inputType = variableMemRefType; //op.getDimensions().empty()? op.getType() : variableMemRefType;
+    // llvm::SmallVector<mlir::Type, 2> argTypes;
+    // argTypes.push_back(op.getType());
+    // argTypes.push_back(ptrType);
+
+    auto funcOp = rewriter.create<mlir::func::FuncOp>(
+        loc, "var_setter_"+std::to_string(op.getValueReference()-1),
+        rewriter.getFunctionType(inputType, {}));
+
+    // Create the entry block.
+    mlir::Block *entryBlock = funcOp.addEntryBlock();
+    rewriter.setInsertionPointToStart(entryBlock);
+
+    // Move the function block.
+    std::string varName = op.getValueReference()==1? "var" : "var_"+std::to_string(op.getValueReference()-2);
+    mlir::Value reference = rewriter.create<mlir::memref::GetGlobalOp>(
+        loc, variableMemRefType, varName);
+    
+    // if(op.getDimensions().empty()){
+    //   rewriter.create<mlir::memref::StoreOp>(loc, entryBlock->getArgument(0), reference);
+    // }else{
+      rewriter.create<mlir::memref::CopyOp>(loc, entryBlock->getArgument(0), reference);
+    // }
+    
+    rewriter.create<mlir::func::ReturnOp>(loc);
+    }
+    return mlir::success();
+  }
+};
+
+class VariableSetterOpLowering : public FMI3OpRewritePattern<VariableSetterOp> {
+public:
+  using FMI3OpRewritePattern<VariableSetterOp>::FMI3OpRewritePattern;
+
+  mlir::LogicalResult
+  matchAndRewrite(VariableSetterOp op,
+                  mlir::PatternRewriter &rewriter) const override {
+
+    auto funcOp = rewriter.create<mlir::func::FuncOp>(
+        op.getLoc(), op.getSymName(), op.getFunctionType());
+
+    rewriter.inlineRegionBefore(op.getBodyRegion(), funcOp.getFunctionBody(),
+                                funcOp.getFunctionBody().end());
+    rewriter.eraseOp(op);
+    return mlir::success();
+  }
+};
+
+struct ReturnOpLowering : public FMI3OpRewritePattern<ReturnOp> {
+  using FMI3OpRewritePattern<ReturnOp>::FMI3OpRewritePattern;
+
+  mlir::LogicalResult
+  matchAndRewrite(ReturnOp op, mlir::PatternRewriter &rewriter) const override {
+    rewriter.replaceOpWithNewOp<mlir::func::ReturnOp>(op, op.getOperands());
+    return mlir::success();
+  }
+};
+
+} // namespace
+
+
+
+namespace {
+class FMI3ToFuncConversionPass
+    : public mlir::impl::FMI3ToFuncConversionPassBase<
+          FMI3ToFuncConversionPass> {
+public:
+  using FMI3ToFuncConversionPassBase<
+      FMI3ToFuncConversionPass>::FMI3ToFuncConversionPassBase;
+
+  void runOnOperation() override;
+
+private:
+  mlir::LogicalResult groupModelOps();
+
+  mlir::LogicalResult convertOps();
+};
+} // namespace
+
+void FMI3ToFuncConversionPass::runOnOperation() {
+  if (mlir::failed(groupModelOps())) {
+    return signalPassFailure();
+  }
+
+  if (mlir::failed(convertOps())) {
+    return signalPassFailure();
+  }
+}
+
+mlir::LogicalResult FMI3ToFuncConversionPass::groupModelOps() {
+  mlir::ModuleOp moduleOp = getOperation();
+  mlir::IRRewriter rewriter(&getContext());
+  return mlir::success();
+}
+
+mlir::LogicalResult FMI3ToFuncConversionPass::convertOps() {
+  mlir::ConversionTarget target(getContext());
+
+  target.addIllegalOp<InstantiationTokenOp, FloatVarsOp, IntVarsOp, BoolVarsOp, 
+    VariableOp, VariableSetterOp, ReturnOp>();
+
+  target.markUnknownOpDynamicallyLegal(
+      [](mlir::Operation *op) { return true; });
+
+  mlir::RewritePatternSet patterns(&getContext());
+
+  patterns
+      .insert<InstantiationTokenOpLowering, FloatVarsOpLowering, IntVarsOpLowering, BoolVarsOpLowering,
+        VariableOpLowering, VariableSetterOpLowering, ReturnOpLowering>(
+          &getContext());
+
+  return applyPartialConversion(getOperation(), target, std::move(patterns));
+}
+
+namespace mlir {
+std::unique_ptr<mlir::Pass> createFMI3ToFuncConversionPass() {
+  return std::make_unique<FMI3ToFuncConversionPass>();
+}
+} // namespace mlir
