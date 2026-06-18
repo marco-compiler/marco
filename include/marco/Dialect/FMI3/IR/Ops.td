@@ -450,9 +450,122 @@ def FMI3_VariableSetterOp : FMI3_Op<"variable_setter",
     }];
 }
 
+def FMI3_VariableGetterOp : FMI3_Op<"variable_getter",
+    [Symbol,FunctionOpInterface,
+    HasParent<"mlir::ModuleOp">]>
+{
+    let summary = "Getter interface for a FMI3 variable.";
+
+    let description = [{
+        The operation represents a function to be called to modify the value
+        of a specific FMI3 variable.
+        It takes as argument the value to be set to the variable and returns true.
+        ```
+    }];
+
+    let arguments = (ins
+        SymbolNameAttr:$sym_name,
+        TypeAttrOf<FunctionType>:$function_type,
+        OptionalAttr<DictArrayAttr>:$arg_attrs,
+        OptionalAttr<DictArrayAttr>:$res_attrs);
+
+    let regions = (region AnyRegion:$bodyRegion);
+    
+    let skipDefaultBuilders = 1;
+    let builders = [
+        OpBuilder<(ins "::llvm::StringRef":$name, "mlir::FunctionType":$type)>
+    ];
+
+    let assemblyFormat = "attr-dict `:` $bodyRegion";
+    let extraClassDeclaration = [{
+        /// @name CallableOpInterface methods
+        /// {
+
+        /// Returns the region on the current operation that is callable. This may
+        /// return null in the case of an external callable object, e.g. an external
+        /// function.
+        mlir::Region* getCallableRegion()
+        {
+            return isExternal() ? nullptr : &getBodyRegion();
+        }
+
+        /// Returns the results types that the callable region produces when
+        /// executed.
+        llvm::ArrayRef<mlir::Type> getCallableResults()
+        {
+            return getFunctionType().getResults();
+        }
+
+        /// }
+        /// @name FunctionOpInterface methods
+        /// {
+
+        /// Returns the argument types of this function.
+        llvm::ArrayRef<mlir::Type> getArgumentTypes()
+        {
+            return getFunctionType().getInputs();
+        }
+
+        /// Returns the result types of this function.
+        llvm::ArrayRef<mlir::Type> getResultTypes()
+        {
+            return getFunctionType().getResults();
+        }
+
+        /// }
+        /// @name SymbolOpInterface methods
+        /// {
+
+        bool isDeclaration()
+        {
+            return isExternal();
+        }
+
+        /// }
+    }];
+}
+
+def FMI3_ReadOp : FMI3_Op<"global_read",
+    [HasParent<"VariableGetterOp">]>
+{
+    let summary = "Copy the variable value to the dest arg.";
+
+    let description = [{
+        Copy the variable value to the dest arg.
+    }];
+
+    let arguments = (ins 
+        I32Attr: $source,
+        AnyMemRef: $dest,
+        TypeAttr: $variable_type
+    );
+    let results = (outs);
+
+    let assemblyFormat = "$source `,` $dest attr-dict `:` type($dest)";
+}
+
+def FMI3_WriteOp : FMI3_Op<"global_write",
+    [HasParent<"VariableSetterOp">]>
+{
+    let summary = "Copy the source value to the variable.";
+
+    let description = [{
+        Copy the source value to the variable.
+    }];
+
+    let arguments = (ins 
+        AnyMemRef: $source,
+        I32Attr: $dest,
+        TypeAttr: $variable_type
+    );
+    let results = (outs);
+
+    let assemblyFormat = "$source `,` $dest attr-dict `:` type($source)";
+}
+
 def FMI3_ReturnOp : FMI3_Op<"return",
     [Terminator,
-    ParentOneOf<["VariableSetterOp"]>]>
+    ParentOneOf<["VariableSetterOp","VariableGetterOp"]>]>
 {
     let summary = "Function return operation.";
 

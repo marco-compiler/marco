@@ -34,7 +34,8 @@ private:
   static std::string getTime();
   std::string generateInstantiationToken(llvm::StringRef modelName);
   mlir::fmi3::VariableOp createVariableOp(mlir::OpBuilder &builder, mlir::ModuleOp moduleOp, VariableOp var, int index, StartOp start, bool isState, llvm::SmallVector<int32_t> &unknowns);
-  mlir::fmi3::VariableSetterOp createVariableSetterOp(mlir::OpBuilder &builder, mlir::Location loc, VariableOp varOp, mlir::fmi3::VariableOp var);
+  void createVariableSetterOp(mlir::OpBuilder &builder, mlir::Location loc, VariableOp varOp, mlir::fmi3::VariableOp var);
+  void createVariableGetterOp(mlir::OpBuilder &builder, mlir::Location loc, mlir::fmi3::VariableOp var);
   mlir::Type getType(mlir::OpBuilder &builder, VariableOp var);
   mlir::fmi3::Causality getCausality(VariableOp var);
   mlir::fmi3::Variability getVariability(VariableOp var);
@@ -172,6 +173,7 @@ mlir::LogicalResult InsertFMI3InfoPass::processModelOp(ModelOp modelOp) {
         bools.push_back(i);
         bools_dim.push_back(varOps[i].getDimensions());
       });
+    createVariableGetterOp(builder, variable.getLoc(), varOps[i]);
     createVariableSetterOp(builder, variable.getLoc(), variable, varOps[i]);
     ++i;      
   }
@@ -323,31 +325,74 @@ mlir::fmi3::VariableOp InsertFMI3InfoPass::createVariableOp(mlir::OpBuilder &bui
   return varOp;
 }  
 
-mlir::fmi3::VariableSetterOp InsertFMI3InfoPass::createVariableSetterOp(mlir::OpBuilder &builder, mlir::Location loc, VariableOp varOp, mlir::fmi3::VariableOp var){
-  bool tensorMode = true;
+void InsertFMI3InfoPass::createVariableSetterOp(mlir::OpBuilder &builder, mlir::Location loc, VariableOp varOp, mlir::fmi3::VariableOp var){
+
   // Setter: TensorType arg
-  if(tensorMode){
+  // if(tensorMode){
+  // llvm::SmallVector<int64_t> shape;
+  // for(auto dim : var.getDimensions().getAsRange<mlir::IntegerAttr>()){
+  //   shape.push_back(dim.getInt());
+  // }
+  // mlir::Type inputType = varOp.getType().isScalar()? var.getType() : mlir::RankedTensorType::get(shape, var.getType());
+
+  
+  // auto functionOp = builder.create<mlir::fmi3::VariableSetterOp>(
+  //     loc, ("var_setter_"+varOp.getSymName().str()), builder.getFunctionType(inputType, {}));
+
+  // mlir::Block *entryBlock = functionOp.addEntryBlock();
+  // builder.setInsertionPointToStart(entryBlock);
+
+  // // mlir::Value newValue = builder.create<CastOp>(
+  // //     loc, inputType, functionOp.getArgument(0));
+
+  // builder.create<QualifiedVariableSetOp>(loc, varOp, functionOp.getArgument(0));
+  // builder.create<mlir::fmi3::ReturnOp>(loc);
+  // return functionOp;
+  // }else
+  {
   llvm::SmallVector<int64_t> shape;
   for(auto dim : var.getDimensions().getAsRange<mlir::IntegerAttr>()){
     shape.push_back(dim.getInt());
   }
-  mlir::Type inputType = varOp.getType().isScalar()? var.getType() : mlir::RankedTensorType::get(shape, var.getType());
-
+  mlir::MemRefType variableMemRefType = mlir::MemRefType::get(shape, var.getType());
+  auto funcOp = builder.create<mlir::fmi3::VariableSetterOp>(
+        loc, "fmi3_setter_"+std::to_string(var.getValueReference()),
+        builder.getFunctionType(variableMemRefType, builder.getI1Type()));
   
-  auto functionOp = builder.create<mlir::fmi3::VariableSetterOp>(
-      loc, ("var_setter_"+varOp.getSymName().str()), builder.getFunctionType(inputType, {}));
-
-  mlir::Block *entryBlock = functionOp.addEntryBlock();
+  mlir::Block *entryBlock = funcOp.addEntryBlock();
   builder.setInsertionPointToStart(entryBlock);
-
-  // mlir::Value newValue = builder.create<CastOp>(
-  //     loc, inputType, functionOp.getArgument(0));
-
-  builder.create<QualifiedVariableSetOp>(loc, varOp, functionOp.getArgument(0));
-  builder.create<mlir::fmi3::ReturnOp>(loc);
-  return functionOp;
+  builder.create<mlir::fmi3::WriteOp>(loc,
+        entryBlock->getArgument(0), var.getValueReferenceAttr(), mlir::TypeAttr::get(variableMemRefType));
+  
+  mlir::Value result = builder.create<ConstantOp>(loc, builder.getBoolAttr(true));
+  builder.create<mlir::fmi3::ReturnOp>(loc, result);
+  builder.setInsertionPointAfter(funcOp);
   }
+  
 }
+
+void InsertFMI3InfoPass::createVariableGetterOp(mlir::OpBuilder &builder, mlir::Location loc, mlir::fmi3::VariableOp var){
+
+  llvm::SmallVector<int64_t> shape;
+  for(auto dim : var.getDimensions().getAsRange<mlir::IntegerAttr>()){
+    shape.push_back(dim.getInt());
+  }
+  mlir::MemRefType variableMemRefType = mlir::MemRefType::get(shape, var.getType());
+  auto funcOp = builder.create<mlir::fmi3::VariableGetterOp>(
+        loc, "fmi3_getter_"+std::to_string(var.getValueReference()),
+        builder.getFunctionType(variableMemRefType, builder.getI1Type()));
+  
+  mlir::Block *entryBlock = funcOp.addEntryBlock();
+  builder.setInsertionPointToStart(entryBlock);
+  builder.create<mlir::fmi3::ReadOp>(loc,
+        var.getValueReferenceAttr(), entryBlock->getArgument(0), mlir::TypeAttr::get(variableMemRefType));
+  
+  mlir::Value result = builder.create<ConstantOp>(loc, builder.getBoolAttr(true));
+  builder.create<mlir::fmi3::ReturnOp>(loc, result);
+  builder.setInsertionPointAfter(funcOp);
+  
+}
+
 
 mlir::Type InsertFMI3InfoPass::getType(mlir::OpBuilder &builder, VariableOp var){
   return llvm::TypeSwitch<mlir::Type, mlir::Type>(
