@@ -177,25 +177,27 @@ protected:
     rewriter.setInsertionPointAfter(getfuncOp);
     return mlir::success();
   }
-  mlir::LogicalResult createSetters(mlir::PatternRewriter &rewriter, mlir::Location loc, mlir::ArrayAttr varAttrs, mlir::ArrayAttr dimAttrs)const {
-    llvm::SmallVector<mlir::Type, 3> argTypes_set;
-    argTypes_set.push_back(rewriter.getI64Type());
-    argTypes_set.push_back(mlir::MemRefType::get({mlir::ShapedType::kDynamic}, getFuncType(rewriter)));
+  
+  mlir::LogicalResult 
+  createGetterSetters(std::string funcType, std::string funcName, mlir::PatternRewriter &rewriter, mlir::Location loc, mlir::ArrayAttr varAttrs, mlir::ArrayAttr dimAttrs)const {
+    llvm::SmallVector<mlir::Type, 3> argTypes;
+    argTypes.push_back(rewriter.getI64Type());
+    argTypes.push_back(mlir::MemRefType::get({mlir::ShapedType::kDynamic}, getFuncType(rewriter)));
     
-    auto setfuncOp = rewriter.create<mlir::func::FuncOp>(
-        loc, "set"+getFuncName(),
-        rewriter.getFunctionType(argTypes_set, {}));
+    auto funcOp = rewriter.create<mlir::func::FuncOp>(
+        loc, funcType+getFuncName(),
+        rewriter.getFunctionType(argTypes, rewriter.getI1Type()));
 
     // Create the entry block.
-    mlir::Block *entryBlock_set = setfuncOp.addEntryBlock();
+    mlir::Block *entryBlock = funcOp.addEntryBlock();
     
     // Create the last block receiving the value to be returned.
-    mlir::Block *returnBlock_set = rewriter.createBlock(
-        &setfuncOp.getFunctionBody(), setfuncOp.getFunctionBody().end());
+    mlir::Block *returnBlock = rewriter.createBlock(
+        &funcOp.getFunctionBody(), funcOp.getFunctionBody().end(), rewriter.getI1Type(), loc);
 
-    rewriter.setInsertionPointToEnd(returnBlock_set);
+    rewriter.setInsertionPointToEnd(returnBlock);
 
-    rewriter.create<mlir::func::ReturnOp>(loc);
+    rewriter.create<mlir::func::ReturnOp>(loc, returnBlock->getArgument(0));
 
     // Create the blocks and the switch.
     size_t numCases = varAttrs.size();
@@ -205,24 +207,25 @@ protected:
 
     for(size_t i = 0; i < numCases; ++i){
       caseValues[i] = mlir::dyn_cast<mlir::IntegerAttr>(varAttrs[i]).getInt();
-      caseBlocks[i] = rewriter.createBlock(returnBlock_set);
+      caseBlocks[i] = rewriter.createBlock(returnBlock);
       caseOperandsRefs[i] = {};
     }
 
-    rewriter.setInsertionPointToStart(entryBlock_set);
+    rewriter.setInsertionPointToStart(entryBlock);
+    mlir::Value defaultOperand = rewriter.create<mlir::arith::ConstantOp>(
+        loc, rewriter.getBoolAttr(false));
     rewriter.create<mlir::cf::SwitchOp>(
-        loc, entryBlock_set->getArgument(0), returnBlock_set, mlir::ValueRange{},
+        loc, entryBlock->getArgument(0), returnBlock, defaultOperand,
         rewriter.getI64TensorAttr(caseValues), caseBlocks, caseOperandsRefs);
-
     
-    //rewriter.setInsertionPointToStart(entryBlock_set);
+    rewriter.setInsertionPointToStart(entryBlock);
     // Populate the case blocks.
     for (auto vr : llvm::enumerate(
              varAttrs.getAsRange<mlir::IntegerAttr>())) {
       size_t i = vr.index();
       rewriter.setInsertionPointToStart(caseBlocks[i]);
-      std::string name = "var_setter_"+std::to_string(vr.value().getInt()-1);
-      mlir::FlatSymbolRefAttr setterName = mlir::FlatSymbolRefAttr::get(rewriter.getContext(), name);
+      std::string name = funcName+std::to_string(vr.value().getInt()-1);
+      mlir::FlatSymbolRefAttr funcName = mlir::FlatSymbolRefAttr::get(rewriter.getContext(), name);
       mlir::ArrayAttr dim = mlir::dyn_cast<mlir::ArrayAttr>(dimAttrs[i]);
       llvm::SmallVector<int64_t> shape;
       int64_t size = 1;
@@ -234,7 +237,7 @@ protected:
       sizeArr.push_back(size);
       mlir::Type inputType = mlir::MemRefType::get(sizeArr, getFuncType(rewriter));
       mlir::Value newValue = rewriter.create<mlir::memref::CastOp>(
-        loc, inputType, setfuncOp.getArgument(1));
+        loc, inputType, funcOp.getArgument(1));
       if(shape.size()>1){
         mlir::MemRefType memRefType = mlir::MemRefType::get(shape, getFuncType(rewriter));
         mlir::ReassociationIndices reassociation;
@@ -253,14 +256,184 @@ protected:
 
       mlir::func::CallOp callOp;
       callOp = rewriter.create<mlir::func::CallOp>(
-          loc, setterName.getValue(), mlir::TypeRange(), newValue);
-      rewriter.create<mlir::cf::BranchOp>(loc, returnBlock_set);
+          loc, funcName.getValue(), rewriter.getI1Type(), newValue);
+      rewriter.create<mlir::cf::BranchOp>(loc, returnBlock, callOp.getResult(0));
     }
-    rewriter.setInsertionPointAfter(setfuncOp);
+    rewriter.setInsertionPointAfter(funcOp);
 
     return mlir::success();
   }
 
+  mlir::LogicalResult createnewGetters(mlir::PatternRewriter &rewriter, mlir::Location loc, mlir::ArrayAttr varAttrs, mlir::ArrayAttr dimAttrs)const {
+    return createGetterSetters("get", "new_var_getter_", rewriter, loc, varAttrs, dimAttrs);
+    // llvm::SmallVector<mlir::Type, 3> argTypes_set;
+    // argTypes_set.push_back(rewriter.getI64Type());
+    // argTypes_set.push_back(mlir::MemRefType::get({mlir::ShapedType::kDynamic}, getFuncType(rewriter)));
+    
+    // auto setfuncOp = rewriter.create<mlir::func::FuncOp>(
+    //     loc, "get"+getFuncName(),
+    //     rewriter.getFunctionType(argTypes_set, {}));
+
+    // // Create the entry block.
+    // mlir::Block *entryBlock_set = setfuncOp.addEntryBlock();
+    
+    // // Create the last block receiving the value to be returned.
+    // mlir::Block *returnBlock_set = rewriter.createBlock(
+    //     &setfuncOp.getFunctionBody(), setfuncOp.getFunctionBody().end());
+
+    // rewriter.setInsertionPointToEnd(returnBlock_set);
+
+    // rewriter.create<mlir::func::ReturnOp>(loc);
+
+    // // Create the blocks and the switch.
+    // size_t numCases = varAttrs.size();
+    // llvm::SmallVector<int64_t> caseValues(numCases);
+    // llvm::SmallVector<mlir::Block *> caseBlocks(numCases);
+    // llvm::SmallVector<mlir::ValueRange> caseOperandsRefs(numCases);
+
+    // for(size_t i = 0; i < numCases; ++i){
+    //   caseValues[i] = mlir::dyn_cast<mlir::IntegerAttr>(varAttrs[i]).getInt();
+    //   caseBlocks[i] = rewriter.createBlock(returnBlock_set);
+    //   caseOperandsRefs[i] = {};
+    // }
+
+    // rewriter.setInsertionPointToStart(entryBlock_set);
+    // rewriter.create<mlir::cf::SwitchOp>(
+    //     loc, entryBlock_set->getArgument(0), returnBlock_set, mlir::ValueRange{},
+    //     rewriter.getI64TensorAttr(caseValues), caseBlocks, caseOperandsRefs);
+
+    
+    // //rewriter.setInsertionPointToStart(entryBlock_set);
+    // // Populate the case blocks.
+    // for (auto vr : llvm::enumerate(
+    //          varAttrs.getAsRange<mlir::IntegerAttr>())) {
+    //   size_t i = vr.index();
+    //   rewriter.setInsertionPointToStart(caseBlocks[i]);
+    //   std::string name = "new_var_getter_"+std::to_string(vr.value().getInt()-1);
+    //   mlir::FlatSymbolRefAttr setterName = mlir::FlatSymbolRefAttr::get(rewriter.getContext(), name);
+    //   mlir::ArrayAttr dim = mlir::dyn_cast<mlir::ArrayAttr>(dimAttrs[i]);
+    //   llvm::SmallVector<int64_t> shape;
+    //   int64_t size = 1;
+    //   for(auto d : dim.getAsRange<mlir::IntegerAttr>()){
+    //     shape.push_back(d.getInt());
+    //     size*=d.getInt();
+    //   }
+    //   llvm::SmallVector<int64_t, 1> sizeArr;
+    //   sizeArr.push_back(size);
+    //   mlir::Type inputType = mlir::MemRefType::get(sizeArr, getFuncType(rewriter));
+    //   mlir::Value newValue = rewriter.create<mlir::memref::CastOp>(
+    //     loc, inputType, setfuncOp.getArgument(1));
+    //   if(shape.size()>1){
+    //     mlir::MemRefType memRefType = mlir::MemRefType::get(shape, getFuncType(rewriter));
+    //     mlir::ReassociationIndices reassociation;
+    //     for(size_t i=0; i<shape.size(); i++){
+    //       reassociation.push_back(i);
+    //     }
+    //     llvm::SmallVector<mlir::ReassociationIndices> reassociationList = {reassociation};
+    //     newValue = rewriter.create<mlir::memref::ExpandShapeOp>(
+    //       loc, memRefType, newValue, reassociationList);
+    //   }else if(shape.empty()){
+    //     mlir::MemRefType memRefType = mlir::MemRefType::get(shape, getFuncType(rewriter));
+    //     llvm::SmallVector<mlir::ReassociationIndices> reassociationList = {};
+    //     newValue = rewriter.create<mlir::memref::CollapseShapeOp>(
+    //       loc, memRefType, newValue, reassociationList);
+    //   }
+
+    //   mlir::func::CallOp callOp;
+    //   callOp = rewriter.create<mlir::func::CallOp>(
+    //       loc, setterName.getValue(), mlir::TypeRange(), newValue);
+    //   rewriter.create<mlir::cf::BranchOp>(loc, returnBlock_set);
+    // }
+    // rewriter.setInsertionPointAfter(setfuncOp);
+
+    // return mlir::success();
+  }
+  mlir::LogicalResult createSetters(mlir::PatternRewriter &rewriter, mlir::Location loc, mlir::ArrayAttr varAttrs, mlir::ArrayAttr dimAttrs)const {
+    
+    return createGetterSetters("set", "var_setter_", rewriter, loc, varAttrs, dimAttrs);
+    // llvm::SmallVector<mlir::Type, 3> argTypes_set;
+    // argTypes_set.push_back(rewriter.getI64Type());
+    // argTypes_set.push_back(mlir::MemRefType::get({mlir::ShapedType::kDynamic}, getFuncType(rewriter)));
+    
+    // auto setfuncOp = rewriter.create<mlir::func::FuncOp>(
+    //     loc, "set"+getFuncName(),
+    //     rewriter.getFunctionType(argTypes_set, {}));
+
+    // // Create the entry block.
+    // mlir::Block *entryBlock_set = setfuncOp.addEntryBlock();
+    
+    // // Create the last block receiving the value to be returned.
+    // mlir::Block *returnBlock_set = rewriter.createBlock(
+    //     &setfuncOp.getFunctionBody(), setfuncOp.getFunctionBody().end());
+
+    // rewriter.setInsertionPointToEnd(returnBlock_set);
+
+    // rewriter.create<mlir::func::ReturnOp>(loc);
+
+    // // Create the blocks and the switch.
+    // size_t numCases = varAttrs.size();
+    // llvm::SmallVector<int64_t> caseValues(numCases);
+    // llvm::SmallVector<mlir::Block *> caseBlocks(numCases);
+    // llvm::SmallVector<mlir::ValueRange> caseOperandsRefs(numCases);
+
+    // for(size_t i = 0; i < numCases; ++i){
+    //   caseValues[i] = mlir::dyn_cast<mlir::IntegerAttr>(varAttrs[i]).getInt();
+    //   caseBlocks[i] = rewriter.createBlock(returnBlock_set);
+    //   caseOperandsRefs[i] = {};
+    // }
+
+    // rewriter.setInsertionPointToStart(entryBlock_set);
+    // rewriter.create<mlir::cf::SwitchOp>(
+    //     loc, entryBlock_set->getArgument(0), returnBlock_set, mlir::ValueRange{},
+    //     rewriter.getI64TensorAttr(caseValues), caseBlocks, caseOperandsRefs);
+
+    
+    // //rewriter.setInsertionPointToStart(entryBlock_set);
+    // // Populate the case blocks.
+    // for (auto vr : llvm::enumerate(
+    //          varAttrs.getAsRange<mlir::IntegerAttr>())) {
+    //   size_t i = vr.index();
+    //   rewriter.setInsertionPointToStart(caseBlocks[i]);
+    //   std::string name = "var_setter_"+std::to_string(vr.value().getInt()-1);
+    //   mlir::FlatSymbolRefAttr setterName = mlir::FlatSymbolRefAttr::get(rewriter.getContext(), name);
+    //   mlir::ArrayAttr dim = mlir::dyn_cast<mlir::ArrayAttr>(dimAttrs[i]);
+    //   llvm::SmallVector<int64_t> shape;
+    //   int64_t size = 1;
+    //   for(auto d : dim.getAsRange<mlir::IntegerAttr>()){
+    //     shape.push_back(d.getInt());
+    //     size*=d.getInt();
+    //   }
+    //   llvm::SmallVector<int64_t, 1> sizeArr;
+    //   sizeArr.push_back(size);
+    //   mlir::Type inputType = mlir::MemRefType::get(sizeArr, getFuncType(rewriter));
+    //   mlir::Value newValue = rewriter.create<mlir::memref::CastOp>(
+    //     loc, inputType, setfuncOp.getArgument(1));
+    //   if(shape.size()>1){
+    //     mlir::MemRefType memRefType = mlir::MemRefType::get(shape, getFuncType(rewriter));
+    //     mlir::ReassociationIndices reassociation;
+    //     for(size_t i=0; i<shape.size(); i++){
+    //       reassociation.push_back(i);
+    //     }
+    //     llvm::SmallVector<mlir::ReassociationIndices> reassociationList = {reassociation};
+    //     newValue = rewriter.create<mlir::memref::ExpandShapeOp>(
+    //       loc, memRefType, newValue, reassociationList);
+    //   }else if(shape.empty()){
+    //     mlir::MemRefType memRefType = mlir::MemRefType::get(shape, getFuncType(rewriter));
+    //     llvm::SmallVector<mlir::ReassociationIndices> reassociationList = {};
+    //     newValue = rewriter.create<mlir::memref::CollapseShapeOp>(
+    //       loc, memRefType, newValue, reassociationList);
+    //   }
+
+    //   mlir::func::CallOp callOp;
+    //   callOp = rewriter.create<mlir::func::CallOp>(
+    //       loc, setterName.getValue(), mlir::TypeRange(), newValue);
+    //   rewriter.create<mlir::cf::BranchOp>(loc, returnBlock_set);
+    // }
+    // rewriter.setInsertionPointAfter(setfuncOp);
+
+    // return mlir::success();
+  }
+  
 public:
   using FMI3OpRewritePattern<Op>::FMI3OpRewritePattern;
   mlir::LogicalResult
@@ -268,10 +441,10 @@ public:
                   mlir::PatternRewriter &rewriter) const override {
     mlir::Location loc = op.getLoc();
 
-    if (mlir::failed(createGetters(rewriter, loc, op.getVrs()))) {
+    if (mlir::failed(createnewGetters(rewriter, loc, op.getVrs(), op.getDim()))) {
       return mlir::failure();
     }
-    if(mlir::failed(createSetters(rewriter, loc, op.getVrs(), op.getDim()))) {
+    if (mlir::failed(createSetters(rewriter, loc, op.getVrs(), op.getDim()))) {
       return mlir::failure();
     }
     rewriter.eraseOp(op);
@@ -308,7 +481,40 @@ protected:
 class VariableOpLowering : public FMI3OpRewritePattern<VariableOp> {
 public:
   using FMI3OpRewritePattern<VariableOp>::FMI3OpRewritePattern;
+protected:
+  void createGetterFunc(VariableOp op,
+                  mlir::PatternRewriter &rewriter, mlir::Location loc) const {
+      
+      llvm::SmallVector<int64_t> shape;
+      for(auto dim : op.getDimensions().getAsRange<mlir::IntegerAttr>()){
+        shape.push_back(dim.getInt());
+      }
+      mlir::MemRefType variableMemRefType = mlir::MemRefType::get(shape, op.getType());
+      mlir::Type inputType = variableMemRefType; 
 
+    auto funcOp = rewriter.create<mlir::func::FuncOp>(
+        loc, "new_var_getter_"+std::to_string(op.getValueReference()-1),
+        rewriter.getFunctionType(inputType, rewriter.getI1Type()));
+
+    // Create the entry block.
+    mlir::Block *entryBlock = funcOp.addEntryBlock();
+    rewriter.setInsertionPointToStart(entryBlock);
+
+    // Move the function block.
+    std::string varName = op.getValueReference()==1? "var" : "var_"+std::to_string(op.getValueReference()-2);
+    mlir::Value reference = rewriter.create<mlir::memref::GetGlobalOp>(
+        loc, variableMemRefType, varName);
+    
+    // if(op.getDimensions().empty()){
+    //   rewriter.create<mlir::memref::StoreOp>(loc, entryBlock->getArgument(0), reference);
+    // }else{
+      rewriter.create<mlir::memref::CopyOp>(loc, reference, entryBlock->getArgument(0));
+    // }
+    mlir::Value res = rewriter.create<mlir::arith::ConstantOp>(
+              loc, rewriter.getBoolAttr(true));
+    rewriter.create<mlir::func::ReturnOp>(loc, res);
+  }
+public:
   mlir::LogicalResult
   matchAndRewrite(VariableOp op,
                   mlir::PatternRewriter &rewriter) const override {
@@ -329,7 +535,7 @@ public:
 
     auto funcOp = rewriter.create<mlir::func::FuncOp>(
         loc, "var_setter_"+std::to_string(op.getValueReference()-1),
-        rewriter.getFunctionType(inputType, {}));
+        rewriter.getFunctionType(inputType, rewriter.getI1Type()));
 
     // Create the entry block.
     mlir::Block *entryBlock = funcOp.addEntryBlock();
@@ -346,7 +552,11 @@ public:
       rewriter.create<mlir::memref::CopyOp>(loc, entryBlock->getArgument(0), reference);
     // }
     
-    rewriter.create<mlir::func::ReturnOp>(loc);
+    mlir::Value res = rewriter.create<mlir::arith::ConstantOp>(
+              loc, rewriter.getBoolAttr(true));
+    rewriter.create<mlir::func::ReturnOp>(loc, res);
+    rewriter.setInsertionPointAfter(funcOp);
+    createGetterFunc(op, rewriter, loc);
     }
 
     rewriter.eraseOp(op);
