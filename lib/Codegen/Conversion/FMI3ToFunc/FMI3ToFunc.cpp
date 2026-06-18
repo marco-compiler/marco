@@ -152,7 +152,7 @@ protected:
 
     rewriter.setInsertionPointToStart(entryBlock);
     mlir::Value defaultOperand = rewriter.create<mlir::arith::ConstantOp>(
-        loc, rewriter.getF64FloatAttr(0));
+        loc, rewriter.getF64FloatAttr(-1));
 
     rewriter.create<mlir::cf::SwitchOp>(
         loc, entryBlock->getArgument(0), returnBlock, defaultOperand,
@@ -348,6 +348,8 @@ public:
     
     rewriter.create<mlir::func::ReturnOp>(loc);
     }
+
+    rewriter.eraseOp(op);
     return mlir::success();
   }
 };

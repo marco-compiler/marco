@@ -161,11 +161,14 @@ public:
 
 private:
   std::string getType(mlir::Type varType);
+  template <typename T>
+  void eraseOp(mlir::ArrayRef<T> opArray);
 };
 } // namespace
 
 void ExportFMI3XMLPass::runOnOperation() {
   mlir::Operation* moduleOp = getOperation();
+  mlir::OpBuilder builder(moduleOp);
   XmlBuilder xml(ostream? *ostream : llvm::outs());
 
   xml.addHeader();
@@ -188,6 +191,9 @@ void ExportFMI3XMLPass::runOnOperation() {
     {"instantiationToken", instantiationToken.front().getInstantiationToken()}, 
     {"generationTool", modelDesc.front().getGenerationTool()}, {"generationDateAndTime", modelDesc.front().getGenerationDateAndTime()},
     {"variableNamingConvention", modelDesc.front().getNamingConvention()}});
+  
+  eraseOp<ModelNameOp>(name);
+  eraseOp<ModelDescOp>(modelDesc);
 
   // addCoSimulation  
   if(modelDesc.front().getIsCoSimulation()){
@@ -206,7 +212,7 @@ void ExportFMI3XMLPass::runOnOperation() {
       }
     }
     xml.closeTag(true);
-
+    eraseOp<CosimulationOp>(cosim);
   }
   
   // addDefaultExperiment
@@ -225,6 +231,9 @@ void ExportFMI3XMLPass::runOnOperation() {
     {{"startTime", startT}, 
     {"stopTime", endT}
     });
+
+  eraseOp<StartTimeOp>(startTime);
+  eraseOp<EndTimeOp>(endTime);
 
   // addModelVariables
   llvm::SmallVector<VariableOp> variables;
@@ -332,6 +341,12 @@ void ExportFMI3XMLPass::runOnOperation() {
   }
   xml.closeTag(false, true);
 
+  eraseOp<StartOp>(llvm::to_vector(starts.values()));
+  eraseOp<DerivativeOp>(llvm::to_vector(derivatives.values()));
+  eraseOp<OutputListOp>(outputs);
+  eraseOp<InitialUnknownOp>(unknowns);
+  eraseOp<DynamicDepOp>(llvm::to_vector(dynamicDeps.values()));
+  eraseOp<InitialDepOp>(llvm::to_vector(initialDeps.values()));
 }
 
 std::string ExportFMI3XMLPass::getType(mlir::Type varType){
@@ -348,6 +363,13 @@ std::string ExportFMI3XMLPass::getType(mlir::Type varType){
   }
   return "Else";
 }
+template<typename T>
+void ExportFMI3XMLPass::eraseOp(mlir::ArrayRef<T> opArray){
+  for(auto op : opArray){
+    op.erase();
+  }
+}
+
 
 namespace mlir::fmi3 {
 
