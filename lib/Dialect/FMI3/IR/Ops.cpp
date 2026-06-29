@@ -22,6 +22,27 @@ void VariableSetterOp::build(mlir::OpBuilder &builder, mlir::OperationState &sta
 
   state.addRegion();
 }
+
+mlir::ParseResult VariableSetterOp::parse(mlir::OpAsmParser &parser,
+                                          mlir::OperationState &result) {
+  auto buildFuncType =
+      [](mlir::Builder &builder, llvm::ArrayRef<mlir::Type> argTypes,
+         llvm::ArrayRef<mlir::Type> results,
+         mlir::function_interface_impl::VariadicFlag,
+         std::string &) { return builder.getFunctionType(argTypes, results); };
+
+  return mlir::function_interface_impl::parseFunctionOp(
+      parser, result, false, getFunctionTypeAttrName(result.name),
+      buildFuncType, getArgAttrsAttrName(result.name),
+      getResAttrsAttrName(result.name));
+}
+
+void VariableSetterOp::print(mlir::OpAsmPrinter &printer) {
+  mlir::function_interface_impl::printFunctionOp(
+      printer, *this, false, getFunctionTypeAttrName(), getArgAttrsAttrName(),
+      getResAttrsAttrName());
+}
+
 }
 
 //===---------------------------------------------------------------------===//
@@ -37,6 +58,27 @@ void VariableGetterOp::build(mlir::OpBuilder &builder, mlir::OperationState &sta
 
   state.addRegion();
 }
+
+mlir::ParseResult VariableGetterOp::parse(mlir::OpAsmParser &parser,
+                                          mlir::OperationState &result) {
+  auto buildFuncType =
+      [](mlir::Builder &builder, llvm::ArrayRef<mlir::Type> argTypes,
+         llvm::ArrayRef<mlir::Type> results,
+         mlir::function_interface_impl::VariadicFlag,
+         std::string &) { return builder.getFunctionType(argTypes, results); };
+
+  return mlir::function_interface_impl::parseFunctionOp(
+      parser, result, false, getFunctionTypeAttrName(result.name),
+      buildFuncType, getArgAttrsAttrName(result.name),
+      getResAttrsAttrName(result.name));
+}
+
+void VariableGetterOp::print(mlir::OpAsmPrinter &printer) {
+  mlir::function_interface_impl::printFunctionOp(
+      printer, *this, false, getFunctionTypeAttrName(), getArgAttrsAttrName(),
+      getResAttrsAttrName());
+}
+
 }
 
 //===---------------------------------------------------------------------===//

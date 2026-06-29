@@ -27,8 +27,6 @@ def FMI3_FMUInstanceDescAttr
     }];
     let parameters = (ins
         AttributeSelfTypeParameter<"">:$type,
-        StringRefParameter<"Model Name">:$name,
-        StringRefParameter<"Instance Token">:$instanceToken,
         StringRefParameter<"FMI version">:$version,
         StringRefParameter<"tool">:$generationTool,
         DefaultValuedParameter<"bool", "false">:$isStructuredVariableNamingConvention,

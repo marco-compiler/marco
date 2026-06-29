@@ -401,7 +401,7 @@ def FMI3_VariableSetterOp : FMI3_Op<"variable_setter",
         OpBuilder<(ins "::llvm::StringRef":$name, "mlir::FunctionType":$type)>
     ];
 
-    let assemblyFormat = "attr-dict `:` $bodyRegion";
+    let hasCustomAssemblyFormat = 1;
     let extraClassDeclaration = [{
         /// @name CallableOpInterface methods
         /// {
@@ -476,7 +476,7 @@ def FMI3_VariableGetterOp : FMI3_Op<"variable_getter",
         OpBuilder<(ins "::llvm::StringRef":$name, "mlir::FunctionType":$type)>
     ];
 
-    let assemblyFormat = "attr-dict `:` $bodyRegion";
+    let hasCustomAssemblyFormat = 1;
     let extraClassDeclaration = [{
         /// @name CallableOpInterface methods
         /// {

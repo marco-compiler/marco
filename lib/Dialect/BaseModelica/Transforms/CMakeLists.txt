@@ -36,9 +36,11 @@ add_mlir_dialect_library(MLIRBaseModelicaTransforms
     FunctionMangling.cpp
     FunctionScalarization.cpp
     FunctionUnwrap.cpp
+    GenerateFMUXML.cpp
     IDA.cpp
     InitialConditionsSolving.cpp
     InliningAttributeInsertion.cpp
+    InsertFMI3Info.cpp
     InvertibleOpInterfaceImpl.cpp
     Matching.cpp
     ModelAlgorithmConversion.cpp
@@ -73,4 +75,5 @@ add_mlir_dialect_library(MLIRBaseModelicaTransforms
     LINK_LIBS PUBLIC
     MLIRBaseModelica
     MLIRBaseModelicaAnalysis
+    MLIRFMI3
     ${dialect_libs})
