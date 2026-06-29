@@ -65,8 +65,8 @@ public:
             llvm::SmallVector<double> values = llvm::to_vector(attrs.getValues<double>());
             printAttrVec<double>(attrName, values);
           }else if(attrs.getElementType().isInteger()){
-            llvm::SmallVector<int> values = llvm::to_vector(attrs.getValues<int32_t>());
-            printAttrVec<int>(attrName, values);
+            llvm::SmallVector<long> values = llvm::to_vector(attrs.getValues<int64_t>());
+            printAttrVec<long>(attrName, values);
           }
         })
         ;

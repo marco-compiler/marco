@@ -464,7 +464,7 @@ mlir::Attribute InsertFMI3InfoPass::getStartValuesAttr(mlir::OpBuilder &builder,
       }
       if(auto valuesAttr = mlir::dyn_cast<DenseIntegerElementsAttr>(valueAttr)){
         auto tensorType = mlir::RankedTensorType::get(shape,
-                                                  builder.getI32Type());
+                                                  builder.getI64Type());
         return mlir::DenseElementsAttr::get(
           mlir::cast<mlir::ShapedType>(tensorType),
           valuesAttr.getValues());
