@@ -45,16 +45,15 @@ public:
   }
 
   void printStartAttr(llvm::StringRef attrName, mlir::Attribute startAttr){
-    auto typedAttr = mlir::dyn_cast<mlir::TypedAttr>(startAttr);
-    llvm::TypeSwitch<mlir::TypedAttr>(typedAttr)
+    llvm::TypeSwitch<mlir::Attribute>(startAttr)
         .Case<mlir::FloatAttr>([&](mlir::FloatAttr attr){
           printAttrVec<double>(attrName, {attr.getValue().convertToDouble()});
         })
-        .Case<mlir::IntegerAttr>([&](mlir::IntegerAttr attr){
-          printAttrVec<llvm::APInt>(attrName, {attr.getValue()});
-        })
         .Case<mlir::BoolAttr>([&](mlir::BoolAttr attr){
           printAttrVec<bool>(attrName, {attr.getValue()});
+        })
+        .Case<mlir::IntegerAttr>([&](mlir::IntegerAttr attr){
+          printAttrVec<llvm::APInt>(attrName, {attr.getValue()});
         })
         .Case<mlir::ArrayAttr>([&](mlir::ArrayAttr attrs){
           llvm::SmallVector<bool> values = llvm::to_vector(attrs.getAsValueRange<mlir::BoolAttr>());
@@ -224,8 +223,8 @@ void ExportFMI3XMLPass::runOnOperation() {
   moduleOp->walk([&](EndTimeOp op){
     endTime.push_back(op);
   });
-  auto startT = startTime.front().getStartTime().has_value()?startTime.front().getStartTime().value().convertToFloat():0;
-  auto endT = endTime.front().getEndTime().has_value()?endTime.front().getEndTime().value().convertToFloat():10;
+  auto startT = startTime.front().getStartTime().has_value()?startTime.front().getStartTime().value().convertToDouble():0;
+  auto endT = endTime.front().getEndTime().has_value()?endTime.front().getEndTime().value().convertToDouble():10;
 
   xml.addTag<float>("DefaultExperiment",
     {{"startTime", startT}, 

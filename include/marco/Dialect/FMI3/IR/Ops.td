@@ -309,7 +309,7 @@ def FMI3_StartOp : FMI3_Op<"start",
     let assemblyFormat = "`vr` `=` $value_reference attr-dict `:` $type";
 }
 
-def FMI3_InitialUnknownOp : FMI3_Op<"unknown",
+def FMI3_InitialUnknownOp : FMI3_Op<"unknowns",
     [HasParent<"mlir::ModuleOp">]>
 {
     let summary = [{

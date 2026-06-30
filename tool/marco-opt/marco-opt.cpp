@@ -10,6 +10,9 @@
 #include "marco/Dialect/Runtime/Transforms/AllInterfaces.h"
 #include "marco/Dialect/Runtime/Transforms/Passes.h"
 #include "marco/Dialect/SUNDIALS/IR/Dialect.h"
+#include "marco/Dialect/FMI3/IR/Dialect.h"
+#include "marco/Dialect/FMI3/Transforms/Passes.h"
+#include "marco/Dialect/FMI3/Transforms/AllInterfaces.h"
 #include "marco/Frontend/Passes.h"
 #include "mlir/InitAllDialects.h"
 #include "mlir/InitAllExtensions.h"
@@ -30,6 +33,7 @@ int main(int argc, char *argv[]) {
   registry.insert<mlir::modeling::ModelingDialect>();
   registry.insert<mlir::runtime::RuntimeDialect>();
   registry.insert<mlir::sundials::SUNDIALSDialect>();
+  registry.insert<mlir::fmi3::FMI3Dialect>();
 
   // Register the extensions.
   mlir::registerAllExtensions(registry);

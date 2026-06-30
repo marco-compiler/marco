@@ -500,7 +500,8 @@ def FMI3ToFuncConversionPass
         "mlir::arith::ArithDialect",
         "mlir::cf::ControlFlowDialect",
         "mlir::func::FuncDialect",
-        "mlir::LLVM::LLVMDialect"
+        "mlir::LLVM::LLVMDialect",
+        "mlir::memref::MemRefDialect"
     ];
 
     let constructor = "mlir::createFMI3ToFuncConversionPass()";
