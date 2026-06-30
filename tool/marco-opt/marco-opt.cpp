@@ -48,6 +48,7 @@ int main(int argc, char *argv[]) {
   mlir::bmodelica::registerBaseModelicaPasses();
   mlir::modelica::registerModelicaPasses();
   mlir::runtime::registerRuntimePasses();
+  mlir::fmi3::registerFMI3Passes();
   marco::frontend::registerFrontendPasses();
 
   // Register MLIR built-in transformations.
