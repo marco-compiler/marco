@@ -8,6 +8,7 @@
 // CHECK:       <Float64 name="u" valueReference="3" causality="parameter" variability="fixed" start="1.00 1.00">
 // CHECK-NEXT:  <Dimension start="2"/>
 // CHECK-NEXT:  </Float64>
+// CHECK:       <Float64 name="der_x" valueReference="4" derivative="2"/>
 // CHECK:       </ModelVariables>
 // CHECK-NOT:   fmi3.start
 
@@ -25,5 +26,8 @@ module {
     fmi3.variable "x" vr = 2 causality = local variability = continuous {dimensions = []} : f64
     fmi3.variable "u" vr = 3 causality = parameter variability = fixed {dimensions = [2], is_exact_initial = true} : f64
     fmi3.start vr = 3 {start_value = dense<1.000000e+00> : tensor<2xf64>} : f64
+    fmi3.variable "der_x" vr = 4 causality = local variability = continuous {dimensions = []} : f64
+    fmi3.derivative vr = 4 {derived_vr = 2 : i32}
+    fmi3.dynamic_dep vr = 4 {dynamic_deps = [2 : i32]}
 }
 
