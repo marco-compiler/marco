@@ -112,6 +112,9 @@ mlir::LogicalResult InsertFMI3InfoPass::processModelOp(ModelOp modelOp) {
   llvm::SmallVector<int32_t> dynamics;
   llvm::StringMap<int32_t> variables;
   llvm::DenseMap<int32_t, mlir::fmi3::VariableOp> varOps;
+  // All variables sizes
+  llvm::SmallVector<int64_t> sizes;
+
   llvm::SmallVector<int32_t> floats;
   llvm::SmallVector<mlir::Attribute> floats_dim;
   llvm::SmallVector<int32_t> ints;
@@ -160,6 +163,12 @@ mlir::LogicalResult InsertFMI3InfoPass::processModelOp(ModelOp modelOp) {
     }
     auto start = starts.lookup(variable.getSymName());
     varOps[i] = createVariableOp(builder, moduleOp, variable, i, start, isState, unknowns);
+    // compute the size of the variable
+    int64_t size = 1;
+    for(auto dim : varOps[i].getDimensions().getAsRange<mlir::IntegerAttr>()){
+      size*=dim.getInt();
+    }
+    sizes.push_back(size);
     llvm::TypeSwitch<mlir::Type>(variable.getType().getElementType())
       .Case<RealType>([&](auto t){
         floats.push_back(i);
@@ -177,6 +186,10 @@ mlir::LogicalResult InsertFMI3InfoPass::processModelOp(ModelOp modelOp) {
     createVariableSetterOp(builder, variable.getLoc(), variable, varOps[i]);
     ++i;      
   }
+  // Model Variable Sizes
+  builder.setInsertionPointToEnd(moduleOp.getBody());
+  builder.create<mlir::fmi3::VariableSizesOp>(modelOp.getLoc(), builder.getI64ArrayAttr(sizes));
+
   // Model Variable Types
   if(!floats.empty()){
     builder.setInsertionPointToEnd(moduleOp.getBody());

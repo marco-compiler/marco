@@ -120,6 +120,8 @@ def FMI3_CosimulationOp : FMI3_Op<"model_CoSimulation",
         StrAttr:$modelIdentifier,
         DefaultValuedAttr<BoolAttr, "false">:$canHandleVariableCommunicationStepSize,
         DefaultValuedAttr<BoolAttr, "false">:$needsExecutionTool,
+        DefaultValuedAttr<BoolAttr, "true">:$canBeInstantiatedOnlyOncePerProcess,
+        DefaultValuedAttr<BoolAttr, "true">:$canGetAndSetFMUState,
         DefaultValuedAttr<I32Attr, "0">:$maxOutputDerivativeOrder
         );
 
@@ -171,26 +173,26 @@ def FMI3_VariableNamesOp : FMI3_Op<"variable_names",
     let assemblyFormat = "$names attr-dict";
 }
 
-def FMI3_VariableRanksOp : FMI3_Op<"variable_ranks",
+def FMI3_VariableSizesOp : FMI3_Op<"variable_sizes",
     [HasParent<"mlir::ModuleOp">]>
 {
     let summary = [{
-        Operation holding the variable ranks.
+        Operation holding the variable sizes.
     }];
 
     let description = [{
-        The operation holds the the variable ranks.
+        The operation holds the the variable sizes.
 
         Example:
 
         ```mlir
-        fmi3.variable_ranks [0, 1, 2]
+        fmi3.variable_sizes [1, 1, 2]
         ```
     }];
 
-    let arguments = (ins I64ArrayAttr:$ranks);
+    let arguments = (ins I64ArrayAttr:$sizes);
 
-    let assemblyFormat = "$ranks attr-dict";
+    let assemblyFormat = "$sizes attr-dict";
 }
 
 def FMI3_DerivativeOp : FMI3_Op<"derivative",
@@ -338,7 +340,7 @@ def FMI3_FloatVarsOp : FMI3_Op<"float_vars",
         Operation holding the value reference of float type variables.
     }];
 
-    let arguments = (ins ArrayAttr:$vrs, ArrayAttr:$dim);
+    let arguments = (ins I32ArrayAttr:$vrs, ArrayAttr:$dim);
 
     let assemblyFormat = "$vrs attr-dict";
 }
@@ -354,7 +356,7 @@ def FMI3_IntVarsOp : FMI3_Op<"int_vars",
         Operation holding the value reference of integer type variables.
     }];
 
-    let arguments = (ins ArrayAttr:$vrs, ArrayAttr:$dim);
+    let arguments = (ins I32ArrayAttr:$vrs, ArrayAttr:$dim);
 
     let assemblyFormat = "$vrs attr-dict";
 }
@@ -370,7 +372,7 @@ def FMI3_BoolVarsOp : FMI3_Op<"bool_vars",
         Operation holding the value reference of boolean type variables.
     }];
 
-    let arguments = (ins ArrayAttr:$vrs, ArrayAttr:$dim);
+    let arguments = (ins I32ArrayAttr:$vrs, ArrayAttr:$dim);
 
     let assemblyFormat = "$vrs attr-dict";
 }
