@@ -2,7 +2,13 @@
 
 // CHECK:       <?xml version="1.0" encoding="UTF-8"?>
 // CHECK:       <fmiModelDescription fmiVersion="3" modelName="Test" instantiationToken="{TOKEN}" generationTool="MARCO" generationDateAndTime="-" variableNamingConvention="structured">
-// CHECK-NEXT:  <CoSimulation modelIdentifier="Test" maxOutputDerivativeOrder="0" canHandleVariableCommunicationStepSize="false" needsExecutionTool="false"/>
+// CHECK-NEXT:  <CoSimulation modelIdentifier="Test"
+// CHECK-DAG:   maxOutputDerivativeOrder="0" 
+// CHECK-DAG:   canHandleVariableCommunicationStepSize="false" 
+// CHECK-DAG:   needsExecutionTool="false"
+// CHECK-DAG:   canBeInstantiatedOnlyOncePerProcess="true"
+// CHECK-DAG:   canGetAndSetFMUState="true"
+// CHECK-SAME:  />
 // CHECK-NEXT:  <DefaultExperiment startTime="0.000000e+00" stopTime="1.000000e+01"/>
 // CHECK-NOT:   fmi3.model_name "Test"
 // CHECK:       fmi3.instantiation_token
@@ -24,7 +30,13 @@ module {
 
 // CHECK:       <?xml version="1.0" encoding="UTF-8"?>
 // CHECK:       <fmiModelDescription fmiVersion="3" modelName="Test" instantiationToken="{TOKEN}" generationTool="MARCO" generationDateAndTime="-" variableNamingConvention="structured">
-// CHECK-NEXT:  <CoSimulation modelIdentifier="Test" maxOutputDerivativeOrder="0" canHandleVariableCommunicationStepSize="false" needsExecutionTool="false"/>
+// CHECK-NEXT:  <CoSimulation modelIdentifier="Test" 
+// CHECK-DAG:   maxOutputDerivativeOrder="0" 
+// CHECK-DAG:   canHandleVariableCommunicationStepSize="false" 
+// CHECK-DAG:   needsExecutionTool="false"
+// CHECK-DAG:   canBeInstantiatedOnlyOncePerProcess="true"
+// CHECK-DAG:   canGetAndSetFMUState="true"
+// CHECK-SAME:  />
 // CHECK-NEXT:  <DefaultExperiment startTime="1.000000e+00" stopTime="8.000000e+00"/>
 // CHECK:       </fmiModelDescription>
 // CHECK-NOT:   fmi3.model_name "Test"
