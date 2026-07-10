@@ -460,7 +460,7 @@ mlir::Attribute InsertFMI3InfoPass::getStartValuesAttr(mlir::OpBuilder &builder,
     })
     .Case<IntegerType>([&](auto t) {
       auto value = mlir::dyn_cast<IntegerAttr>(valueAttr).getValue();
-      return builder.getIntegerAttr(builder.getI32Type(), value.sextOrTrunc(32));
+      return builder.getIntegerAttr(builder.getI64Type(), value.getSExtValue());
     })
     .Case<BooleanType>([&](auto t) {
       auto value = mlir::dyn_cast<BooleanAttr>(valueAttr).getValue();

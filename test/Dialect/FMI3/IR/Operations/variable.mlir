@@ -183,7 +183,7 @@ bmodelica.model @Example_1 der = [<@x, @der_x>] {
 // COM: Simple First Order System: Start value (using Array)
 // CHECK:       fmi3.variable "time" vr = 0 causality = independent variability = continuous {dimensions = []} : f64
 // CHECK:       fmi3.variable "n" vr = 1 causality = parameter variability = fixed {dimensions = [], is_exact_initial = true} : i64
-// CHECK:       fmi3.start vr = 1 {start_value = 2 : i32} : i64
+// CHECK:       fmi3.start vr = 1 {start_value = 2 : i64} : i64
 // CHECK:       fmi3.variable_getter @fmi3_getter_1(%[[arg0:.*]]: memref<i64>) -> i1 {
 // CHECK-NEXT:  fmi3.global_read 1, %[[arg0]] {variable_type = memref<i64>} : memref<i64>
 // CHECK-NEXT:  %[[res:.*]] = bmodelica.constant true

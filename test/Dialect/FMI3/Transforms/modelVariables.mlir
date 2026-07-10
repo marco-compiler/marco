@@ -3,7 +3,7 @@
 // CHECK:       <?xml version="1.0" encoding="UTF-8"?>
 // CHECK:       <ModelVariables>
 // CHECK:       <Float64 name="time" valueReference="0" causality="independent"/>
-// CHECK:       <Int32 name="a" valueReference="1" causality="parameter" variability="fixed" start="2"/>
+// CHECK:       <Int64 name="a" valueReference="1" causality="parameter" variability="fixed" start="2"/>
 // CHECK:       <Float64 name="x" valueReference="2"/>
 // CHECK:       <Float64 name="u" valueReference="3" causality="parameter" variability="fixed" start="1.00 1.00">
 // CHECK-NEXT:  <Dimension start="2"/>

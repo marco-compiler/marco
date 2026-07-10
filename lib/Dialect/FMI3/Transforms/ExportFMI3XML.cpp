@@ -358,7 +358,7 @@ std::string ExportFMI3XMLPass::getType(mlir::Type varType){
         return "Boolean";
       }
     }
-    return "Int32";
+    return "Int64";
   }
   return "Else";
 }
