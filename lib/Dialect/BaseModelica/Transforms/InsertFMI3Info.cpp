@@ -372,12 +372,20 @@ void InsertFMI3InfoPass::createVariableSetterOp(mlir::OpBuilder &builder, mlir::
         loc, "fmi3_setter_"+std::to_string(var.getValueReference()),
         builder.getFunctionType(variableMemRefType, builder.getI1Type()));
   
+  // if the variable has variability constant, it can't be set
   mlir::Block *entryBlock = funcOp.addEntryBlock();
   builder.setInsertionPointToStart(entryBlock);
-  builder.create<mlir::fmi3::WriteOp>(loc,
-        entryBlock->getArgument(0), var.getValueReferenceAttr(), mlir::TypeAttr::get(variableMemRefType));
-  
-  mlir::Value result = builder.create<ConstantOp>(loc, builder.getBoolAttr(true));
+  mlir::Value result;
+  if(var.getVariability()==mlir::fmi3::Variability::Constant){
+    result = builder.create<ConstantOp>(loc, builder.getBoolAttr(false));
+  }else {
+    builder.create<mlir::fmi3::WriteOp>(loc,
+          entryBlock->getArgument(0), var.getValueReferenceAttr(), mlir::TypeAttr::get(variableMemRefType));
+    
+    
+    result = builder.create<ConstantOp>(loc, builder.getBoolAttr(true));
+    
+  }
   builder.create<mlir::fmi3::ReturnOp>(loc, result);
   builder.setInsertionPointAfter(funcOp);
   }
