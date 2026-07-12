@@ -350,7 +350,8 @@ void ExportFMI3XMLPass::runOnOperation() {
 
 std::string ExportFMI3XMLPass::getType(mlir::Type varType){
   if(mlir::isa<mlir::FloatType>(varType)){
-    return "Float64";
+
+    return "Float"+std::to_string(varType.getIntOrFloatBitWidth());
   }
   if(mlir::isa<mlir::IntegerType>(varType)){
     if(auto intType = mlir::dyn_cast<mlir::IntegerType>(varType)){
@@ -358,7 +359,7 @@ std::string ExportFMI3XMLPass::getType(mlir::Type varType){
         return "Boolean";
       }
     }
-    return "Int64";
+    return "Int"+std::to_string(varType.getIntOrFloatBitWidth());
   }
   return "Else";
 }

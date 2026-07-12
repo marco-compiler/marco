@@ -23,6 +23,7 @@ using namespace ::mlir::bmodelica;
 namespace {
 class InsertFMI3InfoPass 
 : public mlir::bmodelica::impl::InsertFMI3InfoPassBase<InsertFMI3InfoPass> {
+  mlir::Type realType, integerType;
 
 public:
   using InsertFMI3InfoPassBase::InsertFMI3InfoPassBase;
@@ -54,6 +55,26 @@ void InsertFMI3InfoPass::runOnOperation() {
       modelOps.push_back(modelOp);
     }
   });
+  
+  // TODO: Real and Integer types have bitwidth depending on CodeGenOptions.bitwidth. 
+  // Now the two types are sharing the same value of bit-width(default=64). According to FMI3 standards: 
+  // Float can be of 32, 64 bit
+  // Integer can be 8, 16, 32, 64 bit  
+  
+  // define realType and IntegerType
+  mlir::DataLayout dataLayout(getOperation());
+  int integerBitWidth = dataLayout.getTypeSizeInBits(IntegerType::get(&getContext()));
+  int floatBitWidth = dataLayout.getTypeSizeInBits(RealType::get(&getContext()));
+  if(floatBitWidth <= 16){
+    realType = mlir::Float16Type::get(&getContext());
+  }else if(floatBitWidth <= 32) {
+    realType = mlir::Float32Type::get(&getContext());
+  }else if(floatBitWidth <= 64) {
+    realType = mlir::Float64Type::get(&getContext());
+  }else{
+    realType = mlir::Float128Type::get(&getContext());
+  }
+  integerType = mlir::IntegerType::get(&getContext(), integerBitWidth);
 
   if (mlir::failed(mlir::failableParallelForEach(
           &getContext(), modelOps,
@@ -66,7 +87,6 @@ mlir::LogicalResult InsertFMI3InfoPass::processModelOp(ModelOp modelOp) {
   
   auto moduleOp = modelOp->getParentOfType<mlir::ModuleOp>();
   mlir::OpBuilder builder(moduleOp);
-  
 
   // Model Name
   builder.setInsertionPointToEnd(moduleOp.getBody());
@@ -107,7 +127,8 @@ mlir::LogicalResult InsertFMI3InfoPass::processModelOp(ModelOp modelOp) {
                                            endTime ? *endTime : nullptr);
 
                                     
-  // Model Variables and Start values
+  // Model Variables and Start value
+
   llvm::SmallVector<int32_t> outputs;
   llvm::SmallVector<int32_t> dynamics;
   llvm::StringMap<int32_t> variables;
@@ -134,7 +155,7 @@ mlir::LogicalResult InsertFMI3InfoPass::processModelOp(ModelOp modelOp) {
   variables[name] = 0;
   builder.setInsertionPointToEnd(moduleOp.getBody());
   builder.create<mlir::fmi3::VariableOp>(modelOp.getLoc(), 
-  name, builder.getF64Type(), builder.getI64ArrayAttr(dim), 0, mlir::fmi3::Causality::Independent, mlir::fmi3::Variability::Continuous);
+  name, realType, builder.getI64ArrayAttr(dim), 0, mlir::fmi3::Causality::Independent, mlir::fmi3::Variability::Continuous);
   
   // startOp collection
   llvm::SmallVector<int32_t> unknowns;
@@ -193,15 +214,15 @@ mlir::LogicalResult InsertFMI3InfoPass::processModelOp(ModelOp modelOp) {
   // Model Variable Types
   if(!floats.empty()){
     builder.setInsertionPointToEnd(moduleOp.getBody());
-    builder.create<mlir::fmi3::FloatVarsOp>(modelOp.getLoc(), builder.getI32ArrayAttr(floats), builder.getArrayAttr(floats_dim)); 
+    builder.create<mlir::fmi3::FloatVarsOp>(modelOp.getLoc(), builder.getI32ArrayAttr(floats), builder.getArrayAttr(floats_dim), realType); 
   }
   if(!ints.empty()){
     builder.setInsertionPointToEnd(moduleOp.getBody());
-    builder.create<mlir::fmi3::IntVarsOp>(modelOp.getLoc(), builder.getI32ArrayAttr(ints), builder.getArrayAttr(ints_dim)); 
+    builder.create<mlir::fmi3::IntVarsOp>(modelOp.getLoc(), builder.getI32ArrayAttr(ints), builder.getArrayAttr(ints_dim), integerType); 
   }
   if(!bools.empty()){
     builder.setInsertionPointToEnd(moduleOp.getBody());
-    builder.create<mlir::fmi3::BoolVarsOp>(modelOp.getLoc(), builder.getI32ArrayAttr(bools), builder.getArrayAttr(bools_dim)); 
+    builder.create<mlir::fmi3::BoolVarsOp>(modelOp.getLoc(), builder.getI32ArrayAttr(bools), builder.getArrayAttr(bools_dim), builder.getI1Type()); 
   }
 
   // Model State Variables and Derivatives
@@ -418,12 +439,12 @@ void InsertFMI3InfoPass::createVariableGetterOp(mlir::OpBuilder &builder, mlir::
 mlir::Type InsertFMI3InfoPass::getType(mlir::OpBuilder &builder, VariableOp var){
   return llvm::TypeSwitch<mlir::Type, mlir::Type>(
       var.getType().getElementType()
-    ).Case<RealType>([&](auto t){return builder.getF64Type();})
-    .Case<IntegerType>([&](auto t){return builder.getI64Type();})
+    ).Case<RealType>([&](auto t){return realType;})
+    .Case<IntegerType>([&](auto t){return integerType;})
     .Case<BooleanType>([&](auto t){return builder.getI1Type();})
     .Default([&](auto t){ 
       var.getType().getElementType().dump(); 
-      return builder.getF64Type();});
+      return realType;});
 }
 
 mlir::fmi3::Causality InsertFMI3InfoPass::getCausality(VariableOp var){
@@ -464,11 +485,11 @@ mlir::Attribute InsertFMI3InfoPass::getStartValuesAttr(mlir::OpBuilder &builder,
   return llvm::TypeSwitch<mlir::Type, mlir::Attribute>(valueAttr.getType())
     .Case<RealType>([&](auto t) {
       auto value = mlir::dyn_cast<RealAttr>(valueAttr).getValue();
-      return builder.getFloatAttr(builder.getF64Type(), value);
+      return builder.getFloatAttr(realType, value);
     })
     .Case<IntegerType>([&](auto t) {
       auto value = mlir::dyn_cast<IntegerAttr>(valueAttr).getValue();
-      return builder.getIntegerAttr(builder.getI64Type(), value.getSExtValue());
+      return builder.getIntegerAttr(integerType, value.getSExtValue());
     })
     .Case<BooleanType>([&](auto t) {
       auto value = mlir::dyn_cast<BooleanAttr>(valueAttr).getValue();
@@ -478,14 +499,14 @@ mlir::Attribute InsertFMI3InfoPass::getStartValuesAttr(mlir::OpBuilder &builder,
       auto shape = mlir::dyn_cast<mlir::TensorType>(valueAttr.getType()).getShape();
       if(auto valuesAttr = mlir::dyn_cast<DenseRealElementsAttr>(valueAttr)){
         auto tensorType = mlir::RankedTensorType::get(shape,
-                                                  builder.getF64Type());
+                                                  realType);
         return mlir::DenseElementsAttr::get(
           mlir::cast<mlir::ShapedType>(tensorType),
           valuesAttr.getValues());
       }
       if(auto valuesAttr = mlir::dyn_cast<DenseIntegerElementsAttr>(valueAttr)){
         auto tensorType = mlir::RankedTensorType::get(shape,
-                                                  builder.getI64Type());
+                                                  integerType);
         return mlir::DenseElementsAttr::get(
           mlir::cast<mlir::ShapedType>(tensorType),
           valuesAttr.getValues());

@@ -111,7 +111,6 @@ class GenericTypesOpLoweing : public FMI3OpRewritePattern<Op> {
 
 protected:
   virtual std::string getFuncName() const = 0;
-  virtual mlir::Type getFuncType(mlir::PatternRewriter &rewriter) const = 0;
   mlir::LogicalResult createGettersRuntime(mlir::PatternRewriter &rewriter, mlir::Location loc, mlir::ArrayAttr varAttrs) const {
     
     // Ptr to the index
@@ -179,10 +178,10 @@ protected:
   }
   
   mlir::LogicalResult 
-  createGetterSetters(std::string funcType, std::string funcName, mlir::PatternRewriter &rewriter, mlir::Location loc, mlir::ArrayAttr varAttrs, mlir::ArrayAttr dimAttrs)const {
+  createGetterSetters(std::string funcType, std::string funcName, mlir::PatternRewriter &rewriter, mlir::Location loc, mlir::ArrayAttr varAttrs, mlir::ArrayAttr dimAttrs, mlir::Type type)const {
     llvm::SmallVector<mlir::Type, 2> argTypes;
     argTypes.push_back(rewriter.getI64Type());
-    argTypes.push_back(mlir::MemRefType::get({mlir::ShapedType::kDynamic}, getFuncType(rewriter)));
+    argTypes.push_back(mlir::MemRefType::get({mlir::ShapedType::kDynamic}, type));
     
     auto funcOp = rewriter.create<mlir::func::FuncOp>(
         loc, funcType+getFuncName()+"Value",
@@ -236,11 +235,11 @@ protected:
       }
       llvm::SmallVector<int64_t, 1> sizeArr;
       sizeArr.push_back(size);
-      mlir::Type inputType = mlir::MemRefType::get(sizeArr, getFuncType(rewriter));
+      mlir::Type inputType = mlir::MemRefType::get(sizeArr, type);
       mlir::Value newValue = rewriter.create<mlir::memref::CastOp>(
         loc, inputType, funcOp.getArgument(1));
       if(shape.size()>1){
-        mlir::MemRefType memRefType = mlir::MemRefType::get(shape, getFuncType(rewriter));
+        mlir::MemRefType memRefType = mlir::MemRefType::get(shape, type);
         mlir::ReassociationIndices reassociation;
         for(size_t i=0; i<shape.size(); i++){
           reassociation.push_back(i);
@@ -249,7 +248,7 @@ protected:
         newValue = rewriter.create<mlir::memref::ExpandShapeOp>(
           loc, memRefType, newValue, reassociationList);
       }else if(shape.empty()){
-        mlir::MemRefType memRefType = mlir::MemRefType::get(shape, getFuncType(rewriter));
+        mlir::MemRefType memRefType = mlir::MemRefType::get(shape, type);
         llvm::SmallVector<mlir::ReassociationIndices> reassociationList = {};
         newValue = rewriter.create<mlir::memref::CollapseShapeOp>(
           loc, memRefType, newValue, reassociationList);
@@ -265,8 +264,8 @@ protected:
     return mlir::success();
   }
 
-  mlir::LogicalResult createGetters(mlir::PatternRewriter &rewriter, mlir::Location loc, mlir::ArrayAttr varAttrs, mlir::ArrayAttr dimAttrs)const {
-    return createGetterSetters("get", "fmi3_getter_", rewriter, loc, varAttrs, dimAttrs);
+  mlir::LogicalResult createGetters(mlir::PatternRewriter &rewriter, mlir::Location loc, mlir::ArrayAttr varAttrs, mlir::ArrayAttr dimAttrs, mlir::Type type)const {
+    return createGetterSetters("get", "fmi3_getter_", rewriter, loc, varAttrs, dimAttrs, type);
     // llvm::SmallVector<mlir::Type, 3> argTypes_set;
     // argTypes_set.push_back(rewriter.getI64Type());
     // argTypes_set.push_back(mlir::MemRefType::get({mlir::ShapedType::kDynamic}, getFuncType(rewriter)));
@@ -349,9 +348,9 @@ protected:
 
     // return mlir::success();
   }
-  mlir::LogicalResult createSetters(mlir::PatternRewriter &rewriter, mlir::Location loc, mlir::ArrayAttr varAttrs, mlir::ArrayAttr dimAttrs)const {
+  mlir::LogicalResult createSetters(mlir::PatternRewriter &rewriter, mlir::Location loc, mlir::ArrayAttr varAttrs, mlir::ArrayAttr dimAttrs, mlir::Type type)const {
     
-    return createGetterSetters("set", "fmi3_setter_", rewriter, loc, varAttrs, dimAttrs);
+    return createGetterSetters("set", "fmi3_setter_", rewriter, loc, varAttrs, dimAttrs, type);
     // llvm::SmallVector<mlir::Type, 3> argTypes_set;
     // argTypes_set.push_back(rewriter.getI64Type());
     // argTypes_set.push_back(mlir::MemRefType::get({mlir::ShapedType::kDynamic}, getFuncType(rewriter)));
@@ -526,10 +525,10 @@ public:
                   mlir::PatternRewriter &rewriter) const override {
     mlir::Location loc = op.getLoc();
 
-    if (mlir::failed(createGetters(rewriter, loc, op.getVrs(), op.getDim()))) {
+    if (mlir::failed(createGetters(rewriter, loc, op.getVrs(), op.getDim(), op.getType()))) {
       return mlir::failure();
     }
-    if (mlir::failed(createSetters(rewriter, loc, op.getVrs(), op.getDim()))) {
+    if (mlir::failed(createSetters(rewriter, loc, op.getVrs(), op.getDim(), op.getType()))) {
       return mlir::failure();
     }
     if (mlir::failed(createGetTotalNum(rewriter, loc, op.getVrs(), op.getDim()))) {
@@ -551,9 +550,6 @@ public:
   using GenericTypesOpLoweing<FloatVarsOp>::GenericTypesOpLoweing;
 protected:
   std::string getFuncName() const override {return "FloatVariable";}
-  mlir::Type getFuncType(mlir::PatternRewriter &rewriter) const override {return rewriter.getF64Type();
-  
-  }
 };
 
 class IntVarsOpLowering : public GenericTypesOpLoweing<IntVarsOp> {
@@ -561,7 +557,6 @@ public:
   using GenericTypesOpLoweing<IntVarsOp>::GenericTypesOpLoweing;
 protected:
   std::string getFuncName() const override {return "IntegerVariable";}
-  mlir::Type getFuncType(mlir::PatternRewriter &rewriter) const override {return rewriter.getI64Type();}
 };
 
 class BoolVarsOpLowering : public GenericTypesOpLoweing<BoolVarsOp> {
@@ -569,7 +564,6 @@ public:
   using GenericTypesOpLoweing<BoolVarsOp>::GenericTypesOpLoweing;
 protected:
   std::string getFuncName() const override {return "BooleanVariable";}
-  mlir::Type getFuncType(mlir::PatternRewriter &rewriter) const override {return rewriter.getI1Type();}
 };
 
 class VariableSizesOpLowering : public FMI3OpRewritePattern<VariableSizesOp> {

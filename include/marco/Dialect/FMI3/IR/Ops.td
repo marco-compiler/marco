@@ -340,9 +340,9 @@ def FMI3_FloatVarsOp : FMI3_Op<"float_vars",
         Operation holding the value reference of float type variables.
     }];
 
-    let arguments = (ins I32ArrayAttr:$vrs, ArrayAttr:$dim);
+    let arguments = (ins I32ArrayAttr:$vrs, ArrayAttr:$dim, TypeAttr:$type);
 
-    let assemblyFormat = "$vrs attr-dict";
+    let assemblyFormat = "$vrs attr-dict `:` $type";
 }
 
 def FMI3_IntVarsOp : FMI3_Op<"int_vars",
@@ -356,9 +356,9 @@ def FMI3_IntVarsOp : FMI3_Op<"int_vars",
         Operation holding the value reference of integer type variables.
     }];
 
-    let arguments = (ins I32ArrayAttr:$vrs, ArrayAttr:$dim);
+    let arguments = (ins I32ArrayAttr:$vrs, ArrayAttr:$dim, TypeAttr:$type);
 
-    let assemblyFormat = "$vrs attr-dict";
+    let assemblyFormat = "$vrs attr-dict `:` $type";
 }
 
 def FMI3_BoolVarsOp : FMI3_Op<"bool_vars",
@@ -372,9 +372,9 @@ def FMI3_BoolVarsOp : FMI3_Op<"bool_vars",
         Operation holding the value reference of boolean type variables.
     }];
 
-    let arguments = (ins I32ArrayAttr:$vrs, ArrayAttr:$dim);
+    let arguments = (ins I32ArrayAttr:$vrs, ArrayAttr:$dim, TypeAttr:$type);
 
-    let assemblyFormat = "$vrs attr-dict";
+    let assemblyFormat = "$vrs attr-dict `:` $type";
 }
 
 def FMI3_VariableSetterOp : FMI3_Op<"variable_setter",
