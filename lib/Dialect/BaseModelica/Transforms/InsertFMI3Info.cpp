@@ -481,15 +481,16 @@ llvm::SmallVector<int64_t> InsertFMI3InfoPass::getDimensions(VariableOp var){
   return dimensions;
 }
 
+// TODO: NEED to fix the type for the start values. Now it gets the start values as 64 bit-width
 mlir::Attribute InsertFMI3InfoPass::getStartValuesAttr(mlir::OpBuilder &builder, const mlir::TypedAttr &valueAttr){
   return llvm::TypeSwitch<mlir::Type, mlir::Attribute>(valueAttr.getType())
     .Case<RealType>([&](auto t) {
       auto value = mlir::dyn_cast<RealAttr>(valueAttr).getValue();
-      return builder.getFloatAttr(realType, value);
+      return builder.getFloatAttr(builder.getF64Type(), value);
     })
     .Case<IntegerType>([&](auto t) {
       auto value = mlir::dyn_cast<IntegerAttr>(valueAttr).getValue();
-      return builder.getIntegerAttr(integerType, value.getSExtValue());
+      return builder.getIntegerAttr(builder.getI64Type(), value.getSExtValue());
     })
     .Case<BooleanType>([&](auto t) {
       auto value = mlir::dyn_cast<BooleanAttr>(valueAttr).getValue();
@@ -499,14 +500,14 @@ mlir::Attribute InsertFMI3InfoPass::getStartValuesAttr(mlir::OpBuilder &builder,
       auto shape = mlir::dyn_cast<mlir::TensorType>(valueAttr.getType()).getShape();
       if(auto valuesAttr = mlir::dyn_cast<DenseRealElementsAttr>(valueAttr)){
         auto tensorType = mlir::RankedTensorType::get(shape,
-                                                  realType);
+                                                  builder.getF64Type());
         return mlir::DenseElementsAttr::get(
           mlir::cast<mlir::ShapedType>(tensorType),
           valuesAttr.getValues());
       }
       if(auto valuesAttr = mlir::dyn_cast<DenseIntegerElementsAttr>(valueAttr)){
         auto tensorType = mlir::RankedTensorType::get(shape,
-                                                  integerType);
+                                                  builder.getI64Type());
         return mlir::DenseElementsAttr::get(
           mlir::cast<mlir::ShapedType>(tensorType),
           valuesAttr.getValues());

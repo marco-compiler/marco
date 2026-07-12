@@ -47,7 +47,7 @@ public:
   void printStartAttr(llvm::StringRef attrName, mlir::Attribute startAttr){
     llvm::TypeSwitch<mlir::Attribute>(startAttr)
         .Case<mlir::FloatAttr>([&](mlir::FloatAttr attr){
-          printAttrVec<double>(attrName, {attr.getValue().convertToDouble()});
+          printAttrVec<llvm::APFloat>(attrName, {attr.getValue()});
         })
         .Case<mlir::BoolAttr>([&](mlir::BoolAttr attr){
           printAttrVec<bool>(attrName, {attr.getValue()});
@@ -61,11 +61,11 @@ public:
         })
         .Case<mlir::DenseElementsAttr>([&](mlir::DenseElementsAttr attrs) {
           if(attrs.getElementType().isFloat()){
-            llvm::SmallVector<double> values = llvm::to_vector(attrs.getValues<double>());
-            printAttrVec<double>(attrName, values);
+            llvm::SmallVector<llvm::APFloat> values = llvm::to_vector(attrs.getValues<llvm::APFloat>());
+            printAttrVec<llvm::APFloat>(attrName, values);
           }else if(attrs.getElementType().isInteger()){
-            llvm::SmallVector<long> values = llvm::to_vector(attrs.getValues<int64_t>());
-            printAttrVec<long>(attrName, values);
+            llvm::SmallVector<llvm::APInt> values = llvm::to_vector(attrs.getValues<llvm::APInt>());
+            printAttrVec<llvm::APInt>(attrName, values);
           }
         })
         ;
@@ -348,6 +348,7 @@ void ExportFMI3XMLPass::runOnOperation() {
   eraseOp<InitialDepOp>(llvm::to_vector(initialDeps.values()));
 }
 
+// Get directly the bit-width of the type stored in the varOp 
 std::string ExportFMI3XMLPass::getType(mlir::Type varType){
   if(mlir::isa<mlir::FloatType>(varType)){
 

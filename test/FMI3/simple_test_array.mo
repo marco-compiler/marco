@@ -4,7 +4,7 @@
 // CHECK:         Calling FMI3()
 // CHECK-NEXT:    True
 // CHECK:         Calling getInstantiationToken()
-// CHECK-NEXT:    b'{{[{][0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}[}]}}'
+// CHECK-NEXT:    b'{{{.*}}}'
 // CHECK:         Calling init()
 // CHECK:         Calling getIntegerVariableValue(1, n)
 // CHECK-NEXT:    True

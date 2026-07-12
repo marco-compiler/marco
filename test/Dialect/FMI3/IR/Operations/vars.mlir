@@ -8,9 +8,9 @@
 // CHECK:       fmi3.variable "x" vr = 4 causality = local variability = continuous {dimensions = [2]} : f64
 // CHECK:       fmi3.variable "test" vr = 5 causality = parameter variability = fixed {dimensions = [], is_exact_initial = true} : i1
 // CHECK:       fmi3.variable "der_x" vr = 6 causality = local variability = continuous {dimensions = [2]} : f64
-// CHECK:       fmi3.float_vars [2 : i32, 3 : i32, 4 : i32, 6 : i32] {dim = {{\[\[}}2], [2], [2], [2]]}
-// CHECK:       fmi3.int_vars [1 : i32] {dim = {{\[\[}}]]}
-// CHECK:       fmi3.bool_vars [5 : i32] {dim = {{\[\[}}]]}
+// CHECK:       fmi3.float_vars [2 : i32, 3 : i32, 4 : i32, 6 : i32] {dim = {{\[\[}}2], [2], [2], [2]]} : f64
+// CHECK:       fmi3.int_vars [1 : i32] {dim = {{\[\[}}]]} : i64
+// CHECK:       fmi3.bool_vars [5 : i32] {dim = {{\[\[}}]]} : i1
 
 bmodelica.model @Array der = [<@x, @der_x, {[0,1]}>] {
   bmodelica.variable @n : !bmodelica.variable<!bmodelica.int, parameter>

@@ -50,4 +50,4 @@ func.func @fmi3_setter_5(%arg0: memref<2xf64>) -> i1 {
     return %true : i1
 }
 
-fmi3.float_vars [1 : i32, 2 : i32, 5 : i32] {dim = [[2, 2], [], [2]]}
+fmi3.float_vars [1 : i32, 2 : i32, 5 : i32] {dim = [[2, 2], [], [2]]} : f64
