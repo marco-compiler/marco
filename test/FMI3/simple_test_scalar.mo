@@ -1,4 +1,4 @@
-// RUN: marco %s --model=Test -fmu -L %runtime_lib_dir -lMARCORuntimeFMI3 -Wl,-rpath %runtime_lib_dir -no-link-runtime-main -shared -o %basename_t.so 
+// RUN: marco %s --model=Test -fmu -L %runtime_lib_dir -Wl,--whole-archive -lMARCORuntimeFMI3_static -Wl,--no-whole-archive -Wl,-rpath %runtime_lib_dir -no-link-runtime-main -shared -o %basename_t.so 
 // RUN: python3 %S/simple_test_scalar.py %basename_t.so | FileCheck %s
 
 // CHECK:         Calling FMI3()

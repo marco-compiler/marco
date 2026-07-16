@@ -212,18 +212,15 @@ mlir::LogicalResult InsertFMI3InfoPass::processModelOp(ModelOp modelOp) {
   builder.create<mlir::fmi3::VariableSizesOp>(modelOp.getLoc(), builder.getI64ArrayAttr(sizes));
 
   // Model Variable Types
-  if(!floats.empty()){
     builder.setInsertionPointToEnd(moduleOp.getBody());
     builder.create<mlir::fmi3::FloatVarsOp>(modelOp.getLoc(), builder.getI32ArrayAttr(floats), builder.getArrayAttr(floats_dim), realType); 
-  }
-  if(!ints.empty()){
+  
     builder.setInsertionPointToEnd(moduleOp.getBody());
     builder.create<mlir::fmi3::IntVarsOp>(modelOp.getLoc(), builder.getI32ArrayAttr(ints), builder.getArrayAttr(ints_dim), integerType); 
-  }
-  if(!bools.empty()){
+  
     builder.setInsertionPointToEnd(moduleOp.getBody());
     builder.create<mlir::fmi3::BoolVarsOp>(modelOp.getLoc(), builder.getI32ArrayAttr(bools), builder.getArrayAttr(bools_dim), builder.getI1Type()); 
-  }
+
 
   // Model State Variables and Derivatives
   for(auto der : states){
