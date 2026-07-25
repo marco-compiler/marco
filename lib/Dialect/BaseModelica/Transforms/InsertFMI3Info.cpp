@@ -64,17 +64,26 @@ void InsertFMI3InfoPass::runOnOperation() {
   // define realType and IntegerType
   mlir::DataLayout dataLayout(getOperation());
   int integerBitWidth = dataLayout.getTypeSizeInBits(IntegerType::get(&getContext()));
-  int floatBitWidth = dataLayout.getTypeSizeInBits(RealType::get(&getContext()));
-  if(floatBitWidth <= 16){
+  int realBitWidth = dataLayout.getTypeSizeInBits(RealType::get(&getContext()));
+  
+  if(realBitWidth <= 16){
     realType = mlir::Float16Type::get(&getContext());
-  }else if(floatBitWidth <= 32) {
+  }else if(realBitWidth <= 32) {
     realType = mlir::Float32Type::get(&getContext());
-  }else if(floatBitWidth <= 64) {
+  }else if(realBitWidth <= 64) {
     realType = mlir::Float64Type::get(&getContext());
   }else{
     realType = mlir::Float128Type::get(&getContext());
   }
   integerType = mlir::IntegerType::get(&getContext(), integerBitWidth);
+
+  // Create bitwidth Operations
+  auto moduleOp = getOperation();
+  mlir::OpBuilder builder(getOperation());
+  builder.setInsertionPointToEnd(moduleOp.getBody());
+  builder.create<mlir::fmi3::RealBitWidthOp>(moduleOp.getLoc(), realBitWidth);
+  builder.setInsertionPointToEnd(moduleOp.getBody());
+  builder.create<mlir::fmi3::IntegerBitWidthOp>(moduleOp.getLoc(), integerBitWidth);
 
   if (mlir::failed(mlir::failableParallelForEach(
           &getContext(), modelOps,

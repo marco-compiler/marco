@@ -128,49 +128,48 @@ def FMI3_CosimulationOp : FMI3_Op<"model_CoSimulation",
     let assemblyFormat = "attr-dict";
 }
 
-def FMI3_NumberOfVariablesOp : FMI3_Op<"number_of_variables",
+def FMI3_RealBitWidthOp : FMI3_Op<"real_bitwidth",
     [HasParent<"mlir::ModuleOp">]>
 {
     let summary = [{
-        Operation holding the information about the number of array variables.
+        Operation holding the information about the bit-width of Real type.
     }];
 
     let description = [{
-        The operation holds the information about the number of array variables
-        of the simulation.
+        The operation holds the information about the bit-width of Real type.
 
         Example:
 
         ```mlir
-        fmi3.number_of_variables 5
+        fmi3.real_bitwidth 64
         ```
     }];
 
-    let arguments = (ins I64Attr:$numberOfVariables);
+    let arguments = (ins I64Attr:$bitwidth);
 
-    let assemblyFormat = "$numberOfVariables attr-dict";
+    let assemblyFormat = "$bitwidth attr-dict";
 }
 
-def FMI3_VariableNamesOp : FMI3_Op<"variable_names",
+def FMI3_IntegerBitWidthOp : FMI3_Op<"int_bitwidth",
     [HasParent<"mlir::ModuleOp">]>
 {
     let summary = [{
-        Operation holding the variable names.
+        Operation holding the information about the bit-width of Integer type.
     }];
 
     let description = [{
-        The operation holds the the variable names.
+        The operation holds the information about the bit-width of Integer type.
 
         Example:
 
         ```mlir
-        fmi3.variable_names ["x", "y", "z"]
+        fmi3.int_bitwidth 64
         ```
     }];
 
-    let arguments = (ins StrArrayAttr:$names);
+    let arguments = (ins I64Attr:$bitwidth);
 
-    let assemblyFormat = "$names attr-dict";
+    let assemblyFormat = "$bitwidth attr-dict";
 }
 
 def FMI3_VariableSizesOp : FMI3_Op<"variable_sizes",

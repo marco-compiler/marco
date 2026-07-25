@@ -625,6 +625,54 @@ public:
   }
 };
 
+class RealBitWidthOpLowering : public FMI3OpRewritePattern<RealBitWidthOp> {
+public:
+  using FMI3OpRewritePattern<RealBitWidthOp>::FMI3OpRewritePattern;
+  
+  mlir::LogicalResult
+  matchAndRewrite(RealBitWidthOp op, mlir::PatternRewriter &rewriter) const override {
+    mlir::Location loc = op.getLoc();
+    
+    auto funcOp = rewriter.create<mlir::func::FuncOp>(
+        loc, "getRealBitWidth",
+        rewriter.getFunctionType(mlir::ValueRange{}, rewriter.getI64Type()));
+    mlir::Block *entryBlock = funcOp.addEntryBlock();
+    rewriter.setInsertionPointToStart(entryBlock);
+    mlir::Value result = rewriter.create<mlir::arith::ConstantOp>(
+        loc, rewriter.getI64IntegerAttr(op.getBitwidth()));
+    rewriter.create<mlir::func::ReturnOp>(loc, result);
+    rewriter.setInsertionPointAfter(funcOp);
+
+    
+    rewriter.eraseOp(op);
+    return mlir::success();
+  }
+};
+
+class IntegerBitWidthOpLowering : public FMI3OpRewritePattern<IntegerBitWidthOp> {
+public:
+  using FMI3OpRewritePattern<IntegerBitWidthOp>::FMI3OpRewritePattern;
+  
+  mlir::LogicalResult
+  matchAndRewrite(IntegerBitWidthOp op, mlir::PatternRewriter &rewriter) const override {
+    mlir::Location loc = op.getLoc();
+    
+    auto funcOp = rewriter.create<mlir::func::FuncOp>(
+        loc, "getIntegerBitWidth",
+        rewriter.getFunctionType(mlir::ValueRange{}, rewriter.getI64Type()));
+    mlir::Block *entryBlock = funcOp.addEntryBlock();
+    rewriter.setInsertionPointToStart(entryBlock);
+    mlir::Value result = rewriter.create<mlir::arith::ConstantOp>(
+        loc, rewriter.getI64IntegerAttr(op.getBitwidth()));
+    rewriter.create<mlir::func::ReturnOp>(loc, result);
+    rewriter.setInsertionPointAfter(funcOp);
+
+    rewriter.eraseOp(op);
+    return mlir::success();
+  }
+};
+
+
 class VariableOpLowering : public FMI3OpRewritePattern<VariableOp> {
 public:
   using FMI3OpRewritePattern<VariableOp>::FMI3OpRewritePattern;
@@ -831,7 +879,7 @@ mlir::LogicalResult FMI3ToFuncConversionPass::groupModelOps() {
 mlir::LogicalResult FMI3ToFuncConversionPass::convertOps() {
   mlir::ConversionTarget target(getContext());
 
-  target.addIllegalOp<InstantiationTokenOp, FloatVarsOp, IntVarsOp, BoolVarsOp, VariableSizesOp,
+  target.addIllegalOp<InstantiationTokenOp, RealBitWidthOp, IntegerBitWidthOp, FloatVarsOp, IntVarsOp, BoolVarsOp, VariableSizesOp,
     VariableOp, VariableSetterOp, WriteOp, VariableGetterOp, ReadOp, ReturnOp>();
 
   target.markUnknownOpDynamicallyLegal(
@@ -840,7 +888,7 @@ mlir::LogicalResult FMI3ToFuncConversionPass::convertOps() {
   mlir::RewritePatternSet patterns(&getContext());
 
   patterns
-      .insert<InstantiationTokenOpLowering, FloatVarsOpLowering, IntVarsOpLowering, BoolVarsOpLowering, VariableSizesOpLowering,
+      .insert<InstantiationTokenOpLowering, RealBitWidthOpLowering, IntegerBitWidthOpLowering, FloatVarsOpLowering, IntVarsOpLowering, BoolVarsOpLowering, VariableSizesOpLowering,
         VariableOpLowering, VariableSetterOpLowering, VariableGetterOpLowering, WriteOpLowering, ReadOpLowering, ReturnOpLowering>(
           &getContext());
 
