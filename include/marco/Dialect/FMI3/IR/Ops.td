@@ -273,6 +273,48 @@ def FMI3_InitialDepOp : FMI3_Op<"initial_dep",
     let assemblyFormat = "`vr` `=` $value_reference attr-dict";
 }
 
+def FMI3_InitialDependentOp : FMI3_Op<"initial_dependents",
+    [HasParent<"mlir::ModuleOp">]>
+{
+    let summary = [{
+        Operation holding the variables and the indices of the variables which are dependent on before the simulation.
+    }];
+
+    let description = [{
+        The operation holds the list of the variables which have dependent variables and the list of those variables before the simulation.
+    }];
+
+    let arguments = (ins 
+        I32ArrayAttr:$value_references,
+        ArrayAttr:$initial_deps);
+
+    let assemblyFormat = "$value_references attr-dict";
+}
+
+def FMI3_InitialDependentComputationOp : FMI3_Op<"initial_dependent_computation",
+    [HasParent<"mlir::ModuleOp">, SingleBlock,
+    NoTerminator]>
+{
+    let summary = [{
+        Operation holding the initial equations of the dependent variables.
+    }];
+
+    let description = [{
+        The operation holds the list of the initial equations of the dependent variables.
+    }];
+
+    let arguments = (ins 
+        I32Attr:$value_reference);
+
+    let results = (outs);
+
+    let regions = (region
+        SizedRegion<1>:$bodyRegion
+    );
+
+    let assemblyFormat = "$value_reference $bodyRegion attr-dict";
+}
+
 def FMI3_DynamicDepOp : FMI3_Op<"dynamic_dep",
     [HasParent<"mlir::ModuleOp">]>
 {
@@ -585,5 +627,24 @@ def FMI3_ReturnOp : FMI3_Op<"return",
     let builders = [
         OpBuilder<(ins)>,
     ];
+}
+
+
+def FMI3_EquationCallOp : FMI3_Op<"equation_call",
+    [HasParent<"InitialDependentComputationOp">]>
+{
+    let summary = "Function call operation.";
+
+    let description = [{
+        The `fmi3.equation_call` operation represents a call operation of an equation function having its offset.
+        ```
+    }];
+
+    let arguments = (ins I32Attr:$value, 
+        IndexSetProperty:$indices
+    );
+    let results = (outs);
+
+    let assemblyFormat = "$value attr-dict";
 }
 #endif // MARCO_DIALECT_FMI3_IR_OPS_TD

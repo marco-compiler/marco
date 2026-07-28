@@ -672,7 +672,6 @@ public:
   }
 };
 
-
 class VariableOpLowering : public FMI3OpRewritePattern<VariableOp> {
 public:
   using FMI3OpRewritePattern<VariableOp>::FMI3OpRewritePattern;
@@ -829,6 +828,68 @@ public:
   }
 };
 
+class InitialDependentOpLowering : public FMI3OpRewritePattern<InitialDependentOp> {
+public:
+  using FMI3OpRewritePattern<InitialDependentOp>::FMI3OpRewritePattern;
+  
+  mlir::LogicalResult
+  matchAndRewrite(InitialDependentOp op, mlir::PatternRewriter &rewriter) const override {
+    mlir::Location loc = op.getLoc();
+    
+    // Collect all the computation op blocks
+    auto moduleOp = op->getParentOfType<mlir::ModuleOp>();
+    llvm::SmallVector<InitialDependentComputationOp> compOps;
+    moduleOp->walk([&](InitialDependentComputationOp op){
+      compOps.push_back(op);
+    });
+
+    auto funcOp = rewriter.create<mlir::func::FuncOp>(
+        loc, "updateVariables",
+        rewriter.getFunctionType(rewriter.getI64Type(), mlir::TypeRange()));
+
+    // Create the entry block.
+    mlir::Block *entryBlock = funcOp.addEntryBlock();
+
+    // Create the last block receiving the value to be returned.
+    mlir::Block *returnBlock = rewriter.createBlock(
+        &funcOp.getFunctionBody(), funcOp.getFunctionBody().end());
+
+    rewriter.setInsertionPointToEnd(returnBlock);
+
+    rewriter.create<mlir::func::ReturnOp>(loc);
+
+    // Create the blocks and the switch.
+    size_t numCases = op.getValueReferences().size();
+    llvm::SmallVector<int64_t> caseValues(numCases);
+    llvm::SmallVector<mlir::Block *> caseBlocks(numCases);
+    llvm::SmallVector<mlir::ValueRange> caseOperandsRefs(numCases);
+
+    for(size_t i = 0; i < numCases; ++i){
+      caseValues[i] = mlir::dyn_cast<mlir::IntegerAttr>(op.getValueReferences()[i]).getInt();
+      mlir::Block* block = compOps[i].getBody();
+      block->moveBefore(returnBlock);
+      caseBlocks[i] = block;
+      rewriter.setInsertionPointToEnd(caseBlocks[i]);
+      rewriter.create<mlir::cf::BranchOp>(loc, returnBlock,
+                                          mlir::ValueRange());
+      compOps[i].erase();
+      caseOperandsRefs[i] = {};
+    }
+
+    rewriter.setInsertionPointToStart(entryBlock);
+
+    rewriter.create<mlir::cf::SwitchOp>(
+        loc, entryBlock->getArgument(0), returnBlock, mlir::ValueRange(),
+        rewriter.getI64TensorAttr(caseValues), caseBlocks, caseOperandsRefs);
+    
+    rewriter.setInsertionPointAfter(funcOp);
+
+    rewriter.eraseOp(op);
+    return mlir::success();
+  }
+};
+
+
 struct ReturnOpLowering : public FMI3OpRewritePattern<ReturnOp> {
   using FMI3OpRewritePattern<ReturnOp>::FMI3OpRewritePattern;
 
@@ -838,6 +899,50 @@ struct ReturnOpLowering : public FMI3OpRewritePattern<ReturnOp> {
     return mlir::success();
   }
 };
+
+struct EquationCallOpLowering : public FMI3OpRewritePattern<EquationCallOp> {
+  using FMI3OpRewritePattern<EquationCallOp>::FMI3OpRewritePattern;
+
+  mlir::LogicalResult
+  matchAndRewrite(EquationCallOp op, mlir::PatternRewriter &rewriter) const override {
+    
+    size_t totalEquations = 0;
+    auto moduleOp = op->getParentOfType<mlir::ModuleOp>();
+    for (auto funcOp : moduleOp.getOps<mlir::func::FuncOp>()) {
+        if (funcOp.getName().starts_with("equation")) {
+            totalEquations++;
+        }
+    }
+    size_t lastIndex = totalEquations - 2;
+    size_t index = lastIndex - op.getValue();
+    std::string name = index<0 ? "equation" : "equation_"+std::to_string(index);
+    mlir::FlatSymbolRefAttr eqName = mlir::FlatSymbolRefAttr::get(rewriter.getContext(), name);
+    
+
+    // check indexSet
+    const IndexSet &indices = op.getIndices();
+    if(indices.empty()){
+      rewriter.replaceOpWithNewOp<mlir::func::CallOp>(op, eqName.getValue(), mlir::TypeRange(), mlir::ValueRange());
+    }else{
+      for (const MultidimensionalRange &range :
+           llvm::make_range(indices.rangesBegin(), indices.rangesEnd())) {
+        llvm::SmallVector<mlir::Value, 10> boundaries;
+
+        for (size_t i = 0, e = range.rank(); i < e; ++i) {
+          boundaries.push_back(rewriter.create<mlir::arith::ConstantOp>(
+              op.getLoc(), rewriter.getIndexAttr(range[i].getBegin())));
+
+          boundaries.push_back(rewriter.create<mlir::arith::ConstantOp>(
+              op.getLoc(), rewriter.getIndexAttr(range[i].getEnd())));
+        }
+        rewriter.replaceOpWithNewOp<mlir::func::CallOp>(op, eqName,
+                                            mlir::TypeRange(), boundaries);
+      }
+    }
+    return mlir::success();
+  }
+};
+
 
 } // namespace
 
@@ -880,7 +985,7 @@ mlir::LogicalResult FMI3ToFuncConversionPass::convertOps() {
   mlir::ConversionTarget target(getContext());
 
   target.addIllegalOp<InstantiationTokenOp, RealBitWidthOp, IntegerBitWidthOp, FloatVarsOp, IntVarsOp, BoolVarsOp, VariableSizesOp,
-    VariableOp, VariableSetterOp, WriteOp, VariableGetterOp, ReadOp, ReturnOp>();
+    VariableOp, VariableSetterOp, WriteOp, VariableGetterOp, ReadOp, ReturnOp, EquationCallOp, InitialDependentOp>();
 
   target.markUnknownOpDynamicallyLegal(
       [](mlir::Operation *op) { return true; });
@@ -889,7 +994,8 @@ mlir::LogicalResult FMI3ToFuncConversionPass::convertOps() {
 
   patterns
       .insert<InstantiationTokenOpLowering, RealBitWidthOpLowering, IntegerBitWidthOpLowering, FloatVarsOpLowering, IntVarsOpLowering, BoolVarsOpLowering, VariableSizesOpLowering,
-        VariableOpLowering, VariableSetterOpLowering, VariableGetterOpLowering, WriteOpLowering, ReadOpLowering, ReturnOpLowering>(
+        VariableOpLowering, VariableSetterOpLowering, VariableGetterOpLowering, WriteOpLowering, ReadOpLowering, ReturnOpLowering, EquationCallOpLowering, 
+        InitialDependentOpLowering>(
           &getContext());
 
   return applyPartialConversion(getOperation(), target, std::move(patterns));

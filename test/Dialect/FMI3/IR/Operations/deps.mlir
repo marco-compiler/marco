@@ -9,6 +9,10 @@
 // CHECK-NOT:   fmi3.start vr = 2
 // CHECK:       fmi3.unknowns [2 : i32]
 // CHECK:       fmi3.initial_dep vr = 2 {initial_deps = [1 : i32]}
+// CHECK:       fmi3.initial_dependent_computation 1 {
+// CHECK-NEXT:    fmi3.equation_call 0
+// CHECK-NEXT:  }
+// CHECK:       fmi3.initial_dependents [1 : i32] {initial_deps = {{\[\[}}2 : i32]]}
 // CHECK:       fmi3.dynamic_dep vr = 2 {dynamic_deps = [1 : i32]}
 
  bmodelica.model @Start der = [<@x, @der_x>] {
@@ -73,6 +77,11 @@
 // CHECK:       fmi3.initial_dep vr = 3 {initial_deps = [1 : i32]}
 // CHECK:       fmi3.initial_dep vr = 4 {initial_deps = []}
 // CHECK:       fmi3.initial_dep vr = 5 {initial_deps = [1 : i32]}
+// CHECK:       fmi3.initial_dependent_computation 1 {
+// CHECK-NEXT:    fmi3.equation_call 3
+// CHECK-NEXT:    fmi3.equation_call 0
+// CHECK-NEXT:  }
+// CHECK:       fmi3.initial_dependents [1 : i32] {initial_deps = {{\[\[}}3 : i32, 5 : i32]]}
 // CHECK:       fmi3.dynamic_dep vr = 4 {dynamic_deps = [2 : i32]}
 // CHECK:       fmi3.dynamic_dep vr = 5 {dynamic_deps = [3 : i32]}
 
