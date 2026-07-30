@@ -352,6 +352,23 @@ def FMI3_StartOp : FMI3_Op<"start",
     let assemblyFormat = "`vr` `=` $value_reference attr-dict `:` $type";
 }
 
+def FMI3_StartsOp : FMI3_Op<"starts",
+    [HasParent<"mlir::ModuleOp">]>
+{
+    let summary = [{
+        Operation holding the list of value reference of variables with start value.
+    }];
+
+    let description = [{
+        The operation holds the list of value reference of variables with start value.
+    }];
+
+    let arguments = (ins 
+        I32ArrayAttr:$value_references);
+
+    let assemblyFormat = "$value_references attr-dict";
+}
+
 def FMI3_InitialUnknownOp : FMI3_Op<"unknowns",
     [HasParent<"mlir::ModuleOp">]>
 {

@@ -166,7 +166,7 @@ private:
 } // namespace
 
 void ExportFMI3XMLPass::runOnOperation() {
-  mlir::Operation* moduleOp = getOperation();
+  auto moduleOp = getOperation();
   mlir::OpBuilder builder(moduleOp);
   XmlBuilder xml(ostream? *ostream : llvm::outs());
 
@@ -243,8 +243,12 @@ void ExportFMI3XMLPass::runOnOperation() {
   moduleOp->walk([&](VariableOp varOp) {
     variables.push_back(varOp);
   });
+
+  // Collect all the StartOp and store the vrs
+  llvm::SmallVector<int32_t> start_vrs;
   moduleOp->walk([&](StartOp op) {
     starts[op.getValueReference()] = op;
+    start_vrs.push_back(op.getValueReference());
   });
   moduleOp->walk([&](DerivativeOp op) {
     derivatives[op.getValueReference()] = op;
@@ -346,6 +350,10 @@ void ExportFMI3XMLPass::runOnOperation() {
   eraseOp<InitialUnknownOp>(unknowns);
   eraseOp<DynamicDepOp>(llvm::to_vector(dynamicDeps.values()));
   eraseOp<InitialDepOp>(llvm::to_vector(initialDeps.values()));
+
+  // Create startsOp
+  builder.setInsertionPointToEnd(moduleOp.getBody());
+  builder.create<mlir::fmi3::StartsOp>(moduleOp.getLoc(), builder.getI32ArrayAttr(start_vrs));
 }
 
 // Get directly the bit-width of the type stored in the varOp 
