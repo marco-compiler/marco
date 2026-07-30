@@ -42,7 +42,7 @@ private:
   mlir::fmi3::Variability getVariability(VariableOp var);
   llvm::SmallVector<int64_t> getDimensions(VariableOp var);
   mlir::Attribute getStartValuesAttr(mlir::OpBuilder &builder, const mlir::TypedAttr &valueAttr);
-  llvm::SmallVector<int32_t> getInitialDependencies(int32_t var, const llvm::DenseMap<int32_t, llvm::SmallVector<int32_t>> &initialDependencies, const llvm::DenseMap<int32_t, mlir::fmi3::VariableOp> &varOps, llvm::DenseMap<int32_t, llvm::SmallSetVector<int32_t, 1>> &initialDependent);
+  llvm::SmallVector<int32_t> getInitialDependencies(int32_t var, const llvm::DenseMap<int32_t, llvm::SmallVector<int32_t>> &initialDependencies, const llvm::DenseMap<int32_t, mlir::fmi3::VariableOp> &varOps, llvm::MapVector<int32_t, llvm::SmallSetVector<int32_t, 1>> &initialDependent);
   llvm::SmallVector<int32_t> getDynamicDependencies(int32_t var, const llvm::DenseMap<int32_t, llvm::SmallVector<int32_t>> &dynamicDependencies, const llvm::DenseMap<int32_t, mlir::fmi3::VariableOp> &varOps);
 };
 } // namespace
@@ -262,7 +262,7 @@ mlir::LogicalResult InsertFMI3InfoPass::processModelOp(ModelOp modelOp) {
   llvm::SmallVector<EquationInstanceOp> initialEqs;
   llvm::SmallVector<EquationInstanceOp> dynamicEqs;
   llvm::DenseMap<int32_t, llvm::SmallVector<int32_t>> initialDependencies;
-  llvm::DenseMap<int32_t, llvm::SmallSetVector<int32_t, 1>> initialDependent;
+  llvm::MapVector<int32_t, llvm::SmallSetVector<int32_t, 1>> initialDependent;
   llvm::DenseMap<int32_t, llvm::SmallVector<int32_t>> dynamicDependencies;
 
   modelOp.collectInitialEquations(initialEqs);
@@ -300,7 +300,7 @@ mlir::LogicalResult InsertFMI3InfoPass::processModelOp(ModelOp modelOp) {
   // Create InitialDependentComputationOp for each vr with dependent, call the initial eq of dependents
   llvm::SmallVector<int32_t> vrs;
   llvm::SmallVector<mlir::Attribute> dependents;
-  for(auto k : initialDependent.keys()){
+  for(auto &[k, v] : initialDependent){
     vrs.push_back(k);
     dependents.push_back(builder.getI32ArrayAttr(initialDependent.lookup(k).takeVector()));
     auto eqOp = builder.create<mlir::fmi3::InitialDependentComputationOp>(
@@ -563,7 +563,7 @@ mlir::Attribute InsertFMI3InfoPass::getStartValuesAttr(mlir::OpBuilder &builder,
     });
 }
 
-llvm::SmallVector<int32_t> InsertFMI3InfoPass::getInitialDependencies(int32_t var, const llvm::DenseMap<int32_t, llvm::SmallVector<int32_t>> &initialDependencies, const llvm::DenseMap<int32_t, mlir::fmi3::VariableOp> &varOps, llvm::DenseMap<int32_t, llvm::SmallSetVector<int32_t, 1>> &initialDependent){
+llvm::SmallVector<int32_t> InsertFMI3InfoPass::getInitialDependencies(int32_t var, const llvm::DenseMap<int32_t, llvm::SmallVector<int32_t>> &initialDependencies, const llvm::DenseMap<int32_t, mlir::fmi3::VariableOp> &varOps, llvm::MapVector<int32_t, llvm::SmallSetVector<int32_t, 1>> &initialDependent){
   llvm::SmallSetVector<int32_t, 1> dependencies;
   auto deps = initialDependencies.lookup(var);
   if(!deps.empty()){
@@ -573,8 +573,9 @@ llvm::SmallVector<int32_t> InsertFMI3InfoPass::getInitialDependencies(int32_t va
         // do not add variable without exact initial value
         if(depVar.getIsExactInitial()) {
           dependencies.insert(dep);
-          initialDependent[dep].insert(var);
         }
+        // still need to add the dep for update computation
+        initialDependent[dep].insert(var);
       }else{
         auto parentDep = getInitialDependencies(dep, initialDependencies, varOps, initialDependent);
         // do not solve calculatedParameter's dependencies (for XML)
@@ -583,6 +584,8 @@ llvm::SmallVector<int32_t> InsertFMI3InfoPass::getInitialDependencies(int32_t va
         }
         // still need to add the dep for update computation
         for(auto parent: parentDep){
+          // insert to parent dependent the dep variable first then the var variable 
+          initialDependent[parent].insert(dep);
           initialDependent[parent].insert(var);
         }
       }
