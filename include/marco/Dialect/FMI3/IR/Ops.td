@@ -657,7 +657,7 @@ def FMI3_EquationCallOp : FMI3_Op<"equation_call",
         ```
     }];
 
-    let arguments = (ins I32Attr:$value, 
+    let arguments = (ins StrAttr:$value, 
         IndexSetProperty:$indices
     );
     let results = (outs);

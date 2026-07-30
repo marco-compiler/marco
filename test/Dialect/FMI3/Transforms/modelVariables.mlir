@@ -10,7 +10,8 @@
 // CHECK-NEXT:  </Float64>
 // CHECK:       <Float64 name="der_x" valueReference="4" derivative="2"/>
 // CHECK:       </ModelVariables>
-// CHECK-NOT:   fmi3.start
+// CHECK-NOT:   fmi3.start vr
+// CHECK:       fmi3.starts [1 : i32, 3 : i32]
 
 
 module {

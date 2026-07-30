@@ -683,6 +683,23 @@ def InsertFMI3InfoPass
     let constructor = "mlir::bmodelica::createInsertFMI3InfoPass()";
 }
 
+def UpdateFMI3InfoPass
+    : Pass<"update-fmi3-info", "mlir::ModuleOp">
+{
+    let summary = "Update the FMI3 info (equations info)";
+
+    let description = [{
+        Extract the equations' info after scheduling and equation explicitation for the fmi3 dialect.
+    }];
+
+    let dependentDialects = [
+        "mlir::bmodelica::BaseModelicaDialect",
+        "mlir::fmi3::FMI3Dialect"
+    ];
+
+    let constructor = "mlir::bmodelica::createUpdateFMI3InfoPass()";
+}
+
 //===---------------------------------------------------------------------===//
 // Lowering
 //===---------------------------------------------------------------------===//

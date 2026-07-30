@@ -85,10 +85,17 @@ void InsertFMI3InfoPass::runOnOperation() {
   builder.setInsertionPointToEnd(moduleOp.getBody());
   builder.create<mlir::fmi3::IntegerBitWidthOp>(moduleOp.getLoc(), integerBitWidth);
 
+  /*
   if (mlir::failed(mlir::failableParallelForEach(
           &getContext(), modelOps,
           [&](ModelOp modelOp) { return processModelOp(modelOp); }))) {
     return signalPassFailure();
+  }
+  */
+  for (ModelOp modelOp : modelOps) {
+    if (mlir::failed(processModelOp(modelOp))) {
+      return signalPassFailure();
+    }
   }
 }
 
@@ -261,15 +268,9 @@ mlir::LogicalResult InsertFMI3InfoPass::processModelOp(ModelOp modelOp) {
   modelOp.collectInitialEquations(initialEqs);
   modelOp.collectDynamicEquations(dynamicEqs);
 
-  // TODO: Equation index offset guess (starting from the last)
-  llvm::StringMap<llvm::SmallVector<int32_t>> equationOffset;
-  llvm::StringMap<IndexSet> indices;
-  int32_t endIndexOffset = 0;
-  for (auto it = initialEqs.rbegin(); it != initialEqs.rend(); ++it){
-    auto eq = *it;
-    auto& offsets = equationOffset[eq.getMatch().name.getRootReference()];
-    offsets.insert(offsets.begin(), endIndexOffset++);
-    indices[eq.getMatch().name.getRootReference()] = eq.getIndices();
+  llvm::StringMap<llvm::SmallVector<IndexSet>> equationVarIndices;
+  for (auto eq : initialEqs){
+    equationVarIndices[eq.getMatch().name.getRootReference()].push_back(eq.getMatch().indices);
   }
   
   // Create Init Deps Maps for unknowns
@@ -296,6 +297,7 @@ mlir::LogicalResult InsertFMI3InfoPass::processModelOp(ModelOp modelOp) {
       getInitialDependencies(unknown, initialDependencies, varOps, initialDependent)));
   }
 
+  // Create InitialDependentComputationOp for each vr with dependent, call the initial eq of dependents
   llvm::SmallVector<int32_t> vrs;
   llvm::SmallVector<mlir::Attribute> dependents;
   for(auto k : initialDependent.keys()){
@@ -306,11 +308,14 @@ mlir::LogicalResult InsertFMI3InfoPass::processModelOp(ModelOp modelOp) {
     mlir::OpBuilder::InsertionGuard guard(builder);
     builder.createBlock(&eqOp.getBodyRegion());
     for(auto dep : initialDependent.lookup(k)){
-      for(auto offset : equationOffset.lookup(varOps.lookup(dep).getName())){
-        builder.create<mlir::fmi3::EquationCallOp>(modelOp.getLoc(), offset, indices.lookup(varOps.lookup(dep).getName()));
+      for(auto eqIndex : equationVarIndices.lookup(varOps.lookup(dep).getName())){
+        // use variable name and indices -> updated then in UpdateFMI3Info to equation name and indices
+        builder.create<mlir::fmi3::EquationCallOp>(modelOp.getLoc(), varOps.lookup(dep).getName(), eqIndex);
       }
     }
   }
+
+  // Create InitialDependentOp: list of vrs which have dependent vrs
   builder.setInsertionPointToEnd(moduleOp.getBody());
     builder.create<mlir::fmi3::InitialDependentOp>(modelOp.getLoc(), builder.getI32ArrayAttr(vrs), builder.getArrayAttr(dependents));
 

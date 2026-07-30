@@ -47,6 +47,7 @@
 #include "marco/Dialect/BaseModelica/Transforms/SchedulersInstantiation.h"
 #include "marco/Dialect/BaseModelica/Transforms/Scheduling.h"
 #include "marco/Dialect/BaseModelica/Transforms/SingleValuedInductionElimination.h"
+#include "marco/Dialect/BaseModelica/Transforms/UpdateFMI3Info.h"
 #include "marco/Dialect/BaseModelica/Transforms/VariablesPromotion.h"
 #include "marco/Dialect/BaseModelica/Transforms/VariablesPruning.h"
 #include "marco/Dialect/BaseModelica/Transforms/ViewAccessFolding.h"

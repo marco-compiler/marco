@@ -969,19 +969,8 @@ struct EquationCallOpLowering : public FMI3OpRewritePattern<EquationCallOp> {
 
   mlir::LogicalResult
   matchAndRewrite(EquationCallOp op, mlir::PatternRewriter &rewriter) const override {
-    
-    size_t totalEquations = 0;
-    auto moduleOp = op->getParentOfType<mlir::ModuleOp>();
-    for (auto funcOp : moduleOp.getOps<mlir::func::FuncOp>()) {
-        if (funcOp.getName().starts_with("equation")) {
-            totalEquations++;
-        }
-    }
-    int lastIndex = totalEquations - 2;
-    int index = lastIndex - op.getValue();
-    std::string name = index<0 ? "equation" : "equation_"+std::to_string(index);
-    mlir::FlatSymbolRefAttr eqName = mlir::FlatSymbolRefAttr::get(rewriter.getContext(), name);
-    
+
+    mlir::FlatSymbolRefAttr eqName = mlir::FlatSymbolRefAttr::get(rewriter.getContext(), op.getValue());
 
     // check indexSet
     const IndexSet &indices = op.getIndices();

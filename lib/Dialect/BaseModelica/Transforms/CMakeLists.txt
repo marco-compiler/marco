@@ -64,6 +64,7 @@ add_mlir_dialect_library(MLIRBaseModelicaTransforms
     SchedulersInstantiation.cpp
     Scheduling.cpp
     SingleValuedInductionElimination.cpp
+    UpdateFMI3Info.cpp
     VariablesPromotion.cpp
     VariablesPruning.cpp
     VectorizableOpInterfaceImpl.cpp
