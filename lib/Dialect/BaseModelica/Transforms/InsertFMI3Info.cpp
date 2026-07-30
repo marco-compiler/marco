@@ -576,10 +576,14 @@ llvm::SmallVector<int32_t> InsertFMI3InfoPass::getInitialDependencies(int32_t va
           initialDependent[dep].insert(var);
         }
       }else{
-        // do not solve calculatedParameter's dependencies
-        if(depVar.getCausality() != mlir::fmi3::Causality::CalculatedParameter){  
-          auto parentDep = getInitialDependencies(dep, initialDependencies, varOps, initialDependent);
+        auto parentDep = getInitialDependencies(dep, initialDependencies, varOps, initialDependent);
+        // do not solve calculatedParameter's dependencies (for XML)
+        if(depVar.getCausality() != mlir::fmi3::Causality::CalculatedParameter){
           dependencies.insert(parentDep.begin(), parentDep.end());
+        }
+        // still need to add the dep for update computation
+        for(auto parent: parentDep){
+          initialDependent[parent].insert(var);
         }
       }
     }
