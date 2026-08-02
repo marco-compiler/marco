@@ -15,8 +15,8 @@
 
 
 fmi3.initial_dependent_computation 1 {
-    fmi3.equation_call "equation_2"
-    fmi3.equation_call "equation_5"
+    fmi3.equation_call "equation_2" indices = {}
+    fmi3.equation_call "equation_5" indices = {} 
 }
 fmi3.initial_dependents [1 : i32] {initial_deps = [[3 : i32, 5 : i32]]}
 func.func @equation_2() {

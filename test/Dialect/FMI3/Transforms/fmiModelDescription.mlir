@@ -1,7 +1,7 @@
 // RUN: marco-opt %s --split-input-file --export-fmi3-xml | FileCheck %s
 
 // CHECK:       <?xml version="1.0" encoding="UTF-8"?>
-// CHECK:       <fmiModelDescription fmiVersion="3" modelName="Test" instantiationToken="{TOKEN}" generationTool="MARCO" generationDateAndTime="-" variableNamingConvention="structured">
+// CHECK:       <fmiModelDescription fmiVersion="3.0" modelName="Test" instantiationToken="{TOKEN}" generationTool="MARCO" generationDateAndTime="-" variableNamingConvention="structured">
 // CHECK-NEXT:  <CoSimulation modelIdentifier="Test"
 // CHECK-DAG:   maxOutputDerivativeOrder="0" 
 // CHECK-DAG:   canHandleVariableCommunicationStepSize="false" 
@@ -29,7 +29,7 @@ module {
 // -----
 
 // CHECK:       <?xml version="1.0" encoding="UTF-8"?>
-// CHECK:       <fmiModelDescription fmiVersion="3" modelName="Test" instantiationToken="{TOKEN}" generationTool="MARCO" generationDateAndTime="-" variableNamingConvention="structured">
+// CHECK:       <fmiModelDescription fmiVersion="3.0" modelName="Test" instantiationToken="{TOKEN}" generationTool="MARCO" generationDateAndTime="-" variableNamingConvention="structured">
 // CHECK-NEXT:  <CoSimulation modelIdentifier="Test" 
 // CHECK-DAG:   maxOutputDerivativeOrder="0" 
 // CHECK-DAG:   canHandleVariableCommunicationStepSize="false" 

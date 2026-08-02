@@ -1011,16 +1011,17 @@ void CodeGenAction::buildMLIRModelSolvingPipeline(mlir::PassManager &pm) {
   // Explicitate the equations.
   pm.addPass(mlir::bmodelica::createEquationExplicitationPass());
 
-  // update fmi3 dialect after equation explicitation
-  if (ci.getFrontendOptions().fmu) {
-    pm.addPass(mlir::bmodelica::createUpdateFMI3InfoPass());
-  }          
-
   // Export the unsolved SCCs to KINSOL.
   pm.addPass(createMLIRSCCSolvingWithKINSOLPass());
 
   // Check that no SCC is left unsolved.
   pm.addPass(mlir::bmodelica::createSCCAbsenceVerificationPass());
+  
+  // update fmi3 dialect after equation explicitation
+  if (ci.getFrontendOptions().fmu) {
+    pm.addPass(mlir::bmodelica::createUpdateFMI3InfoPass());
+  }          
+
 }
 
 void CodeGenAction::buildMLIRLoweringPipeline(mlir::PassManager &pm) {

@@ -5,6 +5,17 @@
 #include "mlir/Interfaces/FunctionImplementation.h"
 
 using namespace ::mlir::fmi3;
+
+//===---------------------------------------------------------------------===//
+// IndexSet
+bool parseIndices(mlir::OpAsmParser &parser, IndexSet &prop) {
+  return mlir::failed(::mlir::modeling::parse(parser, prop));
+}
+void printIndices(mlir::OpAsmPrinter &printer, mlir::Operation *op,
+                              const IndexSet &prop) {
+  ::mlir::modeling::print(printer, prop);
+}
+
 #define GET_OP_CLASSES
 #include "marco/Dialect/FMI3/IR/Ops.cpp.inc"
 
@@ -80,6 +91,9 @@ void VariableGetterOp::print(mlir::OpAsmPrinter &printer) {
 }
 
 }
+
+
+
 
 //===---------------------------------------------------------------------===//
 // ReturnOp

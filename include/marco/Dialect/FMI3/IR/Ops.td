@@ -96,7 +96,7 @@ def FMI3_ModelDescOp : FMI3_Op<"model_desc",
 
     let arguments = (ins 
         StrAttr:$generationDateAndTime,
-        DefaultValuedAttr<StrAttr, "\"3\"">:$fmiVersion,
+        DefaultValuedAttr<StrAttr, "\"3.0\"">:$fmiVersion,
         DefaultValuedAttr<StrAttr, "\"MARCO\"">:$generationTool,
         DefaultValuedAttr<StrAttr, "\"structured\"">:$naming_convention,
         DefaultValuedAttr<BoolAttr, "true">:$isCoSimulation
@@ -281,12 +281,11 @@ def FMI3_InitialDependentOp : FMI3_Op<"initial_dependents",
     }];
 
     let description = [{
-        The operation holds the list of the variables which have dependent variables and the list of those variables before the simulation.
+        The operation holds the list of the variables which have dependent variables.
     }];
 
     let arguments = (ins 
-        I32ArrayAttr:$value_references,
-        ArrayAttr:$initial_deps);
+        I32ArrayAttr:$value_references);
 
     let assemblyFormat = "$value_references attr-dict";
 }
@@ -585,7 +584,7 @@ def FMI3_VariableGetterOp : FMI3_Op<"variable_getter",
     }];
 }
 
-def FMI3_ReadOp : FMI3_Op<"global_read",
+def FMI3_CopyFromOp : FMI3_Op<"copy_from_variable",
     [HasParent<"VariableGetterOp">]>
 {
     let summary = "Copy the variable value to the dest arg.";
@@ -599,12 +598,12 @@ def FMI3_ReadOp : FMI3_Op<"global_read",
         AnyMemRef: $dest,
         TypeAttr: $variable_type
     );
-    let results = (outs);
+    let results = (outs I1: $result);
 
-    let assemblyFormat = "$source `,` $dest attr-dict `:` type($dest)";
+    let assemblyFormat = "$source `to` `=` $dest attr-dict `:` type($dest)";
 }
 
-def FMI3_WriteOp : FMI3_Op<"global_write",
+def FMI3_CopyInOp : FMI3_Op<"copy_in_variable",
     [HasParent<"VariableSetterOp">]>
 {
     let summary = "Copy the source value to the variable.";
@@ -616,11 +615,12 @@ def FMI3_WriteOp : FMI3_Op<"global_write",
     let arguments = (ins 
         AnyMemRef: $source,
         I32Attr: $dest,
-        TypeAttr: $variable_type
+        TypeAttr: $variable_type,
+        DefaultValuedAttr<BoolAttr, "false">:$is_constant
     );
-    let results = (outs);
+    let results = (outs I1: $result);
 
-    let assemblyFormat = "$source `,` $dest attr-dict `:` type($source)";
+    let assemblyFormat = "$dest `from` `=` $source attr-dict `:` type($source)";
 }
 
 def FMI3_ReturnOp : FMI3_Op<"return",
@@ -646,6 +646,23 @@ def FMI3_ReturnOp : FMI3_Op<"return",
     ];
 }
 
+def FMI3_VariableUpdateOp : FMI3_Op<"variable_update",
+    [HasParent<"InitialDependentComputationOp">]>
+{
+    let summary = "Variable update operation.";
+
+    let description = [{
+        The `fmi3.variable_update` operation hold the variable to be updated and the relative indices.
+        ```
+    }];
+
+    let arguments = (ins StrAttr:$variable_name, 
+        IndexSetProperty:$variable_indices
+    );
+    let results = (outs);
+
+    let assemblyFormat = "$variable_name `indices` `=` custom<Indices>($variable_indices) attr-dict";
+} 
 
 def FMI3_EquationCallOp : FMI3_Op<"equation_call",
     [HasParent<"InitialDependentComputationOp">]>
@@ -657,11 +674,11 @@ def FMI3_EquationCallOp : FMI3_Op<"equation_call",
         ```
     }];
 
-    let arguments = (ins StrAttr:$value, 
+    let arguments = (ins StrAttr:$eq_name, 
         IndexSetProperty:$indices
     );
     let results = (outs);
 
-    let assemblyFormat = "$value attr-dict";
+    let assemblyFormat = "$eq_name `indices` `=` custom<Indices>($indices) attr-dict";
 }
 #endif // MARCO_DIALECT_FMI3_IR_OPS_TD

@@ -49,6 +49,7 @@ void UpdateFMI3InfoPass::runOnOperation() {
 mlir::LogicalResult UpdateFMI3InfoPass::processModelOp(ModelOp modelOp) {
   
   auto moduleOp = modelOp->getParentOfType<mlir::ModuleOp>();
+  mlir::OpBuilder builder(moduleOp);
   // Model Deps for unknown var
   llvm::SmallVector<InitialOp> initials;
 
@@ -60,31 +61,125 @@ mlir::LogicalResult UpdateFMI3InfoPass::processModelOp(ModelOp modelOp) {
   if(ic){
     // Map the variable name to the equationName, variableIndices, equationIndices
     llvm::StringMap<llvm::SmallVector<std::pair<std::pair<mlir::StringRef, IndexSet>, IndexSet>>> startEqs;
-
-    // create the map
+    llvm::SmallVector<ScheduleBlockOp> scheduledBlocks;
+    llvm::DenseMap<llvm::StringRef, llvm::SmallVector<IndexSet>> writtenVars;
+    // mlir::fmi3::InitialDependentComputationOp initialDepCompForAll;
+    
+    
     ic.walk([&](InitialOp initial){
       initial.walk([&](ScheduleBlockOp op){
-        for(auto var : op.getWrittenVariables()){
-          op.walk([&](EquationCallOp eq){
-            startEqs[var.name.getRootReference()].push_back({{eq.getCallee(), eq.getIndices()}, var.indices});
-          }); 
-        }
-      });
-    });
-    
-    // update the EquationCallOps in InitialDependentComputationOps
-    moduleOp.walk([&](mlir::fmi3::InitialDependentComputationOp initialDep){
-      initialDep.walk([&](mlir::fmi3::EquationCallOp callOp){
-        for(auto startEq: startEqs.lookup(callOp.getValue())){
-          if(callOp.getIndices() == startEq.second){ // check variable indices
-            callOp.setValue(startEq.first.first);  // set equationName
-            callOp.setIndices(startEq.first.second); // set equation indices
-            break;
+        // Add all blocks with readVars not empty (have dependencies)
+        if(!op.getReadVariables().empty()){
+          
+          scheduledBlocks.push_back(op);
+          for(auto var : op.getWrittenVariables()){
+            writtenVars[var.name.getRootReference()].push_back(var.indices);
           }
         }
       });
     });
+    
+    // conver the indexSet of the variableUpdateOps to the indexSet
+    moduleOp.walk([&](mlir::fmi3::InitialDependentComputationOp initialDep){
+      llvm::StringMap<llvm::SmallVector<mlir::fmi3::VariableUpdateOp>> notFoundVars;
+      initialDep.walk([&](mlir::fmi3::VariableUpdateOp varUpOp){
+        bool found = false;
+        for(auto indices : writtenVars.lookup(varUpOp.getVariableName())){
+          if(varUpOp.getVariableIndices() == indices){
+            found = true;
+            break;
+          }
+        }
+        if(!found){
+          notFoundVars[varUpOp.getVariableName()].push_back(varUpOp);
+        }
+      });
+      if(!notFoundVars.empty()){
+        for(auto varName : notFoundVars.keys()){
+          auto writtenVarIndices = writtenVars.lookup(varName);
+          if(writtenVarIndices.size() == 1){ // if size == 1 no need check indexSet
+            for(auto varUpOp : llvm::enumerate(notFoundVars.lookup(varName))){
+              if(varUpOp.index() == 0){
+                varUpOp.value().setVariableIndices(writtenVarIndices[0]);
+              }else{
+                varUpOp.value().erase();
+              }
+            }
+          }else{
+            for(auto writtenVarIndex : writtenVarIndices){
+              int count = 0;
+              for(auto varUpOp : llvm::enumerate(notFoundVars.lookup(varName))){
+                if(writtenVarIndex.contains(varUpOp.value().getVariableIndices())){
+                  if(count == 0){
+                    varUpOp.value().setVariableIndices(writtenVarIndex);
+                  }else{
+                    varUpOp.value().erase();
+                  }
+                  count++;
+                }
+              }
+            }
+          }
+        }
+      }
+    });
+
+
+    // convert the variableUpdateOps to the relative EquationCallOp
+    for(auto sBlockOp : scheduledBlocks){
+      // llvm::errs() << "writtenVariables size = " << sBlockOp.getWrittenVariables().size() << "\n";
+      auto var = sBlockOp.getWrittenVariables().front();
+      moduleOp.walk([&](mlir::fmi3::InitialDependentComputationOp initialDep){
+        // if(initialDep.getValueReference() == 0){
+        //   initialDepCompForAll = initialDep;
+        // }
+        bool found{false};
+        sBlockOp.walk([&](mlir::Operation* op){
+          initialDep.walk([&](mlir::fmi3::VariableUpdateOp vrUpdateOp){
+            if(auto eqOp = mlir::dyn_cast<EquationCallOp>(op)){
+                if(vrUpdateOp.getVariableName() == var.name.getRootReference() && var.indices.contains(vrUpdateOp.getVariableIndices())){
+                  builder.setInsertionPointToEnd(initialDep.getBody());
+                  builder.create<mlir::fmi3::EquationCallOp>(modelOp.getLoc(), eqOp.getCallee(), eqOp.getIndices());
+                  vrUpdateOp.erase();
+                  found = true;
+                }
+            }else if(auto callOp = mlir::dyn_cast<CallOp>(op)){
+              if(vrUpdateOp.getVariableName() == var.name.getRootReference() && var.indices.contains(vrUpdateOp.getVariableIndices())){
+                builder.setInsertionPointToEnd(initialDep.getBody());
+                builder.clone(*callOp);
+                vrUpdateOp.erase();
+                found = true;
+              }
+            }
+          });
+          // erase the rest op having variable in writtenVariable
+          if(sBlockOp.getWrittenVariables().size()>1 && found){
+            for(auto writtenVar : sBlockOp.getWrittenVariables()){
+              initialDep.walk([&](mlir::fmi3::VariableUpdateOp vrUpdateOp){
+                if(vrUpdateOp.getVariableName() == writtenVar.name.getRootReference() && writtenVar.indices.contains(vrUpdateOp.getVariableIndices())){
+                  vrUpdateOp.erase();
+                }
+              });
+            }
+          }
+        }); 
+        
+      });
+    }
   
+    
+    // // create a InitialDependentComputationOp which contains all the initial condition functions
+    // for(auto sBlockOp : scheduledBlocks){
+    //   sBlockOp.walk([&](mlir::Operation* op){
+    //     if(auto eqOp = mlir::dyn_cast<EquationCallOp>(op)){
+    //           builder.setInsertionPointToEnd(initialDepCompForAll.getBody());
+    //           builder.create<mlir::fmi3::EquationCallOp>(modelOp.getLoc(), eqOp.getCallee(), eqOp.getIndices());
+    //     }else if(auto callOp = mlir::dyn_cast<CallOp>(op)){
+    //         builder.setInsertionPointToEnd(initialDepCompForAll.getBody());
+    //         builder.clone(*callOp);
+    //     }
+    //   });
+    // }
   }
   
   return mlir::success();

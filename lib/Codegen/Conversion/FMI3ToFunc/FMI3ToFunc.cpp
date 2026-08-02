@@ -854,40 +854,59 @@ public:
   }
 };
 
-class WriteOpLowering : public FMI3OpRewritePattern<WriteOp> {
+class CopyInOpLowering : public FMI3OpRewritePattern<CopyInOp> {
 public:
-  using FMI3OpRewritePattern<WriteOp>::FMI3OpRewritePattern;
+  using FMI3OpRewritePattern<CopyInOp>::FMI3OpRewritePattern;
 
   mlir::LogicalResult
-  matchAndRewrite(WriteOp op,
+  matchAndRewrite(CopyInOp op,
                   mlir::PatternRewriter &rewriter) const override {
 
+    auto loc = op.getLoc();
+
+    // TODO: get memRef reference using varName without computing from the vr?
     std::string varName = op.getDest()==1? "var" : "var_"+std::to_string(op.getDest()-2);
+
     mlir::Value reference = rewriter.create<mlir::memref::GetGlobalOp>(
         op.getLoc(), op.getVariableType(), varName);
    
-    rewriter.create<mlir::memref::CopyOp>(op.getLoc(), op.getSource(), reference);
-
-    rewriter.eraseOp(op);
+    mlir::Value result;
+    if(op.getIsConstant()){
+      result = rewriter.create<mlir::arith::ConstantOp>(
+        loc, rewriter.getBoolAttr(false));
+    }else{
+      rewriter.create<mlir::memref::CopyOp>(loc, op.getSource(), reference);
+      result = rewriter.create<mlir::arith::ConstantOp>(
+        loc, rewriter.getBoolAttr(true));
+    }
+    
+    rewriter.replaceOp(op, result);
     return mlir::success();
   }
 };
 
-class ReadOpLowering : public FMI3OpRewritePattern<ReadOp> {
+class CopyFromOpLowering : public FMI3OpRewritePattern<CopyFromOp> {
 public:
-  using FMI3OpRewritePattern<ReadOp>::FMI3OpRewritePattern;
+  using FMI3OpRewritePattern<CopyFromOp>::FMI3OpRewritePattern;
 
   mlir::LogicalResult
-  matchAndRewrite(ReadOp op,
+  matchAndRewrite(CopyFromOp op,
                   mlir::PatternRewriter &rewriter) const override {
 
+    auto loc = op.getLoc();
+
+    // TODO: get memRef reference using varName without computing from the vr?
     std::string varName = op.getSource()==1? "var" : "var_"+std::to_string(op.getSource()-2);
+
     mlir::Value reference = rewriter.create<mlir::memref::GetGlobalOp>(
         op.getLoc(), op.getVariableType(), varName);
    
     rewriter.create<mlir::memref::CopyOp>(op.getLoc(), reference, op.getDest());
+    
+    mlir::Value result = rewriter.create<mlir::arith::ConstantOp>(
+        loc, rewriter.getBoolAttr(true));
 
-    rewriter.eraseOp(op);
+    rewriter.replaceOp(op, result);
     return mlir::success();
   }
 };
@@ -970,7 +989,7 @@ struct EquationCallOpLowering : public FMI3OpRewritePattern<EquationCallOp> {
   mlir::LogicalResult
   matchAndRewrite(EquationCallOp op, mlir::PatternRewriter &rewriter) const override {
 
-    mlir::FlatSymbolRefAttr eqName = mlir::FlatSymbolRefAttr::get(rewriter.getContext(), op.getValue());
+    mlir::FlatSymbolRefAttr eqName = mlir::FlatSymbolRefAttr::get(rewriter.getContext(), op.getEqName());
 
     // check indexSet
     const IndexSet &indices = op.getIndices();
@@ -1038,7 +1057,7 @@ mlir::LogicalResult FMI3ToFuncConversionPass::convertOps() {
   mlir::ConversionTarget target(getContext());
 
   target.addIllegalOp<InstantiationTokenOp, RealBitWidthOp, IntegerBitWidthOp, FloatVarsOp, IntVarsOp, BoolVarsOp, VariableSizesOp,
-    VariableOp, VariableSetterOp, WriteOp, VariableGetterOp, ReadOp, StartsOp, ReturnOp, EquationCallOp, InitialDependentOp>();
+    VariableOp, VariableSetterOp, CopyInOp, VariableGetterOp, CopyFromOp, StartsOp, ReturnOp, EquationCallOp, InitialDependentOp>();
 
   target.markUnknownOpDynamicallyLegal(
       [](mlir::Operation *op) { return true; });
@@ -1047,7 +1066,7 @@ mlir::LogicalResult FMI3ToFuncConversionPass::convertOps() {
 
   patterns
       .insert<InstantiationTokenOpLowering, RealBitWidthOpLowering, IntegerBitWidthOpLowering, FloatVarsOpLowering, IntVarsOpLowering, BoolVarsOpLowering, VariableSizesOpLowering,
-        VariableOpLowering, VariableSetterOpLowering, VariableGetterOpLowering, WriteOpLowering, ReadOpLowering, StartsOpLowering, 
+        VariableOpLowering, VariableSetterOpLowering, VariableGetterOpLowering, CopyInOpLowering, CopyFromOpLowering, StartsOpLowering, 
         ReturnOpLowering, EquationCallOpLowering, InitialDependentOpLowering>(
           &getContext());
 
