@@ -320,9 +320,10 @@ mlir::LogicalResult InsertFMI3InfoPass::processModelOp(ModelOp modelOp) {
 
   // Model Initial Dep
   for(auto unknown : unknowns){
+    llvm::SmallSetVector<int32_t, 1> solvingDep;
     builder.setInsertionPointToEnd(moduleOp.getBody());
     builder.create<mlir::fmi3::InitialDepOp>(modelOp.getLoc(), unknown, builder.getI32ArrayAttr(
-      getInitialDependencies(unknown, initialDependencies, varOps, initialDependent, nullptr)));
+      getInitialDependencies(unknown, initialDependencies, varOps, initialDependent, &solvingDep)));
   }
 
   
@@ -388,10 +389,12 @@ mlir::LogicalResult InsertFMI3InfoPass::processModelOp(ModelOp modelOp) {
 
   // Model Dynamic Dep
   for(auto dynamic : dynamics){
-    if(varOps.lookup(dynamic).getCausality()==mlir::fmi3::Causality::Output)
+    
+    llvm::SmallSetVector<int32_t, 1> solvingDep;
+    // if(varOps.lookup(dynamic).getCausality()==mlir::fmi3::Causality::Output)
     builder.setInsertionPointToEnd(moduleOp.getBody());
     builder.create<mlir::fmi3::DynamicDepOp>(modelOp.getLoc(), dynamic, builder.getI32ArrayAttr(
-      getDynamicDependencies(dynamic, dynamicDependencies, varOps, nullptr)));
+      getDynamicDependencies(dynamic, dynamicDependencies, varOps, &solvingDep)));
   }
 
   return mlir::success();
@@ -616,12 +619,12 @@ llvm::SmallVector<int32_t> InsertFMI3InfoPass::getInitialDependencies(int32_t va
   // if successfully inserted in workingDep -> var dep not resolved
   if(!deps.empty() && (!workingDep)){
     for(auto dep : deps){
-      // llvm::errs() << "IN DEPS LOOP: " << var << "HAS DEPENDENCIES\n";
+      llvm::errs() << "IN DEPS LOOP: " << var << "HAS DEPENDENCIES\n";
       auto depVar = varOps.lookup(dep);
       
       if(initialDependencies.lookup(dep).empty() || (depVar.getVariability() == mlir::fmi3::Variability::Constant) || 
         (depVar.getCausality() == mlir::fmi3::Causality::Local)){ // no CalculatedParameters with cycle dep (now as Local)
-        // llvm::errs() << "IN DEPS LOOP: " << dep << "IS A DEPENDENCY\n";
+        llvm::errs() << "IN DEPS LOOP: " << dep << "IS A DEPENDENCY\n";
         // do not add variable without exact initial value
         if(depVar.getIsExactInitial()) {
           dependencies.insert(dep);
@@ -631,11 +634,9 @@ llvm::SmallVector<int32_t> InsertFMI3InfoPass::getInitialDependencies(int32_t va
           initialDependent[dep].insert(var);
         }
       }else{
-        // llvm::errs() << "IN DEPS LOOP: " << dep << "IS A DEPENDENCY WITH PARENT DEPENDENCIES\n";
-        if(!workingDep){
-          llvm::SmallSetVector<int32_t, 1> solvingDep;
-          solvingDep.insert(var);
-          workingDep = &solvingDep;
+        llvm::errs() << "IN DEPS LOOP: " << dep << "IS A DEPENDENCY WITH PARENT DEPENDENCIES\n";
+        if(workingDep->empty()){
+          workingDep->insert(var);
         }
         if(workingDep->insert(dep)){ // if the dep is never solved before
           
@@ -665,27 +666,25 @@ llvm::SmallVector<int32_t> InsertFMI3InfoPass::getInitialDependencies(int32_t va
 llvm::SmallVector<int32_t> InsertFMI3InfoPass::getDynamicDependencies(int32_t var, const llvm::DenseMap<int32_t, llvm::SmallSetVector<int32_t,1>> &dynamicDependencies, const llvm::DenseMap<int32_t, mlir::fmi3::VariableOp> &varOps, llvm::SmallSetVector<int32_t, 1> *workingDep){
  llvm::SmallSetVector<int32_t, 1> dependencies;
   auto deps = dynamicDependencies.lookup(var);
-  if(!workingDep){
-    llvm::SmallSetVector<int32_t, 1> solvingDep;
-    solvingDep.insert(var);
-    workingDep = &solvingDep;
+  if(workingDep->empty()){
+    workingDep->insert(var);
   }else{
     workingDep->insert(var);
   }
   if(!deps.empty()){
     for(auto dep : deps){
-      // llvm::errs() << "IN DEPS LOOP: " << var << "HAS DEPENDENCIES\n";
+      llvm::errs() << "IN DEPS LOOP: " << var << "HAS DEPENDENCIES\n";
       auto depVar = varOps.lookup(dep);
       // if the dep cannot be inserted (already met at leat once check if it can be added)
       if(!(workingDep->insert(dep)) || dynamicDependencies.lookup(dep).empty()){
-        // llvm::errs() << "IN DEPS LOOP: " << dep << "IS A DEPENDENCY\n";
+        llvm::errs() << "IN DEPS LOOP: " << dep << "IS A DEPENDENCY\n";
         // dependecy to state variable / input 
         if(((depVar.getCausality()==mlir::fmi3::Causality::Local && depVar.getVariability()!=mlir::fmi3::Variability::Fixed) || depVar.getCausality()==mlir::fmi3::Causality::Input) && !depVar.getIsAlgebraic()) {
           // llvm::errs() << "IN DEPS LOOP: " << dep << "CAN BE ADDED\n";
           dependencies.insert(dep);
         }
       }else{
-        // llvm::errs() << "IN DEPS LOOP: " << dep << "IS A DEPENDENCY WITH PARENT DEPENDENCIES\n";
+        llvm::errs() << "IN DEPS LOOP: " << dep << "IS A DEPENDENCY WITH PARENT DEPENDENCIES\n";
         auto parentDep = getDynamicDependencies(dep, dynamicDependencies, varOps, workingDep);
         dependencies.insert(parentDep.begin(), parentDep.end());
       }
