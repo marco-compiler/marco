@@ -92,7 +92,41 @@ void VariableGetterOp::print(mlir::OpAsmPrinter &printer) {
 
 }
 
+//===---------------------------------------------------------------------===//
+// // GetVariableOp
+// namespace mlir::fmi3 {
+// void GetVariableOp::build(mlir::OpBuilder &builder, mlir::OperationState &state,
+//                        llvm::StringRef name, mlir::FunctionType functionType) {
+//   state.addAttribute(mlir::SymbolTable::getSymbolAttrName(),
+//                      builder.getStringAttr(name));
 
+//   state.addAttribute(getFunctionTypeAttrName(state.name),
+//                      mlir::TypeAttr::get(functionType));
+
+//   state.addRegion();
+// }
+
+// mlir::ParseResult GetVariableOp::parse(mlir::OpAsmParser &parser,
+//                                           mlir::OperationState &result) {
+//   auto buildFuncType =
+//       [](mlir::Builder &builder, llvm::ArrayRef<mlir::Type> argTypes,
+//          llvm::ArrayRef<mlir::Type> results,
+//          mlir::function_interface_impl::VariadicFlag,
+//          std::string &) { return builder.getFunctionType(argTypes, results); };
+
+//   return mlir::function_interface_impl::parseFunctionOp(
+//       parser, result, false, getFunctionTypeAttrName(result.name),
+//       buildFuncType, getArgAttrsAttrName(result.name),
+//       getResAttrsAttrName(result.name));
+// }
+
+// void GetVariableOp::print(mlir::OpAsmPrinter &printer) {
+//   mlir::function_interface_impl::printFunctionOp(
+//       printer, *this, false, getFunctionTypeAttrName(), getArgAttrsAttrName(),
+//       getResAttrsAttrName());
+// }
+
+// }
 
 
 //===---------------------------------------------------------------------===//

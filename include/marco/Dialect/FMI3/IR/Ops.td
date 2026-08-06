@@ -681,4 +681,29 @@ def FMI3_EquationCallOp : FMI3_Op<"equation_call",
 
     let assemblyFormat = "$eq_name `indices` `=` custom<Indices>($indices) attr-dict";
 }
+
+def FMI3_GetVariableOp : FMI3_Op<"var_get", [
+        HasParent<"mlir::ModuleOp">,
+        SingleBlock,
+        NoTerminator
+    ]>
+{
+    let summary = "fmi3 variable get reference";
+
+    let description = [{
+        Get the memref of the fmi3 variable
+    }];
+
+    let arguments = (ins 
+        I32Attr:$value_reference);
+
+    let results = (outs);
+
+    let regions = (region
+        SizedRegion<1>:$bodyRegion
+    );
+
+    let assemblyFormat = "$value_reference $bodyRegion attr-dict";
+
+}
 #endif // MARCO_DIALECT_FMI3_IR_OPS_TD
