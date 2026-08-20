@@ -49,7 +49,7 @@ def FMI3_CoSimulationAttr
     let parameters = (ins
         AttributeSelfTypeParameter<"">:$type,
         StringRefParameter<"Model Identifier">:$modelIdentifier,
-        DefaultValuedParameter<"bool", "false">:$canHandleVariableCommunicationStepSize,
+        DefaultValuedParameter<"bool", "true">:$canHandleVariableCommunicationStepSize,
         DefaultValuedParameter<"bool", "false">:$needsExecutionTool,
         DefaultValuedParameter<"uint32_t", "false">:$maxOutputDerivativeOrder);
     let assemblyFormat = "`<` struct(params) `>`";

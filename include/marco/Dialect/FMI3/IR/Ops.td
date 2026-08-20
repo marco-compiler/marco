@@ -118,7 +118,7 @@ def FMI3_CosimulationOp : FMI3_Op<"model_CoSimulation",
 
     let arguments = (ins 
         StrAttr:$modelIdentifier,
-        DefaultValuedAttr<BoolAttr, "false">:$canHandleVariableCommunicationStepSize,
+        DefaultValuedAttr<BoolAttr, "true">:$canHandleVariableCommunicationStepSize,
         DefaultValuedAttr<BoolAttr, "false">:$needsExecutionTool,
         DefaultValuedAttr<BoolAttr, "true">:$canBeInstantiatedOnlyOncePerProcess,
         DefaultValuedAttr<BoolAttr, "true">:$canGetAndSetFMUState,
@@ -594,7 +594,7 @@ def FMI3_CopyFromOp : FMI3_Op<"copy_from_variable",
     }];
 
     let arguments = (ins 
-        I32Attr: $source,
+        StrAttr: $source,
         AnyMemRef: $dest,
         TypeAttr: $variable_type
     );
@@ -614,7 +614,7 @@ def FMI3_CopyInOp : FMI3_Op<"copy_in_variable",
 
     let arguments = (ins 
         AnyMemRef: $source,
-        I32Attr: $dest,
+        StrAttr: $dest,
         TypeAttr: $variable_type,
         DefaultValuedAttr<BoolAttr, "false">:$is_constant
     );

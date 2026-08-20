@@ -889,6 +889,7 @@ mlir::LogicalResult BaseModelicaToRuntimeConversionPass::declareGlobalVariables(
     symbolTableCollection.getSymbolTable(moduleOp).insert(
         globalVariableOp, moduleOp.getBody()->begin());
 
+    globalVariableOp->setAttr("fmi3_var_name", builder.getStringAttr(variable.getSymName()));
     globalVariablesMap[variable.getSymName()] = globalVariableOp;
   }
 

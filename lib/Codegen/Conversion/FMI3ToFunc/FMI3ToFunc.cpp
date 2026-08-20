@@ -691,7 +691,7 @@ public:
   using FMI3OpRewritePattern<VariableOp>::FMI3OpRewritePattern;
 protected:
   mlir::LogicalResult createGetterFunc(VariableOp &op,
-                  mlir::PatternRewriter &rewriter, mlir::Location loc, mlir::MemRefType variableMemRefType) const {
+                  mlir::PatternRewriter &rewriter, mlir::Location loc, llvm::StringRef globalVarName, mlir::MemRefType variableMemRefType) const {
     auto funcOp = rewriter.create<mlir::fmi3::VariableGetterOp>(
         loc, "fmi3_getter_"+std::to_string(op.getValueReference()),
         rewriter.getFunctionType(variableMemRefType, rewriter.getI1Type()));
@@ -699,13 +699,13 @@ protected:
     mlir::Block *entryBlock = funcOp.addEntryBlock();
     rewriter.setInsertionPointToStart(entryBlock);
     auto readOp = rewriter.create<mlir::fmi3::CopyFromOp>(loc, rewriter.getI1Type(),
-         op.getValueReferenceAttr(), entryBlock->getArgument(0), mlir::TypeAttr::get(variableMemRefType));
+         globalVarName, entryBlock->getArgument(0), variableMemRefType);
     rewriter.create<mlir::fmi3::ReturnOp>(loc, readOp.getResult());
     rewriter.setInsertionPointAfter(funcOp);
     return mlir::success();
   }
   mlir::LogicalResult createSetterFunc(VariableOp &op,
-                  mlir::PatternRewriter &rewriter, mlir::Location loc, mlir::MemRefType variableMemRefType) const {
+                  mlir::PatternRewriter &rewriter, mlir::Location loc, llvm::StringRef globalVarName, mlir::MemRefType variableMemRefType) const {
     auto funcOp = rewriter.create<mlir::fmi3::VariableSetterOp>(
         loc, "fmi3_setter_"+std::to_string(op.getValueReference()),
         rewriter.getFunctionType(variableMemRefType, rewriter.getI1Type()));
@@ -713,7 +713,7 @@ protected:
     mlir::Block *entryBlock = funcOp.addEntryBlock();
     rewriter.setInsertionPointToStart(entryBlock);
     auto writeOp = rewriter.create<mlir::fmi3::CopyInOp>(loc, rewriter.getI1Type(),
-         entryBlock->getArgument(0), op.getValueReferenceAttr(), mlir::TypeAttr::get(variableMemRefType));
+         entryBlock->getArgument(0), globalVarName, variableMemRefType);
     rewriter.create<mlir::fmi3::ReturnOp>(loc, writeOp.getResult());
     rewriter.setInsertionPointAfter(funcOp);
     return mlir::success();
@@ -727,16 +727,29 @@ public:
       return mlir::success();
     }
 
-    llvm::SmallVector<int64_t> shape;
-    for(auto dim : op.getDimensions().getAsRange<mlir::IntegerAttr>()){
-      shape.push_back(dim.getInt());
+    // llvm::SmallVector<int64_t> shape;
+    // for(auto dim : op.getDimensions().getAsRange<mlir::IntegerAttr>()){
+    //   shape.push_back(dim.getInt());
+    // }
+    // mlir::MemRefType variableMemRefType = mlir::MemRefType::get(shape, op.getType());
+
+    auto moduleOp = op->getParentOfType<mlir::ModuleOp>();
+    llvm::StringRef globalVarName; 
+    mlir::MemRefType variableMemRefType;
+    for(auto globalOp : moduleOp.getOps<mlir::memref::GlobalOp>()){
+      if (mlir::Attribute attr = globalOp->getAttr("fmi3_var_name")) {
+        auto strAttr = mlir::dyn_cast<mlir::StringAttr>(attr);
+        if(strAttr.getValue() == op.getName()){
+          globalVarName = globalOp.getSymName();
+          variableMemRefType = globalOp.getType();
+        }
+      }
     }
-    mlir::MemRefType variableMemRefType = mlir::MemRefType::get(shape, op.getType());
     
-    if (mlir::failed(createGetterFunc(op, rewriter, op.getLoc(), variableMemRefType))) {
+    if (mlir::failed(createGetterFunc(op, rewriter, op.getLoc(), globalVarName, variableMemRefType))) {
       return mlir::failure();
     }
-    if (mlir::failed(createSetterFunc(op, rewriter, op.getLoc(), variableMemRefType))) {
+    if (mlir::failed(createSetterFunc(op, rewriter, op.getLoc(), globalVarName, variableMemRefType))) {
       return mlir::failure();
     }
 
@@ -854,10 +867,10 @@ public:
     auto loc = op.getLoc();
 
     // TODO: get memRef reference using varName without computing from the vr?
-    std::string varName = op.getDest()==1? "var" : "var_"+std::to_string(op.getDest()-2);
+    // std::string varName = op.getDest()==1? "var" : "var_"+std::to_string(op.getDest()-2);
 
     mlir::Value reference = rewriter.create<mlir::memref::GetGlobalOp>(
-        op.getLoc(), op.getVariableType(), varName);
+        op.getLoc(), op.getVariableType(), op.getDest());
    
 
     mlir::Value result;
@@ -888,10 +901,10 @@ public:
     auto loc = op.getLoc();
 
     // TODO: get memRef reference using varName without computing from the vr?
-    std::string varName = op.getSource()==1? "var" : "var_"+std::to_string(op.getSource()-2);
+    // std::string varName = op.getSource()==1? "var" : "var_"+std::to_string(op.getSource()-2);
 
     mlir::Value reference = rewriter.create<mlir::memref::GetGlobalOp>(
-        op.getLoc(), op.getVariableType(), varName);
+        op.getLoc(), op.getVariableType(), op.getSource());
    
     // std::string funcName = getGetVariableFuncName(op.getSource());
     //   auto callOp = rewriter.create<mlir::func::CallOp>(loc, funcName, op.getVariableType(), mlir::ValueRange());

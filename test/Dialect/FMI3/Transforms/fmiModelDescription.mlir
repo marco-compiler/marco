@@ -4,7 +4,7 @@
 // CHECK:       <fmiModelDescription fmiVersion="3.0" modelName="Test" instantiationToken="{TOKEN}" generationTool="MARCO" generationDateAndTime="-" variableNamingConvention="structured">
 // CHECK-NEXT:  <CoSimulation modelIdentifier="Test"
 // CHECK-DAG:   maxOutputDerivativeOrder="0" 
-// CHECK-DAG:   canHandleVariableCommunicationStepSize="false" 
+// CHECK-DAG:   canHandleVariableCommunicationStepSize="true" 
 // CHECK-DAG:   needsExecutionTool="false"
 // CHECK-DAG:   canBeInstantiatedOnlyOncePerProcess="true"
 // CHECK-DAG:   canGetAndSetFMUState="true"
@@ -32,7 +32,7 @@ module {
 // CHECK:       <fmiModelDescription fmiVersion="3.0" modelName="Test" instantiationToken="{TOKEN}" generationTool="MARCO" generationDateAndTime="-" variableNamingConvention="structured">
 // CHECK-NEXT:  <CoSimulation modelIdentifier="Test" 
 // CHECK-DAG:   maxOutputDerivativeOrder="0" 
-// CHECK-DAG:   canHandleVariableCommunicationStepSize="false" 
+// CHECK-DAG:   canHandleVariableCommunicationStepSize="true" 
 // CHECK-DAG:   needsExecutionTool="false"
 // CHECK-DAG:   canBeInstantiatedOnlyOncePerProcess="true"
 // CHECK-DAG:   canGetAndSetFMUState="true"

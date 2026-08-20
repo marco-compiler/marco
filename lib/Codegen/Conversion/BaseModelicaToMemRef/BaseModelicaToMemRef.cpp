@@ -250,9 +250,17 @@ public:
 
     symbolTable.remove(op);
 
+
+    // FMI3: var_name attr
+    mlir::Attribute nameAttr = op->getAttr("fmi3_var_name");
+
     auto newOp = rewriter.replaceOpWithNewOp<mlir::memref::GlobalOp>(
         op, op.getSymName(), rewriter.getStringAttr("private"), memRefType,
         denseAttr, false, nullptr);
+      
+    if(nameAttr) {
+      newOp->setAttr("fmi3_var_name", nameAttr);
+    }
 
     symbolTable.insert(newOp, rewriter.getInsertionPoint());
     return mlir::success();

@@ -275,26 +275,26 @@ mlir::LogicalResult InsertFMI3InfoPass::processModelOp(ModelOp modelOp) {
     equationVarIndices[eq.getMatch().name.getRootReference()].push_back(eq.getMatch().indices);
   }
 
-  // Check in SCC
-  for(auto initEq : initialEqs){
-    SCCOp parent = initEq->getParentOfType<SCCOp>();
-    // Store the variable references, if size > 1 -> eventual cycle set the variables from CalculatedParameter to Local
-    llvm::SmallSetVector<int32_t, 1> vars;
-    for(auto eq : parent.getOps<EquationInstanceOp>()){
-      vars.insert(variables.lookup(eq.getMatch().name.getRootReference()));
-    }
-    // Cycle 
-    if(vars.size()>1){
-      for(auto vr : vars){
-        if(varOps[vr].getCausality() == mlir::fmi3::Causality::CalculatedParameter){
-          // Remove the variable from unknown -> consider it as local variable without dependencies (remove cycle deps)
-          varOps[vr].setCausality(mlir::fmi3::Causality::Local);
-          auto toRemove = std::find(unknowns.begin(), unknowns.end(), vr);
-          unknowns.erase(toRemove);
-        }
-      }
-    }   
-  }
+  // // Check in SCC
+  // for(auto initEq : initialEqs){
+  //   SCCOp parent = initEq->getParentOfType<SCCOp>();
+  //   // Store the variable references, if size > 1 -> eventual cycle set the variables from CalculatedParameter to Local
+  //   llvm::SmallSetVector<int32_t, 1> vars;
+  //   for(auto eq : parent.getOps<EquationInstanceOp>()){
+  //     vars.insert(variables.lookup(eq.getMatch().name.getRootReference()));
+  //   }
+  //   // Cycle 
+  //   if(vars.size()>1){
+  //     for(auto vr : vars){
+  //       if(varOps[vr].getCausality() == mlir::fmi3::Causality::CalculatedParameter){
+  //         // Remove the variable from unknown -> consider it as local variable without dependencies (remove cycle deps)
+  //         varOps[vr].setCausality(mlir::fmi3::Causality::Local);
+  //         auto toRemove = std::find(unknowns.begin(), unknowns.end(), vr);
+  //         unknowns.erase(toRemove);
+  //       }
+  //     }
+  //   }   
+  // }
 
   // Model Unknown Variables
   if(!unknowns.empty()){
@@ -471,48 +471,48 @@ mlir::fmi3::VariableOp InsertFMI3InfoPass::createVariableOp(mlir::OpBuilder &bui
 
 //   // Setter: TensorType arg
 //   // if(tensorMode){
-//   llvm::SmallVector<int64_t> shape;
-//   for(auto dim : var.getDimensions().getAsRange<mlir::IntegerAttr>()){
-//     shape.push_back(dim.getInt());
-//   }
-//   mlir::Type inputType = varOp.getType().isScalar()? var.getType() : mlir::RankedTensorType::get(shape, var.getType());
-
-  
-//   auto functionOp = builder.create<mlir::fmi3::VariableSetterOp>(
-//       loc, ("fmi3_setter_"+std::to_string(var.getValueReference())), builder.getFunctionType(inputType, builder.getI1Type()));
-
-//   mlir::Block *entryBlock = functionOp.addEntryBlock();
-//   builder.setInsertionPointToStart(entryBlock);
-
-//   builder.create<QualifiedVariableSetOp>(loc, varOp, functionOp.getArgument(0));
-//   mlir::Value res = builder.create<ConstantOp>(loc, builder.getBoolAttr(true));
-//   builder.create<mlir::fmi3::ReturnOp>(loc, res);
-//   // }else
-//   // {
 //   // llvm::SmallVector<int64_t> shape;
 //   // for(auto dim : var.getDimensions().getAsRange<mlir::IntegerAttr>()){
 //   //   shape.push_back(dim.getInt());
 //   // }
-//   // mlir::MemRefType variableMemRefType = mlir::MemRefType::get(shape, var.getType());
-//   // auto funcOp = builder.create<mlir::fmi3::VariableSetterOp>(
-//   //       loc, "fmi3_setter_"+std::to_string(var.getValueReference()),
-//   //       builder.getFunctionType(variableMemRefType, builder.getI1Type()));
+//   // mlir::Type inputType = varOp.getType().isScalar()? var.getType() : mlir::RankedTensorType::get(shape, var.getType());
+
   
-//   // // if the variable has variability constant, it can't be set
-//   // mlir::Block *entryBlock = funcOp.addEntryBlock();
+//   // auto functionOp = builder.create<mlir::fmi3::VariableSetterOp>(
+//   //     loc, ("fmi3_setter_"+std::to_string(var.getValueReference())), builder.getFunctionType(inputType, builder.getI1Type()));
+
+//   // mlir::Block *entryBlock = functionOp.addEntryBlock();
 //   // builder.setInsertionPointToStart(entryBlock);
-//   // auto writeOp = builder.create<mlir::fmi3::CopyInOp>(loc, builder.getI1Type(),
-//   //         entryBlock->getArgument(0), var.getValueReferenceAttr(), mlir::TypeAttr::get(variableMemRefType));
-//   // if(var.getVariability()==mlir::fmi3::Variability::Constant){
-//   //   writeOp.setIsConstant(true);
-//   // }
-//   // builder.create<mlir::fmi3::ReturnOp>(loc, writeOp.getResult());
-//   // builder.setInsertionPointAfter(funcOp);
-//   // }
+
+//   // builder.create<QualifiedVariableSetOp>(loc, varOp, functionOp.getArgument(0));
+//   // mlir::Value res = builder.create<ConstantOp>(loc, builder.getBoolAttr(true));
+//   // builder.create<mlir::fmi3::ReturnOp>(loc, res);
+//   // }else
+//   {
+//   llvm::SmallVector<int64_t> shape;
+//   for(auto dim : var.getDimensions().getAsRange<mlir::IntegerAttr>()){
+//     shape.push_back(dim.getInt());
+//   }
+//   mlir::MemRefType variableMemRefType = mlir::MemRefType::get(shape, var.getType());
+//   auto funcOp = builder.create<mlir::fmi3::VariableSetterOp>(
+//         loc, "fmi3_setter_"+std::to_string(var.getValueReference()),
+//         builder.getFunctionType(variableMemRefType, builder.getI1Type()));
+  
+//   // if the variable has variability constant, it can't be set
+//   mlir::Block *entryBlock = funcOp.addEntryBlock();
+//   builder.setInsertionPointToStart(entryBlock);
+//   auto writeOp = builder.create<mlir::fmi3::CopyInOp>(loc, builder.getI1Type(),
+//           entryBlock->getArgument(0), var.getValueReferenceAttr(), mlir::TypeAttr::get(variableMemRefType));
+//   if(var.getVariability()==mlir::fmi3::Variability::Constant){
+//     writeOp.setIsConstant(true);
+//   }
+//   builder.create<mlir::fmi3::ReturnOp>(loc, writeOp.getResult());
+//   builder.setInsertionPointAfter(funcOp);
+//   }
   
 // }
 
-// void InsertFMI3InfoPass::createVariableGetterOp(mlir::OpBuilder &builder, mlir::Location loc, mlir::fmi3::VariableOp var){
+// void InsertFMI3InfoPass::createVariableGetterOp(mlir::OpBuilder &builder, mlir::Location loc, VariableOp varOp, mlir::fmi3::VariableOp var){
 
 //   llvm::SmallVector<int64_t> shape;
 //   for(auto dim : var.getDimensions().getAsRange<mlir::IntegerAttr>()){
@@ -524,6 +524,7 @@ mlir::fmi3::VariableOp InsertFMI3InfoPass::createVariableOp(mlir::OpBuilder &bui
 //         builder.getFunctionType(variableMemRefType, builder.getI1Type()));
   
 //   mlir::Block *entryBlock = funcOp.addEntryBlock();
+
 //   builder.setInsertionPointToStart(entryBlock);
 //   auto readOp = builder.create<mlir::fmi3::CopyFromOp>(loc, builder.getI1Type(),
 //         var.getValueReferenceAttr(), entryBlock->getArgument(0), mlir::TypeAttr::get(variableMemRefType));
@@ -641,8 +642,8 @@ llvm::SmallVector<int32_t> InsertFMI3InfoPass::getInitialDependencies(int32_t va
       llvm::errs() << "IN DEPS LOOP: " << var << "HAS DEPENDENCIES\n";
       auto depVar = varOps.lookup(dep);
       
-      if(initialDependencies.lookup(dep).empty() || (depVar.getVariability() == mlir::fmi3::Variability::Constant) || 
-        (depVar.getCausality() == mlir::fmi3::Causality::Local)){ // no CalculatedParameters with cycle dep (now as Local)
+      if(initialDependencies.lookup(dep).empty() || (depVar.getVariability() == mlir::fmi3::Variability::Constant)){
+       //|| (depVar.getCausality() == mlir::fmi3::Causality::Local)){ // no CalculatedParameters with cycle dep (now as Local)
         llvm::errs() << "IN DEPS LOOP: " << dep << "IS A DEPENDENCY\n";
         // do not add variable without exact initial value
         if(depVar.getIsExactInitial()) {
