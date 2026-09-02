@@ -616,7 +616,8 @@ def FMI3_CopyInOp : FMI3_Op<"copy_in_variable",
         AnyMemRef: $source,
         StrAttr: $dest,
         TypeAttr: $variable_type,
-        DefaultValuedAttr<BoolAttr, "false">:$is_constant
+        DefaultValuedAttr<BoolAttr, "false">:$is_constant,
+        DefaultValuedAttr<BoolAttr, "false">:$is_calculated
     );
     let results = (outs I1: $result);
 

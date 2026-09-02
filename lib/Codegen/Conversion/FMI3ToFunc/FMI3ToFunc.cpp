@@ -714,6 +714,11 @@ protected:
     rewriter.setInsertionPointToStart(entryBlock);
     auto writeOp = rewriter.create<mlir::fmi3::CopyInOp>(loc, rewriter.getI1Type(),
          entryBlock->getArgument(0), globalVarName, variableMemRefType);
+    if(op.getVariability() == mlir::fmi3::Variability::Constant){
+      writeOp.setIsConstant(true);
+    }else if (op.getCausality()== mlir::fmi3::Causality::CalculatedParameter){
+      writeOp.setIsCalculated(true);
+    }
     rewriter.create<mlir::fmi3::ReturnOp>(loc, writeOp.getResult());
     rewriter.setInsertionPointAfter(funcOp);
     return mlir::success();
@@ -869,17 +874,22 @@ public:
     // TODO: get memRef reference using varName without computing from the vr?
     // std::string varName = op.getDest()==1? "var" : "var_"+std::to_string(op.getDest()-2);
 
-    mlir::Value reference = rewriter.create<mlir::memref::GetGlobalOp>(
-        op.getLoc(), op.getVariableType(), op.getDest());
+    
    
 
     mlir::Value result;
-    if(op.getIsConstant()){
+    if(op.getIsConstant() 
+    // TODO: CalculatedParameters should not have a setter
+    // || op.getIsCalculated()
+    ){
       result = rewriter.create<mlir::arith::ConstantOp>(
         loc, rewriter.getBoolAttr(false));
     }else{
       // std::string funcName = getGetVariableFuncName(op.getDest());
       // auto callOp = rewriter.create<mlir::func::CallOp>(loc, funcName, op.getVariableType(), mlir::ValueRange());
+      
+      mlir::Value reference = rewriter.create<mlir::memref::GetGlobalOp>(
+        op.getLoc(), op.getVariableType(), op.getDest());
       rewriter.create<mlir::memref::CopyOp>(loc, op.getSource(), reference);//callOp.getResult(0));
       result = rewriter.create<mlir::arith::ConstantOp>(
         loc, rewriter.getBoolAttr(true));

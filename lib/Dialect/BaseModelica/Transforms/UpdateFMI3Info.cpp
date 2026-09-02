@@ -27,6 +27,7 @@ public:
 
   void runOnOperation() override;
   mlir::LogicalResult processModelOp(ModelOp modelOp);
+  IndexSet findEquationIndices(IndexSet allEqIndices, IndexSet writtenVarIndices, IndexSet interestedVarIndices);
 };
 } // namespace
 
@@ -78,57 +79,10 @@ mlir::LogicalResult UpdateFMI3InfoPass::processModelOp(ModelOp modelOp) {
         }
       });
     });
-    
-    // conver the indexSet of the variableUpdateOps to the indexSet
-    moduleOp.walk([&](mlir::fmi3::InitialDependentComputationOp initialDep){
-      llvm::StringMap<llvm::SmallVector<mlir::fmi3::VariableUpdateOp>> notFoundVars;
-      initialDep.walk([&](mlir::fmi3::VariableUpdateOp varUpOp){
-        bool found = false;
-        for(auto indices : writtenVars.lookup(varUpOp.getVariableName())){
-          if(varUpOp.getVariableIndices() == indices){
-            found = true;
-            break;
-          }
-        }
-        if(!found){
-          notFoundVars[varUpOp.getVariableName()].push_back(varUpOp);
-        }
-      });
-      if(!notFoundVars.empty()){
-        for(auto varName : notFoundVars.keys()){
-          auto writtenVarIndices = writtenVars.lookup(varName);
-          if(writtenVarIndices.size() == 1){ // if size == 1 no need check indexSet
-            for(auto varUpOp : llvm::enumerate(notFoundVars.lookup(varName))){
-              if(varUpOp.index() == 0){
-                varUpOp.value().setVariableIndices(writtenVarIndices[0]);
-              }else{
-                varUpOp.value().erase();
-              }
-            }
-          }else{
-            for(auto writtenVarIndex : writtenVarIndices){
-              int count = 0;
-              for(auto varUpOp : llvm::enumerate(notFoundVars.lookup(varName))){
-                if(writtenVarIndex.contains(varUpOp.value().getVariableIndices())){
-                  if(count == 0){
-                    varUpOp.value().setVariableIndices(writtenVarIndex);
-                  }else{
-                    varUpOp.value().erase();
-                  }
-                  count++;
-                }
-              }
-            }
-          }
-        }
-      }
-    });
-
 
     // convert the variableUpdateOps to the relative EquationCallOp
     for(auto sBlockOp : scheduledBlocks){
       // llvm::errs() << "writtenVariables size = " << sBlockOp.getWrittenVariables().size() << "\n";
-      auto var = sBlockOp.getWrittenVariables().front();
       moduleOp.walk([&](mlir::fmi3::InitialDependentComputationOp initialDep){
         // if(initialDep.getValueReference() == 0){
         //   initialDepCompForAll = initialDep;
@@ -136,53 +90,86 @@ mlir::LogicalResult UpdateFMI3InfoPass::processModelOp(ModelOp modelOp) {
         bool found{false};
         sBlockOp.walk([&](mlir::Operation* op){
           initialDep.walk([&](mlir::fmi3::VariableUpdateOp vrUpdateOp){
-            if(auto eqOp = mlir::dyn_cast<EquationCallOp>(op)){
+            for(auto var : sBlockOp.getWrittenVariables()){
+              if(auto eqOp = mlir::dyn_cast<EquationCallOp>(op)){
+                if(vrUpdateOp.getVariableName() == var.name.getRootReference()){
+                  if(vrUpdateOp.getVariableIndices().contains(var.indices)) {
+                    builder.setInsertionPointToEnd(initialDep.getBody());
+                    IndexSet eqIndices = eqOp.getIndices();
+                    builder.create<mlir::fmi3::EquationCallOp>(modelOp.getLoc(), eqOp.getCallee(), eqIndices);
+                    if(var.indices == vrUpdateOp.getVariableIndices()){
+                      vrUpdateOp.erase();
+                    } else {
+                      vrUpdateOp.setVariableIndices(vrUpdateOp.getVariableIndices() - var.indices);
+                    }
+                    break;
+                  } else { // TODO : another possible case when vrUpdateOp have var indices containing only part of indices of the written var (not considered using array dep)
+
+                    IndexSet interestedIndices = vrUpdateOp.getVariableIndices().intersect(var.indices);
+                    
+                    llvm::errs() << "IN ELSE\n";
+                    // check if intersection not empty
+                    if(!interestedIndices.empty() || var.indices.empty()){
+                      builder.setInsertionPointToEnd(initialDep.getBody());
+
+                      IndexSet eqIndices = findEquationIndices(eqOp.getIndices(), var.indices, interestedIndices);
+
+                      builder.create<mlir::fmi3::EquationCallOp>(modelOp.getLoc(), eqOp.getCallee(), eqIndices);
+
+                      if(var.indices.contains(vrUpdateOp.getVariableIndices())){
+                        llvm::errs() << "var.indices " << var.indices << " CONTAINS vrUpdateOp.getVariableIndices() " << vrUpdateOp.getVariableIndices() <<"\n";
+                        vrUpdateOp.erase();
+                      }else {
+                        llvm::errs() << "var.indices " << var.indices << " NOT CONTAINS vrUpdateOp.getVariableIndices() " << vrUpdateOp.getVariableIndices() <<"\n";
+                        vrUpdateOp.setVariableIndices(vrUpdateOp.getVariableIndices() - interestedIndices);
+                      }
+                    }
+                    break;
+                  }
+                } 
+              
+              }else if(auto callOp = mlir::dyn_cast<CallOp>(op)){
                 if(vrUpdateOp.getVariableName() == var.name.getRootReference() && var.indices.contains(vrUpdateOp.getVariableIndices())){
-                  builder.setInsertionPointToEnd(initialDep.getBody());
-                  builder.create<mlir::fmi3::EquationCallOp>(modelOp.getLoc(), eqOp.getCallee(), eqOp.getIndices());
+                  if(!found){
+                    builder.setInsertionPointToEnd(initialDep.getBody());
+                    builder.clone(*callOp);
+                    found = true;
+
+                  }
                   vrUpdateOp.erase();
-                  found = true;
                 }
-            }else if(auto callOp = mlir::dyn_cast<CallOp>(op)){
-              if(vrUpdateOp.getVariableName() == var.name.getRootReference() && var.indices.contains(vrUpdateOp.getVariableIndices())){
-                builder.setInsertionPointToEnd(initialDep.getBody());
-                builder.clone(*callOp);
-                vrUpdateOp.erase();
-                found = true;
               }
             }
           });
-          // erase the rest op having variable in writtenVariable
-          if(sBlockOp.getWrittenVariables().size()>1 && found){
-            for(auto writtenVar : sBlockOp.getWrittenVariables()){
-              initialDep.walk([&](mlir::fmi3::VariableUpdateOp vrUpdateOp){
-                if(vrUpdateOp.getVariableName() == writtenVar.name.getRootReference() && writtenVar.indices.contains(vrUpdateOp.getVariableIndices())){
-                  vrUpdateOp.erase();
-                }
-              });
-            }
-          }
         }); 
         
       });
     }
-  
-    
-    // // create a InitialDependentComputationOp which contains all the initial condition functions
-    // for(auto sBlockOp : scheduledBlocks){
-    //   sBlockOp.walk([&](mlir::Operation* op){
-    //     if(auto eqOp = mlir::dyn_cast<EquationCallOp>(op)){
-    //           builder.setInsertionPointToEnd(initialDepCompForAll.getBody());
-    //           builder.create<mlir::fmi3::EquationCallOp>(modelOp.getLoc(), eqOp.getCallee(), eqOp.getIndices());
-    //     }else if(auto callOp = mlir::dyn_cast<CallOp>(op)){
-    //         builder.setInsertionPointToEnd(initialDepCompForAll.getBody());
-    //         builder.clone(*callOp);
-    //     }
-    //   });
-    // }
   }
   
   return mlir::success();
+}
+
+IndexSet UpdateFMI3InfoPass::findEquationIndices(IndexSet allEqIndices, IndexSet writtenVarIndices, IndexSet interestedVarIndices){
+  
+  IndexSet eqIndices;
+  
+  if(interestedVarIndices.compare(writtenVarIndices)){
+    auto varIt = interestedVarIndices.begin();
+    for (auto [i, v] : llvm::enumerate(llvm::zip(writtenVarIndices, allEqIndices))){
+      auto [varIndex, eqIndex] = v;
+      if(varIndex == (*varIt)){
+        eqIndices += eqIndex;
+        ++varIt;
+        if((*varIt).compare(*(interestedVarIndices.end()))){
+          break;
+        }
+      }
+    }
+  } else {
+    eqIndices = allEqIndices;
+  }
+  return eqIndices;
 }
 
 namespace mlir::bmodelica {
