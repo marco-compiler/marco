@@ -50,6 +50,9 @@ namespace {
     llvm::SmallVector<llvm::StringRef> allDepVars(){
       return llvm::SmallVector<llvm::StringRef>(depMap.keys().begin(), depMap.keys().end());
     }
+    bool hasDepVar(llvm::StringRef var){
+      return depMap.count(var)>0;
+    }
     llvm::SmallVector<DepVar> lookupDepVars(llvm::StringRef var, bool removeSelfDep){
       llvm::SmallVector<DepVar, 1> depVars;
       for(auto &[k, v] : depMap){
@@ -67,15 +70,26 @@ namespace {
 
     public:
     void addDep(DepVar dependentVar, DepVar dependencyVar) {
-      if(dependencyVar.indices.size() > 1){
-        for(auto index : dependencyVar.indices){
-          DependentDeps[dependentVar.varName][IndexSet(index)].insertDepVar(dependencyVar.varName, dependencyVar.indices);
-        }
-      }else{
+      // if(dependencyVar.indices.size() > 1){
+      //   for(auto index : dependencyVar.indices){
+      //     DependentDeps[dependentVar.varName][IndexSet(index)].insertDepVar(dependencyVar.varName, dependencyVar.indices);
+      //   }
+      // }else
+      {
         DependentDeps[dependentVar.varName][dependentVar.indices].insertDepVar(dependencyVar.varName, dependencyVar.indices);
       }
       
     }
+    DependencyMap lookupDeps(DepVar dependentVar) {
+      DependencyMap dependencyMap;
+      for(auto &[indices, depMap] : DependentDeps.lookup(dependentVar.varName)){
+        if(!indices.intersect(dependentVar.indices).empty()){
+          dependencyMap.insertDepVars(depMap.lookupDepVars(dependentVar.varName, false));
+        }
+      }
+      return dependencyMap;
+    }
+
     llvm::StringMap<llvm::DenseMap<IndexSet, DependencyMap>> &getMap() {
       return DependentDeps;
     }
@@ -83,42 +97,34 @@ namespace {
       llvm::StringMap<IndexSet> closure;
       for(auto &[k, v] : DependentDeps){
         for(auto &[varIndices, depMap]: v){
-          llvm::SmallVector<DepVar, 1> queue;
+          llvm::SmallVector<DepVar> queue;
           for(auto varName : depMap.allDepVars()){
             for(auto index : depMap.lookupDepVarIndices(varName)){
               queue.push_back(DepVar{varName, IndexSet(index)});
             }
           }
-          llvm::StringMap<IndexSet> visited;
           while(!queue.empty()){
             DepVar current = queue.back();
-            // mark the visiting var
-            visited[current.varName] += current.indices; 
 
             queue.pop_back();
             for(auto currentIndex : current.indices){
-                auto currentDepMap = DependentDeps.lookup(current.varName).lookup(IndexSet(currentIndex));
-                for(auto subDep : currentDepMap.allDepVars()){
-                  auto subDepIndices = currentDepMap.lookupDepVarIndices(subDep);
-                  // check if contains the subdep
-                  if(!depMap.lookupDepVarIndices(subDep).contains(subDepIndices)){
-                    depMap.insertDepVar(subDep, IndexSet(subDepIndices));
-
-                    // check if the current node was already totally visited -> no more visit of its subDeps
-                    if(!closure.lookup(current.varName).contains(currentIndex)){
-                      queue.push_back(DepVar{subDep, IndexSet(subDepIndices)});
-                    }
+              auto currentDepMap = lookupDeps(DepVar{current.varName, IndexSet(currentIndex)});
+              for(auto subDep : currentDepMap.allDepVars()){
+                auto subDepIndices = currentDepMap.lookupDepVarIndices(subDep);
+                // check if contains the subdep
+                if(!depMap.hasDepVar(subDep) || !depMap.lookupDepVarIndices(subDep).contains(subDepIndices)){
+                  depMap.insertDepVar(subDep, IndexSet(subDepIndices));
+                  // check if the current node was already totally visited -> no more visit of its subDeps
+                  if(!closure.contains(current.varName) || !closure.lookup(current.varName).contains(currentIndex)){
+                    queue.push_back(DepVar{subDep, IndexSet(subDepIndices)});
                   }
                 }
+              }
             }
           }
           
           // add the interested var
           closure[k] += varIndices;
-          // add all the visited vars during the visit of the current var
-          for(auto &[varName, indices] : visited){
-            closure[varName] += indices;
-          }
         }
         
       }
@@ -135,14 +141,14 @@ namespace {
         }
       }
 
-      // llvm::errs() << "PRINT DEPS AFTER MERGE INDICES\n";
-      // for(auto &[k, v] : mergedMap){
-      //   llvm::errs() << "VAR " << k << " has dependents: \n";
-      //   for(auto dep : v.allDepVars()){
-      //     auto depedentIndices = v.lookupDepVarIndices(dep);
-      //     llvm:: errs() << "  " << dep << " " << depedentIndices << "\n";
-      //   }
-      // }
+      llvm::errs() << "PRINT DEPS AFTER MERGE INDICES\n";
+      for(auto &[k, v] : mergedMap){
+        llvm::errs() << "VAR " << k << " has dependents: \n";
+        for(auto dep : v.allDepVars()){
+          auto depedentIndices = v.lookupDepVarIndices(dep);
+          llvm:: errs() << "  " << dep << " " << depedentIndices << "\n";
+        }
+      }
       return mergedMap;
     }
     
@@ -971,10 +977,11 @@ mlir::LogicalResult InsertFMI3InfoPass::createDependentDepMap(ModelOp modelOp, l
           // use directly the entire indexSet
           for(auto readAccess : readAccesses) {
             IndexSet readIndices;
-            if(!indices.empty() && !writeIndices.empty()){
-              auto eqIndices = access.getAccessFunction().inverseMap(writeIndices, indices);
-              readIndices = readAccess.getAccessFunction().map(eqIndices);
-            }else {
+            // if(!indices.empty() && !writeIndices.empty()){
+            //   auto eqIndices = access.getAccessFunction().inverseMap(writeIndices, indices);
+            //   readIndices = readAccess.getAccessFunction().map(eqIndices);
+            // }else 
+            {
               readIndices = readAccess.getAccessFunction().map(indices);
             }
             // llvm::errs() << readAccess.getVariable() << " indices: " << readIndices << "\n";
@@ -986,31 +993,31 @@ mlir::LogicalResult InsertFMI3InfoPass::createDependentDepMap(ModelOp modelOp, l
       }
     }
   
-    // for(auto &[k, v] : initialDependentDeps.getMap()){
-    //   llvm::errs() << "VAR " << k << ": \n";
-    //   for(auto &[varIndices, depMap] : v){
-    //     llvm::errs() << " INDICES " << varIndices << " has dependents: \n";
-    //     for(auto dep : depMap.allDepVars()){
-    //       auto depedentIndices = depMap.lookupDepVarIndices(dep);
-    //       llvm:: errs() << "  " << dep << " " << depedentIndices << "\n";
-    //     }
-    //   }
-    // }
+    for(auto &[k, v] : initialDependentDeps.getMap()){
+      llvm::errs() << "VAR " << k << ": \n";
+      for(auto &[varIndices, depMap] : v){
+        llvm::errs() << " INDICES " << varIndices << " has dependents: \n";
+        for(auto dep : depMap.allDepVars()){
+          auto depedentIndices = depMap.lookupDepVarIndices(dep);
+          llvm:: errs() << "  " << dep << " " << depedentIndices << "\n";
+        }
+      }
+    }
     
     // transitive closure
     initialDependentDeps.findAllDependencies();
 
-    // llvm::errs() << "PRINT DEPS AFTER TRANSITIVE CLOSURE\n";
-    // for(auto &[k, v] : initialDependentDeps.getMap()){
-    //   llvm::errs() << "VAR " << k << ": \n";
-    //   for(auto &[varIndices, depMap] : v){
-    //     llvm::errs() << " INDICES " << varIndices << " has dependents: \n";
-    //     for(auto dep : depMap.allDepVars()){
-    //       auto depedentIndices = depMap.lookupDepVarIndices(dep);
-    //       llvm:: errs() << "  " << dep << " " << depedentIndices << "\n";
-    //     }
-    //   }
-    // }
+    llvm::errs() << "PRINT DEPS AFTER TRANSITIVE CLOSURE\n";
+    for(auto &[k, v] : initialDependentDeps.getMap()){
+      llvm::errs() << "VAR " << k << ": \n";
+      for(auto &[varIndices, depMap] : v){
+        llvm::errs() << " INDICES " << varIndices << " has dependents: \n";
+        for(auto dep : depMap.allDepVars()){
+          auto depedentIndices = depMap.lookupDepVarIndices(dep);
+          llvm:: errs() << "  " << dep << " " << depedentIndices << "\n";
+        }
+      }
+    }
   }
   return mlir::success();
 }
