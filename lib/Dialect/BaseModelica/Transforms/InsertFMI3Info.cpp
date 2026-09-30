@@ -141,14 +141,14 @@ namespace {
         }
       }
 
-      llvm::errs() << "PRINT DEPS AFTER MERGE INDICES\n";
-      for(auto &[k, v] : mergedMap){
-        llvm::errs() << "VAR " << k << " has dependents: \n";
-        for(auto dep : v.allDepVars()){
-          auto depedentIndices = v.lookupDepVarIndices(dep);
-          llvm:: errs() << "  " << dep << " " << depedentIndices << "\n";
-        }
-      }
+      // llvm::errs() << "PRINT DEPS AFTER MERGE INDICES\n";
+      // for(auto &[k, v] : mergedMap){
+      //   llvm::errs() << "VAR " << k << " has dependents: \n";
+      //   for(auto dep : v.allDepVars()){
+      //     auto depedentIndices = v.lookupDepVarIndices(dep);
+      //     llvm:: errs() << "  " << dep << " " << depedentIndices << "\n";
+      //   }
+      // }
       return mergedMap;
     }
     
@@ -412,27 +412,6 @@ mlir::LogicalResult InsertFMI3InfoPass::processModelOp(ModelOp modelOp) {
   for (auto eq : initialEqs){
     equationVarIndices[eq.getMatch().name.getRootReference()].push_back(eq.getMatch().indices);
   }
-
-  // // Check in SCC
-  // for(auto initEq : initialEqs){
-  //   SCCOp parent = initEq->getParentOfType<SCCOp>();
-  //   // Store the variable references, if size > 1 -> eventual cycle set the variables from CalculatedParameter to Local
-  //   llvm::SmallSetVector<int32_t, 1> vars;
-  //   for(auto eq : parent.getOps<EquationInstanceOp>()){
-  //     vars.insert(variables.lookup(eq.getMatch().name.getRootReference()));
-  //   }
-  //   // Cycle 
-  //   if(vars.size()>1){
-  //     for(auto vr : vars){
-  //       if(varOps[vr].getCausality() == mlir::fmi3::Causality::CalculatedParameter){
-  //         // Remove the variable from unknown -> consider it as local variable without dependencies (remove cycle deps)
-  //         varOps[vr].setCausality(mlir::fmi3::Causality::Local);
-  //         auto toRemove = std::find(unknowns.begin(), unknowns.end(), vr);
-  //         unknowns.erase(toRemove);
-  //       }
-  //     }
-  //   }   
-  // }
 
   // Model Unknown Variables
   if(!unknowns.empty()){
@@ -977,10 +956,10 @@ mlir::LogicalResult InsertFMI3InfoPass::createDependentDepMap(ModelOp modelOp, l
           // use directly the entire indexSet
           for(auto readAccess : readAccesses) {
             IndexSet readIndices;
-            // if(!indices.empty() && !writeIndices.empty()){
-            //   auto eqIndices = access.getAccessFunction().inverseMap(writeIndices, indices);
-            //   readIndices = readAccess.getAccessFunction().map(eqIndices);
-            // }else 
+            if(!indices.empty() && !writeIndices.empty()){
+              auto eqIndices = access.getAccessFunction().inverseMap(writeIndices, indices);
+              readIndices = readAccess.getAccessFunction().map(eqIndices);
+            }else 
             {
               readIndices = readAccess.getAccessFunction().map(indices);
             }
@@ -993,31 +972,31 @@ mlir::LogicalResult InsertFMI3InfoPass::createDependentDepMap(ModelOp modelOp, l
       }
     }
   
-    for(auto &[k, v] : initialDependentDeps.getMap()){
-      llvm::errs() << "VAR " << k << ": \n";
-      for(auto &[varIndices, depMap] : v){
-        llvm::errs() << " INDICES " << varIndices << " has dependents: \n";
-        for(auto dep : depMap.allDepVars()){
-          auto depedentIndices = depMap.lookupDepVarIndices(dep);
-          llvm:: errs() << "  " << dep << " " << depedentIndices << "\n";
-        }
-      }
-    }
+    // for(auto &[k, v] : initialDependentDeps.getMap()){
+    //   llvm::errs() << "VAR " << k << ": \n";
+    //   for(auto &[varIndices, depMap] : v){
+    //     llvm::errs() << " INDICES " << varIndices << " has dependents: \n";
+    //     for(auto dep : depMap.allDepVars()){
+    //       auto depedentIndices = depMap.lookupDepVarIndices(dep);
+    //       llvm:: errs() << "  " << dep << " " << depedentIndices << "\n";
+    //     }
+    //   }
+    // }
     
     // transitive closure
     initialDependentDeps.findAllDependencies();
 
-    llvm::errs() << "PRINT DEPS AFTER TRANSITIVE CLOSURE\n";
-    for(auto &[k, v] : initialDependentDeps.getMap()){
-      llvm::errs() << "VAR " << k << ": \n";
-      for(auto &[varIndices, depMap] : v){
-        llvm::errs() << " INDICES " << varIndices << " has dependents: \n";
-        for(auto dep : depMap.allDepVars()){
-          auto depedentIndices = depMap.lookupDepVarIndices(dep);
-          llvm:: errs() << "  " << dep << " " << depedentIndices << "\n";
-        }
-      }
-    }
+    // llvm::errs() << "PRINT DEPS AFTER TRANSITIVE CLOSURE\n";
+    // for(auto &[k, v] : initialDependentDeps.getMap()){
+    //   llvm::errs() << "VAR " << k << ": \n";
+    //   for(auto &[varIndices, depMap] : v){
+    //     llvm::errs() << " INDICES " << varIndices << " has dependents: \n";
+    //     for(auto dep : depMap.allDepVars()){
+    //       auto depedentIndices = depMap.lookupDepVarIndices(dep);
+    //       llvm:: errs() << "  " << dep << " " << depedentIndices << "\n";
+    //     }
+    //   }
+    // }
   }
   return mlir::success();
 }
