@@ -53,10 +53,10 @@ namespace {
     bool hasDepVar(llvm::StringRef var){
       return depMap.count(var)>0;
     }
-    llvm::SmallVector<DepVar> lookupDepVars(llvm::StringRef var, bool removeSelfDep){
+    llvm::SmallVector<DepVar> lookupDepVars(llvm::StringRef var, bool ignoreSelfDep){
       llvm::SmallVector<DepVar, 1> depVars;
       for(auto &[k, v] : depMap){
-        if(removeSelfDep && var==k){
+        if(ignoreSelfDep && var==k){
           continue;
         }
         depVars.push_back(DepVar{k, v});
@@ -93,6 +93,7 @@ namespace {
     llvm::StringMap<llvm::DenseMap<IndexSet, DependencyMap>> &getMap() {
       return DependentDeps;
     }
+    // TODO: should optimized
     void findAllDependencies() {
       llvm::StringMap<IndexSet> closure;
       for(auto &[k, v] : DependentDeps){
@@ -107,6 +108,7 @@ namespace {
             DepVar current = queue.back();
 
             queue.pop_back();
+            // TODO: should optimized no check for each index of the variable
             for(auto currentIndex : current.indices){
               auto currentDepMap = lookupDeps(DepVar{current.varName, IndexSet(currentIndex)});
               for(auto subDep : currentDepMap.allDepVars()){
@@ -972,6 +974,7 @@ mlir::LogicalResult InsertFMI3InfoPass::createDependentDepMap(ModelOp modelOp, l
       }
     }
   
+    // llvm::errs() << "PRINT DEPS BEFORE TRANSITIVE CLOSURE\n";
     // for(auto &[k, v] : initialDependentDeps.getMap()){
     //   llvm::errs() << "VAR " << k << ": \n";
     //   for(auto &[varIndices, depMap] : v){
