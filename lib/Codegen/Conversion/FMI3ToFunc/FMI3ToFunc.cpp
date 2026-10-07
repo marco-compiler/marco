@@ -3,6 +3,7 @@
 #include "marco/Dialect/BaseModelica/IR/Dialect.h"
 #include "mlir/Conversion/LLVMCommon/Pattern.h"
 #include "mlir/Dialect/Arith/IR/Arith.h"
+#include "mlir/Dialect/SCF/IR/SCF.h"
 #include "mlir/Dialect/ControlFlow/IR/ControlFlowOps.h"
 #include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/Dialect/LLVMIR/LLVMDialect.h"
@@ -930,6 +931,55 @@ public:
   }
 };
 
+class UpdateICOpLowering : public FMI3OpRewritePattern<UpdateICOp> {
+public:
+  using FMI3OpRewritePattern<UpdateICOp>::FMI3OpRewritePattern;
+  
+  mlir::LogicalResult
+  matchAndRewrite(UpdateICOp op, mlir::PatternRewriter &rewriter) const override {
+    mlir::Location loc = op.getLoc();
+    auto inputType = mlir::MemRefType::get({mlir::ShapedType::kDynamic}, rewriter.getI1Type());
+    auto funcOp = rewriter.create<mlir::func::FuncOp>(
+        loc, "updateVariables",
+        rewriter.getFunctionType(inputType, mlir::TypeRange()));
+    
+    mlir::Block *entryBlock = funcOp.addEntryBlock();
+    mlir::Value inputArray = entryBlock->getArgument(0);
+    rewriter.setInsertionPointToStart(entryBlock);
+
+    op.walk([&](UpdateConditionOp condOp){
+      auto indices = condOp.getDeps();
+      mlir::Value finalCondition;
+      for(auto index : indices.getAsRange<mlir::IntegerAttr>()){
+        mlir::Value indexConst = rewriter.create<mlir::arith::ConstantIndexOp>(op.getLoc(), index.getInt());
+        mlir::Value cond = rewriter.create<mlir::memref::LoadOp>(op.getLoc(), inputArray, indexConst);
+        if(!finalCondition) {
+          finalCondition = cond;
+        } else {
+          finalCondition = rewriter.create<mlir::arith::OrIOp>(op.getLoc(), finalCondition, cond);
+        }
+      }
+      auto ifOp = rewriter.create<mlir::scf::IfOp>(op.getLoc(), finalCondition, false);
+      mlir::Block *thenBlock = &ifOp.getThenRegion().front();
+      mlir::Block *condBlock = &condOp.getRegion().front();
+      rewriter.eraseOp(thenBlock->getTerminator());
+      rewriter.mergeBlocks(condBlock, thenBlock, {});
+      rewriter.setInsertionPointToEnd(thenBlock);
+      rewriter.create<mlir::scf::YieldOp>(op.getLoc());
+      rewriter.setInsertionPointAfter(ifOp);
+
+      rewriter.eraseOp(condOp);
+    });
+
+    rewriter.setInsertionPointToEnd(entryBlock);
+    rewriter.create<mlir::func::ReturnOp>(op.getLoc());
+    rewriter.eraseOp(op);
+    return mlir::success();
+
+
+  }
+};
+
 class InitialDependentOpLowering : public FMI3OpRewritePattern<InitialDependentOp> {
 public:
   using FMI3OpRewritePattern<InitialDependentOp>::FMI3OpRewritePattern;
@@ -1092,7 +1142,7 @@ mlir::LogicalResult FMI3ToFuncConversionPass::convertOps() {
   mlir::ConversionTarget target(getContext());
 
   target.addIllegalOp<InstantiationTokenOp, RealBitWidthOp, IntegerBitWidthOp, FloatVarsOp, IntVarsOp, BoolVarsOp, VariableSizesOp,
-    VariableOp, GetVariableOp, VariableSetterOp, CopyInOp, VariableGetterOp, CopyFromOp, StartsOp, ReturnOp, EquationCallOp, InitialDependentOp>();
+    VariableOp, GetVariableOp, VariableSetterOp, CopyInOp, VariableGetterOp, CopyFromOp, StartsOp, ReturnOp, EquationCallOp, InitialDependentOp, UpdateICOp>();
 
   target.markUnknownOpDynamicallyLegal(
       [](mlir::Operation *op) { return true; });
@@ -1102,6 +1152,7 @@ mlir::LogicalResult FMI3ToFuncConversionPass::convertOps() {
   patterns
       .insert<InstantiationTokenOpLowering, RealBitWidthOpLowering, IntegerBitWidthOpLowering, FloatVarsOpLowering, IntVarsOpLowering, BoolVarsOpLowering, VariableSizesOpLowering,
         VariableOpLowering, GetVariableOpLowering, VariableSetterOpLowering, VariableGetterOpLowering, CopyInOpLowering, CopyFromOpLowering, StartsOpLowering, 
+        UpdateICOpLowering,
         ReturnOpLowering, EquationCallOpLowering, InitialDependentOpLowering>(
           &getContext());
 

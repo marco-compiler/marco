@@ -28,6 +28,8 @@ public:
   void runOnOperation() override;
   mlir::LogicalResult processModelOp(ModelOp modelOp);
   IndexSet findEquationIndices(IndexSet allEqIndices, IndexSet writtenVarIndices, IndexSet interestedVarIndices);
+  void createEquationCallOp(mlir::OpBuilder &builder, EquationCallOp eqOp, IndexSet eqIndices,
+    mlir::fmi3::UpdateICOp fmi3IC, ModelOp modelOp, mlir::fmi3::VariableInitialDepOp varInitialDeps);
 };
 } // namespace
 
@@ -51,28 +53,29 @@ mlir::LogicalResult UpdateFMI3InfoPass::processModelOp(ModelOp modelOp) {
   
   auto moduleOp = modelOp->getParentOfType<mlir::ModuleOp>();
   mlir::OpBuilder builder(moduleOp);
-  // Model Deps for unknown var
-  llvm::SmallVector<InitialOp> initials;
-
   mlir::SymbolTableCollection symbolTableCollection;
 
   ScheduleOp ic;
   // Lookup the IC model
   ic = symbolTableCollection.getSymbolTable(modelOp).lookup<ScheduleOp>("ic");
   if(ic){
-    // Map the variable name to the equationName, variableIndices, equationIndices
-    llvm::StringMap<llvm::SmallVector<std::pair<std::pair<mlir::StringRef, IndexSet>, IndexSet>>> startEqs;
     llvm::SmallVector<ScheduleBlockOp> scheduledBlocks;
     llvm::DenseMap<llvm::StringRef, llvm::SmallVector<IndexSet>> writtenVars;
+    llvm::SmallVector<mlir::fmi3::VariableInitialDepOp> initialDeps;
     // mlir::fmi3::InitialDependentComputationOp initialDepCompForAll;
+    
+    // collect all variable initial deps
+    moduleOp.walk([&](mlir::fmi3::VariableInitialDepOp initialDep){
+      initialDeps.push_back(initialDep);
+    });
     
     
     ic.walk([&](InitialOp initial){
       initial.walk([&](ScheduleBlockOp op){
         // Add all blocks with readVars not empty (have dependencies)
         if(!op.getReadVariables().empty()){
-          
           scheduledBlocks.push_back(op);
+          // collect all writtenVars and their indices
           for(auto var : op.getWrittenVariables()){
             writtenVars[var.name.getRootReference()].push_back(var.indices);
           }
@@ -80,70 +83,98 @@ mlir::LogicalResult UpdateFMI3InfoPass::processModelOp(ModelOp modelOp) {
       });
     });
 
-    // convert the variableUpdateOps to the relative EquationCallOp
+    builder.setInsertionPointToEnd(moduleOp.getBody());
+    // store all the eq and function name in fm3::UpdateICOp 
+    auto fmi3IC = builder.create<mlir::fmi3::UpdateICOp>(modelOp.getLoc());
+    mlir::OpBuilder::InsertionGuard guard(builder);
+    builder.createBlock(&fmi3IC.getBodyRegion());
+    int sBlockIndex {0};
     for(auto sBlockOp : scheduledBlocks){
       // llvm::errs() << "writtenVariables size = " << sBlockOp.getWrittenVariables().size() << "\n";
-      moduleOp.walk([&](mlir::fmi3::InitialDependentComputationOp initialDep){
         // if(initialDep.getValueReference() == 0){
         //   initialDepCompForAll = initialDep;
         // }
+        sBlockIndex++;
         bool found{false};
         sBlockOp.walk([&](mlir::Operation* op){
-          initialDep.walk([&](mlir::fmi3::VariableUpdateOp vrUpdateOp){
+          if(!mlir::isa<ScheduleBlockOp>(op)){
+            llvm::errs() << op->getName() << "\n";
             for(auto var : sBlockOp.getWrittenVariables()){
-              if(auto eqOp = mlir::dyn_cast<EquationCallOp>(op)){
-                if(vrUpdateOp.getVariableName() == var.name.getRootReference()){
-                  if(vrUpdateOp.getVariableIndices().contains(var.indices)) {
-                    builder.setInsertionPointToEnd(initialDep.getBody());
-                    IndexSet eqIndices = eqOp.getIndices();
-                    builder.create<mlir::fmi3::EquationCallOp>(modelOp.getLoc(), eqOp.getCallee(), eqIndices);
-                    if(var.indices == vrUpdateOp.getVariableIndices()){
-                      vrUpdateOp.erase();
-                    } else {
-                      vrUpdateOp.setVariableIndices(vrUpdateOp.getVariableIndices() - var.indices);
-                    }
-                    break;
-                  } else { // TODO : another possible case when vrUpdateOp have var indices containing only part of indices of the written var (not considered using array dep)
+              int varIntialDepsIndex {0};
+              for(auto varInitialDeps : initialDeps){
+                varIntialDepsIndex++;
+                llvm::errs() << "NOT EMPTY INITIAL CONDITIONS DEPS: scheduledBlock" << sBlockIndex << " VID " << varIntialDepsIndex << " \n";
+                if(auto eqOp = mlir::dyn_cast<EquationCallOp>(op)){
+                  if(varInitialDeps.getVarName() == var.name.getRootReference()){
+                    llvm::errs() << "FOUND MATCH VAR " << varInitialDeps.getVarName() << varInitialDeps.getVarIndices() << "\n";
+                    if(varInitialDeps.getVarIndices().contains(var.indices)) {
+                      
+                      llvm::errs() << "CREATING EQ CALL\n";
 
-                    IndexSet interestedIndices = vrUpdateOp.getVariableIndices().intersect(var.indices);
-                    
-                    llvm::errs() << "IN ELSE\n";
-                    // check if intersection not empty
-                    if(!interestedIndices.empty() || var.indices.empty()){
-                      builder.setInsertionPointToEnd(initialDep.getBody());
-
-                      IndexSet eqIndices = findEquationIndices(eqOp.getIndices(), var.indices, interestedIndices);
-
-                      builder.create<mlir::fmi3::EquationCallOp>(modelOp.getLoc(), eqOp.getCallee(), eqIndices);
-
-                      if(var.indices.contains(vrUpdateOp.getVariableIndices())){
-                        llvm::errs() << "var.indices " << var.indices << " CONTAINS vrUpdateOp.getVariableIndices() " << vrUpdateOp.getVariableIndices() <<"\n";
-                        vrUpdateOp.erase();
-                      }else {
-                        llvm::errs() << "var.indices " << var.indices << " NOT CONTAINS vrUpdateOp.getVariableIndices() " << vrUpdateOp.getVariableIndices() <<"\n";
-                        vrUpdateOp.setVariableIndices(vrUpdateOp.getVariableIndices() - interestedIndices);
+                      // builder.setInsertionPointToEnd(fmi3IC.getBody());
+                      // IndexSet eqIndices = eqOp.getIndices();
+                      // // create condition op and its blockRegion
+                      // auto cond = builder.create<mlir::fmi3::UpdateConditionOp>(modelOp.getLoc(), varInitialDeps.getDeps());
+                      // mlir::OpBuilder::InsertionGuard guard(builder);
+                      // builder.createBlock(&cond.getBodyRegion());
+                      // builder.setInsertionPointToEnd(cond.getBody());
+                      // builder.create<mlir::fmi3::EquationCallOp>(modelOp.getLoc(), eqOp.getCallee(), eqIndices);
+                      createEquationCallOp(builder, eqOp, eqOp.getIndices(), fmi3IC, modelOp, varInitialDeps);
+                      if(var.indices == varInitialDeps.getVarIndices()){
+                        varInitialDeps.erase();
+                      } else {
+                        varInitialDeps.setVarIndices(varInitialDeps.getVarIndices() - var.indices);
                       }
-                    }
-                    break;
-                  }
-                } 
-              
-              }else if(auto callOp = mlir::dyn_cast<CallOp>(op)){
-                if(vrUpdateOp.getVariableName() == var.name.getRootReference() && var.indices.contains(vrUpdateOp.getVariableIndices())){
-                  if(!found){
-                    builder.setInsertionPointToEnd(initialDep.getBody());
-                    builder.clone(*callOp);
-                    found = true;
+                      break;
+                    } else { // TODO : another possible case when vrUpdateOp have var indices containing only part of indices of the written var (not considered using array dep)
 
+                      IndexSet interestedIndices = varInitialDeps.getVarIndices().intersect(var.indices);
+                      
+                      llvm::errs() << "IN ELSE\n";
+                      // check if intersection not empty
+                      if(!interestedIndices.empty() || var.indices.empty()){
+                        builder.setInsertionPointToEnd(fmi3IC.getBody());
+
+                        IndexSet eqIndices = findEquationIndices(eqOp.getIndices(), var.indices, interestedIndices);
+
+                        createEquationCallOp(builder, eqOp, eqIndices, fmi3IC, modelOp, varInitialDeps);
+
+                        if(var.indices.contains(varInitialDeps.getVarIndices())){
+                          llvm::errs() << "var.indices " << var.indices << " CONTAINS varInitialDeps.getVarIndices() " << varInitialDeps.getVarIndices() <<"\n";
+                          varInitialDeps.erase();
+                        }else {
+                          llvm::errs() << "var.indices " << var.indices << " NOT CONTAINS varInitialDeps.getVarIndices() " << varInitialDeps.getVarIndices() <<"\n";
+                          varInitialDeps.setVarIndices(varInitialDeps.getVarIndices() - interestedIndices);
+                        }
+                        break;
+                      }
+                      
+                    }
+                  } 
+                
+                }else if(auto callOp = mlir::dyn_cast<CallOp>(op)){
+                  if(varInitialDeps.getVarName() == var.name.getRootReference() && var.indices.contains(varInitialDeps.getVarIndices())){
+                    if(!found){
+                      builder.setInsertionPointToEnd(fmi3IC.getBody());
+                      // create condition op and its blockRegion
+                      auto cond = builder.create<mlir::fmi3::UpdateConditionOp>(modelOp.getLoc(), varInitialDeps.getDeps());
+                      mlir::OpBuilder::InsertionGuard guard(builder);
+                      builder.createBlock(&cond.getBodyRegion());
+                      builder.setInsertionPointToEnd(cond.getBody());
+                      builder.clone(*callOp);
+                      found = true;
+
+                    }
+                    varInitialDeps.erase();
                   }
-                  vrUpdateOp.erase();
                 }
               }
             }
+          }
+          
+            
           });
-        }); 
         
-      });
     }
   }
   
@@ -171,6 +202,18 @@ IndexSet UpdateFMI3InfoPass::findEquationIndices(IndexSet allEqIndices, IndexSet
   }
   return eqIndices;
 }
+
+void UpdateFMI3InfoPass::createEquationCallOp(mlir::OpBuilder &builder, EquationCallOp eqOp, IndexSet eqIndices,
+  mlir::fmi3::UpdateICOp fmi3IC, ModelOp modelOp, mlir::fmi3::VariableInitialDepOp varInitialDeps){
+  builder.setInsertionPointToEnd(fmi3IC.getBody());
+  // create condition op and its blockRegion
+  auto cond = builder.create<mlir::fmi3::UpdateConditionOp>(modelOp.getLoc(), varInitialDeps.getDeps());
+  mlir::OpBuilder::InsertionGuard guard(builder);
+  builder.createBlock(&cond.getBodyRegion());
+  builder.setInsertionPointToEnd(cond.getBody());
+  builder.create<mlir::fmi3::EquationCallOp>(modelOp.getLoc(), eqOp.getCallee(), eqIndices);
+}
+
 
 namespace mlir::bmodelica {
 

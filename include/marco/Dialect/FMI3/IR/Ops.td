@@ -290,6 +290,73 @@ def FMI3_InitialDependentOp : FMI3_Op<"initial_dependents",
     let assemblyFormat = "$value_references attr-dict";
 }
 
+def FMI3_VariableInitialDepOp : FMI3_Op<"var_initial_deps",
+    [HasParent<"mlir::ModuleOp">]>
+{
+    let summary = [{
+        Operation holding the variable initial dependencies on variables with start values.
+    }];
+
+    let description = [{
+        The operation holds the list of the variable names which dependends on.
+    }];
+
+    let arguments = (ins 
+        StrAttr: $var_name,
+        IndexSetProperty: $var_indices,
+        I32ArrayAttr: $deps);
+
+    let assemblyFormat = "$var_name `indices` `=` custom<Indices>($var_indices) `deps` `=` $deps attr-dict";
+}
+
+def FMI3_UpdateICOp : FMI3_Op<"update_ic",
+    [HasParent<"mlir::ModuleOp">, SingleBlock,
+    NoTerminator]>
+{
+    let summary = [{
+        Operation holding the initial equations of the dependent variables.
+    }];
+
+    let description = [{
+        The operation holds the list of the initial equations of the dependent variables.
+    }];
+
+    let arguments = (ins);
+
+    let results = (outs);
+
+    let regions = (region
+        SizedRegion<1>:$bodyRegion
+    );
+
+    let assemblyFormat = "$bodyRegion attr-dict";
+}
+
+def FMI3_UpdateConditionOp : FMI3_Op<"update_condition",
+    [HasParent<"UpdateICOp">, SingleBlock,
+    NoTerminator]>
+{
+    let summary = [{
+        Operation holding the condition to call a ic equation/function and its call operation.
+    }];
+
+    let description = [{
+        The operation holds the list of the variable dependencies of the ic eq/func and its call operation.
+    }];
+
+    let arguments = (ins
+        I32ArrayAttr: $deps    
+    );
+
+    let results = (outs);
+
+    let regions = (region
+        SizedRegion<1>:$bodyRegion
+    );
+
+    let assemblyFormat = "$deps $bodyRegion attr-dict";
+}
+
 def FMI3_InitialDependentComputationOp : FMI3_Op<"initial_dependent_computation",
     [HasParent<"mlir::ModuleOp">, SingleBlock,
     NoTerminator]>
@@ -666,7 +733,7 @@ def FMI3_VariableUpdateOp : FMI3_Op<"variable_update",
 } 
 
 def FMI3_EquationCallOp : FMI3_Op<"equation_call",
-    [HasParent<"InitialDependentComputationOp">]>
+    [ParentOneOf<["InitialDependentComputationOp","UpdateConditionOp"]>]>
 {
     let summary = "Function call operation.";
 

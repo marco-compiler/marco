@@ -66,24 +66,25 @@ namespace {
   };
 
   class DependentDepsMap {
-    llvm::StringMap<llvm::DenseMap<IndexSet, DependencyMap>> DependentDeps;
+    llvm::StringMap<llvm::DenseMap<IndexSet, DependencyMap>> dependentDeps;
 
     public:
     void addDep(DepVar dependentVar, DepVar dependencyVar) {
-      // if(dependencyVar.indices.size() > 1){
-      //   for(auto index : dependencyVar.indices){
-      //     DependentDeps[dependentVar.varName][IndexSet(index)].insertDepVar(dependencyVar.varName, dependencyVar.indices);
-      //   }
-      // }else
-      {
-        DependentDeps[dependentVar.varName][dependentVar.indices].insertDepVar(dependencyVar.varName, dependencyVar.indices);
-      }
-      
+      dependentDeps[dependentVar.varName][dependentVar.indices].insertDepVar(dependencyVar.varName, dependencyVar.indices);
     }
+    void addDeps(DepVar dependentVar, DependencyMap deps){
+      if(dependentDeps.contains(dependentVar.varName) && dependentDeps.lookup(dependentVar.varName).contains(dependentVar.indices)){
+        dependentDeps[dependentVar.varName][dependentVar.indices].insertDepVars(deps.lookupDepVars(dependentVar.varName, false));
+      }else{
+        dependentDeps[dependentVar.varName][dependentVar.indices] = deps;
+      }
+    }
+    
     DependencyMap lookupDeps(DepVar dependentVar) {
       DependencyMap dependencyMap;
-      for(auto &[indices, depMap] : DependentDeps.lookup(dependentVar.varName)){
-        if(!indices.intersect(dependentVar.indices).empty()){
+      for(auto &[indices, depMap] : dependentDeps.lookup(dependentVar.varName)){
+        // indices empty or contained in an indexSet
+        if(indices == dependentVar.indices || !indices.intersect(dependentVar.indices).empty()){
           dependencyMap.insertDepVars(depMap.lookupDepVars(dependentVar.varName, false));
         }
       }
@@ -91,52 +92,93 @@ namespace {
     }
 
     llvm::StringMap<llvm::DenseMap<IndexSet, DependencyMap>> &getMap() {
-      return DependentDeps;
+      return dependentDeps;
     }
-    // TODO: should optimized
-    void findAllDependencies() {
-      llvm::StringMap<IndexSet> closure;
-      for(auto &[k, v] : DependentDeps){
-        for(auto &[varIndices, depMap]: v){
-          llvm::SmallVector<DepVar> queue;
-          for(auto varName : depMap.allDepVars()){
-            for(auto index : depMap.lookupDepVarIndices(varName)){
-              queue.push_back(DepVar{varName, IndexSet(index)});
-            }
-          }
-          while(!queue.empty()){
-            DepVar current = queue.back();
 
-            queue.pop_back();
-            // TODO: should optimized no check for each index of the variable
-            for(auto currentIndex : current.indices){
-              auto currentDepMap = lookupDeps(DepVar{current.varName, IndexSet(currentIndex)});
-              for(auto subDep : currentDepMap.allDepVars()){
-                auto subDepIndices = currentDepMap.lookupDepVarIndices(subDep);
-                // check if contains the subdep
-                if(!depMap.hasDepVar(subDep) || !depMap.lookupDepVarIndices(subDep).contains(subDepIndices)){
-                  depMap.insertDepVar(subDep, IndexSet(subDepIndices));
-                  // check if the current node was already totally visited -> no more visit of its subDeps
-                  if(!closure.contains(current.varName) || !closure.lookup(current.varName).contains(currentIndex)){
-                    queue.push_back(DepVar{subDep, IndexSet(subDepIndices)});
-                  }
-                }
-              }
-            }
-          }
-          
-          // add the interested var
-          closure[k] += varIndices;
+    llvm::SmallVector<std::string> findInitialDeps(llvm::SmallSetVector<llvm::StringRef, 1> &initialExactVars, DepVar var, llvm::SmallVector<DepVar> &queue){
+      for(auto visiting : queue){
+        if(var.varName == visiting.varName && var.indices == visiting.indices){
+          // variable already in the queue
+          return {};
         }
-        
       }
-        
+      // add variable in queue
+      queue.push_back(var);
+      llvm::SmallSetVector<llvm::StringRef, 1> deps;
+      // TODO : NEED TO BE CHECKED lookup(var.indices) lookup indices containing var.indices
+      auto depMap = lookupDeps(DepVar{var.varName, var.indices});
+      // DEBUG PRINT
+      llvm::errs() << "VISITING variable " << var.varName << " " << var.indices << " \n";
+      for(auto depName : depMap.allDepVars()){
+        // DEBUG PRINT
+        llvm::errs() << "FOUND variable " << depName << " \n";
+        if(initialExactVars.contains(depName)){
+          // DEBUG PRINT
+          llvm::errs() << depName << " has INITIAL EXACT \n";
+          deps.insert(depName);
+          if(deps.size() == initialExactVars.size()){
+            break;
+          }
+        }else{
+          // if not added find subdependencies
+
+          // DEBUG PRINT
+          llvm::errs() << depName << " is CALCULATED \n";
+          deps.insert_range(findInitialDeps(initialExactVars, DepVar{depName, depMap.lookupDepVarIndices(depName)}, queue));
+          if(deps.size() == initialExactVars.size()){
+            break;
+          }
+        }
+      }
+      llvm::SmallVector<std::string> result;
+      for(auto dep : deps){
+        result.push_back(dep.str());
+      }
+      return result;
+    }
+
+    // TODO: should optimized
+    llvm::StringMap<llvm::DenseMap<IndexSet, llvm::SmallVector<std::string>>> findAllInitialDependencies(llvm::SmallSetVector<llvm::StringRef, 1> &initialExactVars) {
+      llvm::StringMap<llvm::DenseMap<IndexSet, llvm::SmallVector<std::string>>> initialDepMap;
+      for(auto &[k, v] : dependentDeps){
+        for(auto &[varIndices, depMap]: v){
+          // DEBUG PRINT
+          llvm::errs() << "Stat findDep for variable " << k << " " << varIndices << " \n";
+          llvm::SmallVector<DepVar> queue;
+          for(auto dep : findInitialDeps(initialExactVars, DepVar{k, varIndices}, queue)){
+            // DEBUG PRINT
+            llvm::errs() << "Found " << dep << " \n";
+            initialDepMap[k][varIndices].push_back(dep);
+            
+          }
+          // DEBUG PRINT
+          llvm::errs() << "variable " << k << " " << varIndices << " has deps: ";
+          for(auto dep: initialDepMap.lookup(k).lookup(varIndices)){
+            llvm::errs() << dep << " ";
+          }
+          llvm::errs() << "\n";
+        }
+      }
+
+      // DEBUG PRINT
+      llvm::errs() << "PRINT DEPS AFTER FIND (in Find function)\n";
+      for(auto &[k, v] : initialDepMap){
+        llvm::errs() << "VAR " << k << " has dependents: \n";
+        for(auto &[indices, deps] : v){
+          llvm:: errs() << "indices: " << indices << "\n";
+          for(auto dep : deps){
+            llvm::errs() << dep << " ";
+          }
+          llvm::errs() << "\n";
+        }
+      }
+      return initialDepMap;
     }
 
     llvm::StringMap<DependencyMap> mergedIndicesMap() {
       llvm::StringMap<DependencyMap> mergedMap;
 
-      for(auto &[k, v] : DependentDeps){
+      for(auto &[k, v] : dependentDeps){
         for(auto &[varIndices, depMap]: v){
           // not add the dep if self-dep
           mergedMap[k].insertDepVars(depMap.lookupDepVars(k, true));
@@ -172,7 +214,7 @@ public:
 private:
   static std::string getTime();
   std::string generateInstantiationToken(llvm::StringRef modelName);
-  mlir::fmi3::VariableOp createVariableOp(mlir::OpBuilder &builder, mlir::ModuleOp moduleOp, VariableOp var, int index, StartOp start, bool isState, llvm::SmallVector<int32_t> &unknowns);
+  mlir::fmi3::VariableOp createVariableOp(mlir::OpBuilder &builder, mlir::ModuleOp moduleOp, VariableOp var, int index, StartOp start, bool isState, llvm::SmallVector<int32_t> &unknowns, llvm::SmallSetVector<llvm::StringRef, 1> &hasStartValue);
   // void createVariableSetterOp(mlir::OpBuilder &builder, mlir::Location loc, VariableOp varOp, mlir::fmi3::VariableOp var);
   // void createVariableGetterOp(mlir::OpBuilder &builder, mlir::Location loc, VariableOp varOp, mlir::fmi3::VariableOp var);
   // void createVariableGetOp(mlir::OpBuilder &builder, mlir::Location loc, VariableOp varOp, mlir::fmi3::VariableOp var);
@@ -181,9 +223,9 @@ private:
   mlir::fmi3::Variability getVariability(VariableOp var);
   llvm::SmallVector<int64_t> getDimensions(VariableOp var);
   mlir::Attribute getStartValuesAttr(mlir::OpBuilder &builder, const mlir::TypedAttr &valueAttr);
-  llvm::SmallVector<int32_t> getInitialDependencies(int32_t var, const llvm::DenseMap<int32_t, llvm::SmallSetVector<int32_t,1>> &initialDependencies, const llvm::DenseMap<int32_t, mlir::fmi3::VariableOp> &varOps, llvm::SmallSetVector<int32_t, 1> *workingDep);
+  llvm::SmallVector<int32_t> getInitialDependencies(llvm::StringRef varName, llvm::StringMap<llvm::DenseMap<IndexSet, llvm::SmallVector<std::string>>> &initialDepMap, llvm::StringMap<int32_t> &variables);
   llvm::SmallVector<int32_t> getDynamicDependencies(int32_t var, const llvm::DenseMap<int32_t, llvm::SmallSetVector<int32_t,1>> &dynamicDependencies, const llvm::DenseMap<int32_t, mlir::fmi3::VariableOp> &varOps, llvm::SmallSetVector<int32_t, 1> *workingDep);
-  mlir::LogicalResult createDependentDepMap(ModelOp modelOp, llvm::SmallVector<EquationInstanceOp> &initialEqs, DependentDepsMap &initialDependentDeps);
+  mlir::LogicalResult createDependencyMap(ModelOp modelOp, llvm::SmallVector<EquationInstanceOp> &initialEqs, llvm::StringMap<llvm::DenseMap<IndexSet, llvm::SmallVector<std::string>>> &initialDepMap, llvm::SmallSetVector<llvm::StringRef, 1> &hasStartValue);
 
   std::optional<std::reference_wrapper<VariableAccessAnalysis>>getVariableAccessAnalysis(EquationTemplateOp equationTemplate, mlir::SymbolTableCollection &symbolTableCollection);
 };
@@ -288,7 +330,7 @@ mlir::LogicalResult InsertFMI3InfoPass::processModelOp(ModelOp modelOp) {
 
                                     
   // Model Variables and Start value
-
+  llvm::SmallSetVector<llvm::StringRef, 1> hasStartValue;
   llvm::SmallVector<int32_t> outputs;
   llvm::SmallVector<int32_t> dynamics;
   llvm::StringMap<int32_t> variables;
@@ -343,7 +385,7 @@ mlir::LogicalResult InsertFMI3InfoPass::processModelOp(ModelOp modelOp) {
       }
     }
     auto start = starts.lookup(variable.getSymName());
-    varOps[i] = createVariableOp(builder, moduleOp, variable, i, start, isState, unknowns);
+    varOps[i] = createVariableOp(builder, moduleOp, variable, i, start, isState, unknowns, hasStartValue);
     
     // compute the size of the variable
     int64_t size = 1;
@@ -369,6 +411,12 @@ mlir::LogicalResult InsertFMI3InfoPass::processModelOp(ModelOp modelOp) {
     // createVariableSetterOp(builder, variable.getLoc(), variable, varOps[i]);
     ++i;      
   }
+
+  llvm::errs() << "Variable with start value are: ";
+  for(auto x : hasStartValue){
+    llvm::errs() << x << " ";
+  }
+  llvm::errs() << "\n";
 
   // Model Variable Sizes
   builder.setInsertionPointToEnd(moduleOp.getBody());
@@ -441,66 +489,49 @@ mlir::LogicalResult InsertFMI3InfoPass::processModelOp(ModelOp modelOp) {
 
   // Model Initial Dep
   
-  // llvm::errs()<< "INITIAL DEP\n";
-  for(auto unknown : unknowns){
-    llvm::SmallSetVector<int32_t, 1> solvingDep;
-    builder.setInsertionPointToEnd(moduleOp.getBody());
-    // llvm::errs()<< "FIND DEP FOR " << unknown << "\n";
-    solvingDep.insert(unknown);
-    builder.create<mlir::fmi3::InitialDepOp>(modelOp.getLoc(), unknown, builder.getI32ArrayAttr(
-      getInitialDependencies(unknown, initialDependencies, varOps, &solvingDep)));
-  }
-
   // Create the initial Dependents Depependencies map
-  DependentDepsMap initialDependents;
-  if(mlir::failed(createDependentDepMap(modelOp, initialEqs, initialDependents))){
+  llvm::StringMap<llvm::DenseMap<IndexSet, llvm::SmallVector<std::string>>> initialDepMap;
+  if(mlir::failed(createDependencyMap(modelOp, initialEqs, initialDepMap, hasStartValue))){
     return mlir::failure();
   }
-  // Get the merged map for creating updateVarOps
-  llvm::StringMap<DependencyMap> mergedMap = initialDependents.mergedIndicesMap();
-  
+
+  // llvm::errs()<< "INITIAL DEP\n";
+  for(auto unknown : unknowns){
+    builder.setInsertionPointToEnd(moduleOp.getBody());
+    // llvm::errs()<< "FIND DEP FOR " << unknown << "\n";
+    builder.create<mlir::fmi3::InitialDepOp>(modelOp.getLoc(), unknown, builder.getI32ArrayAttr(
+      getInitialDependencies(varOps.lookup(unknown).getName(), initialDepMap, variables)));
+  }
 
   // Create InitialDependentComputationOp for each vr with dependent, call the initial eq of dependents
   llvm::SmallVector<int32_t> vrs;
 
   // // Create an initialDependentComputationOp to store all the initial condition function with dep
-  DependencyMap allDeps;
-  for(auto &[k, v] : mergedMap){
+  for(auto &[k, v] : initialDepMap){
     vrs.push_back(variables[k]);
-    allDeps.insertDepVars(v.lookupDepVars(k, true));
   }
-  vrs.push_back(0);
-  builder.setInsertionPointToEnd(moduleOp.getBody());
-  auto eqOp = builder.create<mlir::fmi3::InitialDependentComputationOp>(
-      modelOp.getLoc(), 0);
-  mlir::OpBuilder::InsertionGuard guard(builder);
-  builder.createBlock(&eqOp.getBodyRegion());
-  for(auto dep : allDeps.lookupDepVars("", false)){
-    builder.create<mlir::fmi3::VariableUpdateOp>(modelOp.getLoc(), dep.varName, dep.indices);
-  }
-
   // sort the value references
   llvm::sort(vrs);
 
-  for(auto vr : llvm::drop_begin(vrs)){
-    auto varName = varOps.lookup(vr).getName();
-    // dependents.push_back(builder.getI32ArrayAttr(initialDependent.lookup(k).takeVector()));
-    builder.setInsertionPointToEnd(moduleOp.getBody());
-    auto eqOp = builder.create<mlir::fmi3::InitialDependentComputationOp>(
-      modelOp.getLoc(), vr);
-    mlir::OpBuilder::InsertionGuard guard(builder);
-    builder.createBlock(&eqOp.getBodyRegion());
-    for(auto dep : mergedMap.lookup(varName).lookupDepVars(varName, true)){
-      // use variable name and indices -> updated then in UpdateFMI3Info to equation name and indices
-      builder.create<mlir::fmi3::VariableUpdateOp>(modelOp.getLoc(), dep.varName, dep.indices);
+  
+
+  for(auto &[varName, v] : initialDepMap){
+    for(auto &[varIndices, deps] : v){
+      llvm::SmallVector<int32_t> depVrs;
+      for (llvm::StringRef dep : deps) {
+          depVrs.push_back(variables.lookup(dep));
+      }
+      builder.setInsertionPointToEnd(moduleOp.getBody());
+      builder.create<mlir::fmi3::VariableInitialDepOp>(modelOp.getLoc(), varName, varIndices, builder.getI32ArrayAttr(depVrs));
+
     }
   }
 
   
   
   // Create InitialDependentOp: list of vrs which have dependent vrs
-  builder.setInsertionPointToEnd(moduleOp.getBody());
-  builder.create<mlir::fmi3::InitialDependentOp>(modelOp.getLoc(), builder.getI32ArrayAttr(vrs));//, builder.getArrayAttr(dependents));
+  // builder.setInsertionPointToEnd(moduleOp.getBody());
+  // builder.create<mlir::fmi3::InitialDependentOp>(modelOp.getLoc(), builder.getI32ArrayAttr(vrs));//, builder.getArrayAttr(dependents));
 
   // Collect Dynamic Deps
   for(auto dynamicEq : dynamicEqs) {
@@ -554,7 +585,7 @@ std::string InsertFMI3InfoPass::generateInstantiationToken(llvm::StringRef model
     return result;
   }
 
-mlir::fmi3::VariableOp InsertFMI3InfoPass::createVariableOp(mlir::OpBuilder &builder, mlir::ModuleOp moduleOp, VariableOp var, int index, StartOp start, bool isState, llvm::SmallVector<int32_t> &unknowns){
+mlir::fmi3::VariableOp InsertFMI3InfoPass::createVariableOp(mlir::OpBuilder &builder, mlir::ModuleOp moduleOp, VariableOp var, int index, StartOp start, bool isState, llvm::SmallVector<int32_t> &unknowns, llvm::SmallSetVector<llvm::StringRef, 1> &hasStartValue){
   builder.setInsertionPointToEnd(moduleOp.getBody());
   auto varOp = builder.create<mlir::fmi3::VariableOp>(var.getLoc(),
     var.getSymName(), getType(builder, var), builder.getI64ArrayAttr(getDimensions(var)),
@@ -573,6 +604,8 @@ mlir::fmi3::VariableOp InsertFMI3InfoPass::createVariableOp(mlir::OpBuilder &bui
       builder.create<mlir::fmi3::StartOp>(var.getLoc(),
         index, getType(builder, var), 
         getStartValuesAttr(builder, c.getValue()));
+        // add var name in hasStartValue
+        hasStartValue.insert(var.getSymName());
       return varOp;
     }else if(var.isParameter()){
       // change parameter to calculatedParameter (if no ConstantOp)
@@ -755,32 +788,11 @@ mlir::Attribute InsertFMI3InfoPass::getStartValuesAttr(mlir::OpBuilder &builder,
     });
 }
 
-llvm::SmallVector<int32_t> InsertFMI3InfoPass::getInitialDependencies(int32_t var, const llvm::DenseMap<int32_t, llvm::SmallSetVector<int32_t,1>> &initialDependencies, const llvm::DenseMap<int32_t, mlir::fmi3::VariableOp> &varOps, llvm::SmallSetVector<int32_t, 1> *workingDep){
+llvm::SmallVector<int32_t> InsertFMI3InfoPass::getInitialDependencies(llvm::StringRef varName, llvm::StringMap<llvm::DenseMap<IndexSet, llvm::SmallVector<std::string>>> &initialDepMap, llvm::StringMap<int32_t> &variables){
   llvm::SmallSetVector<int32_t, 1> dependencies;
-  auto deps = initialDependencies.lookup(var);
-  if(!deps.empty()){
+  for(auto &[indices, deps] : initialDepMap.lookup(varName)){
     for(auto dep : deps){
-      // llvm::errs() << "IN DEPS LOOP: " << var << "HAS DEPENDENCIES\n";
-      auto depVar = varOps.lookup(dep);
-      
-      if(initialDependencies.lookup(dep).empty() || (depVar.getVariability() == mlir::fmi3::Variability::Constant)){
-       //|| (depVar.getCausality() == mlir::fmi3::Causality::Local)){ // no CalculatedParameters with cycle dep (now as Local)
-        // llvm::errs() << "IN DEPS LOOP: " << dep << "IS A DEPENDENCY\n";
-        // do not add variable without exact initial value
-        if(depVar.getIsExactInitial()) {
-          dependencies.insert(dep);
-        }
-      }else{
-        // llvm::errs() << "IN DEPS LOOP: " << dep << "IS A DEPENDENCY WITH PARENT DEPENDENCIES\n";
-        if(workingDep->insert(dep)){ // if the dep is never solved before
-          
-          if(depVar.getCausality() != mlir::fmi3::Causality::CalculatedParameter){
-            auto parentDep = getInitialDependencies(dep, initialDependencies, varOps, workingDep);
-            // do not solve calculatedParameter's dependencies (for XML)
-            dependencies.insert(parentDep.begin(), parentDep.end());
-          }
-        }
-      }
+      dependencies.insert(variables.lookup(dep));
     }
   }
   return dependencies.takeVector();
@@ -811,77 +823,10 @@ llvm::SmallVector<int32_t> InsertFMI3InfoPass::getDynamicDependencies(int32_t va
   return dependencies.takeVector();
 }
 
-mlir::LogicalResult InsertFMI3InfoPass::createDependentDepMap(ModelOp modelOp, llvm::SmallVector<EquationInstanceOp> &initialEqs, DependentDepsMap &initialDependentDeps){
-  
+mlir::LogicalResult InsertFMI3InfoPass::createDependencyMap(ModelOp modelOp, llvm::SmallVector<EquationInstanceOp> &initialEqs, llvm::StringMap<llvm::DenseMap<IndexSet, llvm::SmallVector<std::string>>> &initialDepMap, llvm::SmallSetVector<llvm::StringRef, 1> &hasStartValue){
 
-  // // VARIABLE DEPENDENCIES NO SPECIFIC INDICES (original)
-
-  // using DependencyGraph = marco::modeling::ArrayVariablesDependencyGraph<
-  //   VariableBridge *, EquationBridge *,
-  //   marco::modeling::dependency::SingleEntryDigraph<
-  //       marco::modeling::internal::dependency::ArrayVariable<
-  //           VariableBridge *>>>;
-
-  // using DependencyGraphBase = typename DependencyGraph::Base;
-
-  // // Create the dependency graph.
-  // auto baseGraph = std::make_shared<DependencyGraphBase>();
-  // DependencyGraph graph(&getContext(), baseGraph);
-
-  // auto storage = bridge::Storage::create();
-  // llvm::SmallVector<VariableBridge *> variablePtrs;
-
-  // llvm::DenseMap<mlir::SymbolRefAttr, DependencyGraph::VariableDescriptor>
-  //     variableDescriptors;
-
-  // llvm::SmallVector<EquationBridge *> equationPtrs;
-
-  // mlir::SymbolTableCollection symbolTableCollection;
-
-  // for (VariableOp variableOp : modelOp.getVariables()) {
-  //   auto &bridge = storage->addVariable(variableOp);
-  //   variablePtrs.push_back(&bridge);
-  // }
-
-  // for (EquationInstanceOp equation : initialEqs) {
-  //   auto &bridge =
-  //       storage->addEquation(static_cast<int64_t>(equationPtrs.size()),
-  //                            equation, symbolTableCollection);
-
-  //   if (auto variableAccessAnalysis = getVariableAccessAnalysis(
-  //           equation.getTemplate(), symbolTableCollection)) {
-  //     bridge.setAccessAnalysis(*variableAccessAnalysis);
-  //   }
-
-  //   equationPtrs.push_back(&bridge);
-  // }
-
-  // for (VariableBridge *variable : variablePtrs) {
-  //   variableDescriptors[variable->getName()] = graph.addVariable(variable);
-  // }
-
-  // graph.addEquations(equationPtrs);
-  
-  // {
-  //   llvm::errs() << "EDEGS:\n";
-  //   for(auto edgeDesc : baseGraph->getEdges()){
-  //     const auto &to = (*baseGraph)[edgeDesc.to];
-  //     const auto &from = (*baseGraph)[edgeDesc.from];
-  //     llvm::errs() << "From:" << from.getProperty()->getName() << " to " << to.getProperty()->getName() << "\n";
-  //   }
-  //   llvm::errs() << "OUTGOING EDEGS:\n";
-  //   for(auto vertex : llvm::make_range(baseGraph->verticesBegin(), baseGraph->verticesEnd())){
-  //     llvm::errs() << " from " << (*baseGraph)[vertex].getProperty()->getName()  << ":\n";
-  //     for(auto edgeDesc : llvm::make_range(baseGraph->outgoingEdgesBegin(vertex), baseGraph->outgoingEdgesEnd(vertex))){
-  //       const auto &to = (*baseGraph)[edgeDesc.to];
-  //       const auto &from = (*baseGraph)[edgeDesc.from];
-  //       llvm::errs() << "From:" << from.getProperty()->getName() << " to " << to.getProperty()->getName() << "\n";
-  //     }
-  //   }
-  // }
-
-  // TRY USING DEPENDENCY GRAPH 
-
+  DependentDepsMap initialDependentDeps;
+  // USING DEPENDENCY GRAPH 
   auto storage = bridge::Storage::create();
   llvm::SmallVector<EquationBridge *> equationPtrs;
   mlir::SymbolTableCollection symbolTableCollection;
@@ -918,7 +863,7 @@ mlir::LogicalResult InsertFMI3InfoPass::createDependentDepMap(ModelOp modelOp, l
         const auto &equation = dependencyGraph[*sccElement];
         const IndexSet &indices = sccElement.getIndices();
 
-        // llvm::errs() << "EQ. " << equation->getId() << ":\n";
+        llvm::errs() << "EQ. " << equation->getId() << ":\n";
 
         llvm::SmallVector<VariableAccess> accesses;
         llvm::SmallVector<VariableAccess> writeAccesses;
@@ -941,19 +886,6 @@ mlir::LogicalResult InsertFMI3InfoPass::createDependentDepMap(ModelOp modelOp, l
 
         for(auto access : writeAccesses){
           auto writeIndices = equation->getOp().getMatch().indices;
-          // llvm::errs() << access.getVariable().getRootReference() << " matched " << equation->getOp().getMatch().name <<  " indices: " << writeIndices << "\n";
-          // TRIED writeIndices one by one -> the same array dep
-          // for(auto index : writeIndices){
-          //   llvm::errs() << "writeIndex: " << index << "\n";
-          //   IndexSet writeIndex(index);
-          //   for(auto readAccess : readAccesses) {
-          //     auto eqIndices = access.getAccessFunction().inverseMap(writeIndex, equation->getIndices());
-          //     auto readIndices = readAccess.getAccessFunction().map(eqIndices);
-          //     llvm::errs() << readAccess.getVariable() << " indices: " << readIndices << "\n";
-          //     initialDependentDeps[readAccess.getVariable().getRootReference()][readIndices].insertDepVar(access.getVariable().getRootReference(), writeIndex);
-          //   }
-
-          // }
 
           // use directly the entire indexSet
           for(auto readAccess : readAccesses) {
@@ -965,8 +897,8 @@ mlir::LogicalResult InsertFMI3InfoPass::createDependentDepMap(ModelOp modelOp, l
             {
               readIndices = readAccess.getAccessFunction().map(indices);
             }
-            // llvm::errs() << readAccess.getVariable() << " indices: " << readIndices << "\n";
-            initialDependentDeps.addDep(DepVar{readAccess.getVariable().getRootReference(), readIndices}, DepVar{access.getVariable().getRootReference(), writeIndices});
+            llvm::errs() << readAccess.getVariable() << " indices: " << readIndices << "\n";
+            initialDependentDeps.addDep(DepVar{access.getVariable().getRootReference(), writeIndices}, DepVar{readAccess.getVariable().getRootReference(), readIndices});
             
           }
         }
@@ -974,32 +906,48 @@ mlir::LogicalResult InsertFMI3InfoPass::createDependentDepMap(ModelOp modelOp, l
       }
     }
   
-    // llvm::errs() << "PRINT DEPS BEFORE TRANSITIVE CLOSURE\n";
-    // for(auto &[k, v] : initialDependentDeps.getMap()){
-    //   llvm::errs() << "VAR " << k << ": \n";
-    //   for(auto &[varIndices, depMap] : v){
-    //     llvm::errs() << " INDICES " << varIndices << " has dependents: \n";
-    //     for(auto dep : depMap.allDepVars()){
-    //       auto depedentIndices = depMap.lookupDepVarIndices(dep);
-    //       llvm:: errs() << "  " << dep << " " << depedentIndices << "\n";
-    //     }
-    //   }
-    // }
+    llvm::errs() << "PRINT DEPS BEFORE TRANSITIVE CLOSURE\n";
+    for(auto &[k, v] : initialDependentDeps.getMap()){
+      llvm::errs() << "VAR " << k << ": \n";
+      for(auto &[varIndices, depMap] : v){
+        llvm::errs() << " INDICES " << varIndices << " has dependencies: \n";
+        for(auto dep : depMap.allDepVars()){
+          auto depedentIndices = depMap.lookupDepVarIndices(dep);
+          llvm:: errs() << "  " << dep << " " << depedentIndices << "\n";
+        }
+      }
+    }
     
     // transitive closure
-    initialDependentDeps.findAllDependencies();
+    initialDepMap = initialDependentDeps.findAllInitialDependencies(hasStartValue);
 
-    // llvm::errs() << "PRINT DEPS AFTER TRANSITIVE CLOSURE\n";
-    // for(auto &[k, v] : initialDependentDeps.getMap()){
-    //   llvm::errs() << "VAR " << k << ": \n";
-    //   for(auto &[varIndices, depMap] : v){
-    //     llvm::errs() << " INDICES " << varIndices << " has dependents: \n";
-    //     for(auto dep : depMap.allDepVars()){
-    //       auto depedentIndices = depMap.lookupDepVarIndices(dep);
-    //       llvm:: errs() << "  " << dep << " " << depedentIndices << "\n";
-    //     }
-    //   }
-    // }
+    // DEBUG PRINT
+    llvm::errs() << "PRINT DEPS AFTER FIND (out find func)\n";
+    for(auto &[k, v] : initialDepMap){
+      llvm::errs() << "VAR " << k << " has dependents: \n";
+      for(auto &[indices, deps] : v){
+        llvm:: errs() << "indices: " << indices << "\n";
+        for(auto dep : deps){
+          llvm::errs() << dep << " ";
+        }
+        llvm::errs() << "\n";
+      }
+    }
+
+    llvm::errs() << "PRINT DEPS AFTER TRANSITIVE CLOSURE\n";
+    for(auto &[k, v] : initialDepMap){
+      llvm::errs() << "VAR " << k << ": \n";
+      for(auto &[varIndices, deps] : v){
+        llvm::errs() << " INDICES " << varIndices << " has dependencies: \n";
+        for(auto dep : deps){
+          llvm:: errs() << "  " << dep << "\n";
+        }
+        // for(auto dep : depMap.allDepVars()){
+        //   auto depedentIndices = depMap.lookupDepVarIndices(dep);
+        //   llvm:: errs() << "  " << dep << " " << depedentIndices << "\n";
+        // }
+      }
+    }
   }
   return mlir::success();
 }
