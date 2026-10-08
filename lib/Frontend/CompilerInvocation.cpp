@@ -505,13 +505,18 @@ static void parseFrontendArgs(marco::frontend::FrontendOptions &options,
   if (const llvm::opt::Arg *arg = args.getLastArg(options::OPT_fmi_version)) {
     llvm::StringRef value = arg->getValue();
     value.getAsInteger(0, options.fmiVersion);
-    llvm::outs() << "fmi-version = " << options.fmiVersion << "\n";
+    // llvm::outs() << "fmi-version = " << options.fmiVersion << "\n";
   }
   
   if (const llvm::opt::Arg *arg = args.getLastArg(options::OPT_fmu_xml_path)) {
     llvm::StringRef value = arg->getValue();
-    options.fmuXmlPath = value.str();
-    llvm::outs() << "fmu-xml-path = " << options.fmuXmlPath << "\nfmu-option = " << options.fmu << "\n";   
+    std::string path;
+    if(const llvm::opt::Arg *arg = args.getLastArg(options::OPT_model)){
+      llvm::StringRef modelName = arg->getValue();
+      path = modelName.str();
+    }
+    options.fmuXmlPath = path + "/" + value.str();
+    // llvm::outs() << "fmu-xml-path = " << options.fmuXmlPath << "\nfmu-option = " << options.fmu << "\n";   
   }
 
 }

@@ -72,13 +72,6 @@ namespace {
     void addDep(DepVar dependentVar, DepVar dependencyVar) {
       dependentDeps[dependentVar.varName][dependentVar.indices].insertDepVar(dependencyVar.varName, dependencyVar.indices);
     }
-    void addDeps(DepVar dependentVar, DependencyMap deps){
-      if(dependentDeps.contains(dependentVar.varName) && dependentDeps.lookup(dependentVar.varName).contains(dependentVar.indices)){
-        dependentDeps[dependentVar.varName][dependentVar.indices].insertDepVars(deps.lookupDepVars(dependentVar.varName, false));
-      }else{
-        dependentDeps[dependentVar.varName][dependentVar.indices] = deps;
-      }
-    }
     
     DependencyMap lookupDeps(DepVar dependentVar) {
       DependencyMap dependencyMap;
@@ -95,7 +88,7 @@ namespace {
       return dependentDeps;
     }
 
-    llvm::SmallVector<std::string> findInitialDeps(llvm::SmallSetVector<llvm::StringRef, 1> &initialExactVars, DepVar var, llvm::SmallVector<DepVar> &queue){
+    std::set<std::string> findInitialDeps(llvm::SmallSetVector<llvm::StringRef, 1> &initialExactVars, DepVar var, llvm::SmallVector<DepVar> &queue){
       for(auto visiting : queue){
         if(var.varName == visiting.varName && var.indices == visiting.indices){
           // variable already in the queue
@@ -104,7 +97,7 @@ namespace {
       }
       // add variable in queue
       queue.push_back(var);
-      llvm::SmallSetVector<llvm::StringRef, 1> deps;
+      std::set<std::string> result;
       // TODO : NEED TO BE CHECKED lookup(var.indices) lookup indices containing var.indices
       auto depMap = lookupDeps(DepVar{var.varName, var.indices});
       // DEBUG PRINT
@@ -115,8 +108,8 @@ namespace {
         if(initialExactVars.contains(depName)){
           // DEBUG PRINT
           llvm::errs() << depName << " has INITIAL EXACT \n";
-          deps.insert(depName);
-          if(deps.size() == initialExactVars.size()){
+          result.insert(depName.str());
+          if(result.size() == initialExactVars.size()){
             break;
           }
         }else{
@@ -124,16 +117,15 @@ namespace {
 
           // DEBUG PRINT
           llvm::errs() << depName << " is CALCULATED \n";
-          deps.insert_range(findInitialDeps(initialExactVars, DepVar{depName, depMap.lookupDepVarIndices(depName)}, queue));
+          auto deps = findInitialDeps(initialExactVars, DepVar{depName, depMap.lookupDepVarIndices(depName)}, queue);
+          result.insert(deps.begin(), deps.end());
           if(deps.size() == initialExactVars.size()){
             break;
           }
         }
       }
-      llvm::SmallVector<std::string> result;
-      for(auto dep : deps){
-        result.push_back(dep.str());
-      }
+      
+      
       return result;
     }
 
@@ -175,27 +167,6 @@ namespace {
       return initialDepMap;
     }
 
-    llvm::StringMap<DependencyMap> mergedIndicesMap() {
-      llvm::StringMap<DependencyMap> mergedMap;
-
-      for(auto &[k, v] : dependentDeps){
-        for(auto &[varIndices, depMap]: v){
-          // not add the dep if self-dep
-          mergedMap[k].insertDepVars(depMap.lookupDepVars(k, true));
-        }
-      }
-
-      // llvm::errs() << "PRINT DEPS AFTER MERGE INDICES\n";
-      // for(auto &[k, v] : mergedMap){
-      //   llvm::errs() << "VAR " << k << " has dependents: \n";
-      //   for(auto dep : v.allDepVars()){
-      //     auto depedentIndices = v.lookupDepVarIndices(dep);
-      //     llvm:: errs() << "  " << dep << " " << depedentIndices << "\n";
-      //   }
-      // }
-      return mergedMap;
-    }
-    
   };
 
   }
@@ -604,8 +575,10 @@ mlir::fmi3::VariableOp InsertFMI3InfoPass::createVariableOp(mlir::OpBuilder &bui
       builder.create<mlir::fmi3::StartOp>(var.getLoc(),
         index, getType(builder, var), 
         getStartValuesAttr(builder, c.getValue()));
-        // add var name in hasStartValue
+        // add var name in hasStartValue if variable 
+      if(getVariability(var) != mlir::fmi3::Variability::Constant){
         hasStartValue.insert(var.getSymName());
+      }
       return varOp;
     }else if(var.isParameter()){
       // change parameter to calculatedParameter (if no ConstantOp)
@@ -931,21 +904,6 @@ mlir::LogicalResult InsertFMI3InfoPass::createDependencyMap(ModelOp modelOp, llv
           llvm::errs() << dep << " ";
         }
         llvm::errs() << "\n";
-      }
-    }
-
-    llvm::errs() << "PRINT DEPS AFTER TRANSITIVE CLOSURE\n";
-    for(auto &[k, v] : initialDepMap){
-      llvm::errs() << "VAR " << k << ": \n";
-      for(auto &[varIndices, deps] : v){
-        llvm::errs() << " INDICES " << varIndices << " has dependencies: \n";
-        for(auto dep : deps){
-          llvm:: errs() << "  " << dep << "\n";
-        }
-        // for(auto dep : depMap.allDepVars()){
-        //   auto depedentIndices = depMap.lookupDepVarIndices(dep);
-        //   llvm:: errs() << "  " << dep << " " << depedentIndices << "\n";
-        // }
       }
     }
   }
