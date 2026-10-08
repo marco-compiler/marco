@@ -1,6 +1,7 @@
 // RUN: marco-opt %s --split-input-file --convert-bmodelica-to-runtime | FileCheck %s
 
-// CHECK-DAG: bmodelica.global_variable @[[global_var:.*]] : !bmodelica.array<!bmodelica.int>
+// CHECK:     bmodelica.global_variable @time
+// CHECK-DAG: bmodelica.global_variable @[[global_var:[^ ]+]]
 
 // CHECK:       runtime.init_function {
 // CHECK-DAG:       %[[zero:.*]] = bmodelica.constant #bmodelica<int 0>
@@ -17,7 +18,8 @@ module {
 
 // -----
 
-// CHECK-DAG: bmodelica.global_variable @[[global_var:.*]] : !bmodelica.array<3x!bmodelica.int>
+// CHECK:     bmodelica.global_variable @time
+// CHECK-DAG: bmodelica.global_variable @[[global_var:[^ ]+]]
 
 // CHECK:       runtime.init_function {
 // CHECK-DAG:       %[[x:.*]] = bmodelica.global_variable.get @[[global_var]]

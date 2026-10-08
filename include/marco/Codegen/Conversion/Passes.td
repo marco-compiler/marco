@@ -493,12 +493,13 @@ def FMI3ToFuncConversionPass
     let summary = "FMI3: conversion to Func dialect";
 
     let description = [{
-        // TODO
+        Convert the FMI3 to Func dialect
     }];
 
     let dependentDialects = [
         "mlir::arith::ArithDialect",
         "mlir::cf::ControlFlowDialect",
+        "mlir::scf::SCFDialect",
         "mlir::func::FuncDialect",
         "mlir::LLVM::LLVMDialect",
         "mlir::memref::MemRefDialect"

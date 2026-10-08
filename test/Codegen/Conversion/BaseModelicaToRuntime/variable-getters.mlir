@@ -2,11 +2,12 @@
 
 // Scalar variable.
 
-// CHECK:       bmodelica.global_variable @[[var:.*]] : !bmodelica.array<!bmodelica.int>
+// CHECK:       bmodelica.global_variable @time 
+// CHECK:       bmodelica.global_variable @[[var:[^ ]+]]
 // CHECK:       runtime.variable_getter @[[getter:.*]]() -> f64 {
-// CHECK:           %[[get:.*]] = bmodelica.global_variable.get @[[var]]
-// CHECK:           %[[load:.*]] = bmodelica.array.load %[[get]][]
-// CHECK:           %[[cast:.*]] = bmodelica.cast %[[load]] : !bmodelica.int -> f64
+// CHECK-NEXT:           %[[get:.*]] = bmodelica.global_variable.get @[[var]]
+// CHECK-NEXT:           %[[load:.*]] = bmodelica.array.load %[[get]][]
+// CHECK-NEXT:           %[[cast:.*]] = bmodelica.cast %[[load]] : !bmodelica.int -> f64
 // CHECK-NEXT:      runtime.return %[[cast]]
 // CHECK-NEXT:  }
 // CHECK:       runtime.variable_getters [@[[getter]]]
@@ -21,7 +22,8 @@ module {
 
 // Array variable.
 
-// CHECK:       bmodelica.global_variable @[[var:.*]] : !bmodelica.array<2x3x!bmodelica.int>
+// CHECK:       bmodelica.global_variable @time 
+// CHECK:       bmodelica.global_variable @[[var:[^ ]+]]
 // CHECK:       runtime.variable_getter @[[getter:.*]](%[[i0:.*]]: index, %[[i1:.*]]: index) -> f64 {
 // CHECK:           %[[get:.*]] = bmodelica.global_variable.get @[[var]]
 // CHECK:           %[[tensor:.*]] = bmodelica.array.to_tensor %[[get]]

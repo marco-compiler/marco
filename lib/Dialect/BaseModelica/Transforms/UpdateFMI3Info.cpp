@@ -106,15 +106,6 @@ mlir::LogicalResult UpdateFMI3InfoPass::processModelOp(ModelOp modelOp) {
                     if(var.indices == varInitialDeps.getVarIndices() || varInitialDeps.getVarIndices().contains(var.indices)) {
                       
                       // llvm::errs() << "CREATING EQ CALL\n";
-
-                      // builder.setInsertionPointToEnd(fmi3IC.getBody());
-                      // IndexSet eqIndices = eqOp.getIndices();
-                      // // create condition op and its blockRegion
-                      // auto cond = builder.create<mlir::fmi3::UpdateConditionOp>(modelOp.getLoc(), varInitialDeps.getDeps());
-                      // mlir::OpBuilder::InsertionGuard guard(builder);
-                      // builder.createBlock(&cond.getBodyRegion());
-                      // builder.setInsertionPointToEnd(cond.getBody());
-                      // builder.create<mlir::fmi3::EquationCallOp>(modelOp.getLoc(), eqOp.getCallee(), eqIndices);
                       createEquationCallOp(builder, eqOp, eqOp.getIndices(), fmi3IC, modelOp, varInitialDeps);
                       if(var.indices == varInitialDeps.getVarIndices()){
                         varInitialDeps.erase();
@@ -124,31 +115,40 @@ mlir::LogicalResult UpdateFMI3InfoPass::processModelOp(ModelOp modelOp) {
                         ++it;
                       }
                       break;
-                    } else { 
+                    } 
+                    // else { 
 
-                      IndexSet interestedIndices = varInitialDeps.getVarIndices().intersect(var.indices);
+                    //   IndexSet interestedIndices = varInitialDeps.getVarIndices().intersect(var.indices);
                       
-                      // check if intersection not empty
-                      if(!interestedIndices.empty()){// TODO : another possible case when vrUpdateOp have var indices containing only part of indices of the written var (not considered using array dep)
-                        builder.setInsertionPointToEnd(fmi3IC.getBody());
+                    //   // check if intersection not empty
+                    //   // TODO : another possible case when vrUpdateOp have var indices containing only part of indices of the written var (not considered using array dep)
+                    //   if(!interestedIndices.empty()){
+                    //     builder.setInsertionPointToEnd(fmi3IC.getBody());
 
-                        IndexSet eqIndices = findEquationIndices(eqOp.getIndices(), var.indices, interestedIndices);
+                    //     IndexSet eqIndices = findEquationIndices(eqOp.getIndices(), var.indices, interestedIndices);
 
-                        createEquationCallOp(builder, eqOp, eqIndices, fmi3IC, modelOp, varInitialDeps);
+                    //     createEquationCallOp(builder, eqOp, eqIndices, fmi3IC, modelOp, varInitialDeps);
 
-                        if(var.indices.contains(varInitialDeps.getVarIndices())){
-                          // llvm::errs() << "var.indices " << var.indices << " CONTAINS varInitialDeps.getVarIndices() " << varInitialDeps.getVarIndices() <<"\n";
-                          varInitialDeps.erase();
-                          it = initialDeps.erase(it);
-                        }else {
-                          // llvm::errs() << "var.indices " << var.indices << " NOT CONTAINS varInitialDeps.getVarIndices() " << varInitialDeps.getVarIndices() <<"\n";
-                          varInitialDeps.setVarIndices(varInitialDeps.getVarIndices() - interestedIndices);
-                          ++it;
-                        }
-                        break;
-                      }
+                    //     if(var.indices.contains(varInitialDeps.getVarIndices())){
+                    //       // llvm::errs() << "var.indices " << var.indices << " CONTAINS varInitialDeps.getVarIndices() " << varInitialDeps.getVarIndices() <<"\n";
+                    //       foundVar.indices += varInitialDeps.getVarIndices();
+                    //       varInitialDeps.erase();
+                    //       it = initialDeps.erase(it);
+                    //       if(var.indices == foundVar.indices){
+                    //         break;
+                    //       }
+                    //       continue;
+                    //     }else {
+                    //       // llvm::errs() << "var.indices " << var.indices << " NOT CONTAINS varInitialDeps.getVarIndices() " << varInitialDeps.getVarIndices() <<"\n";
+                    //       varInitialDeps.setVarIndices(varInitialDeps.getVarIndices() - interestedIndices);
+                    //       foundVar.indices += interestedIndices;
+                    //     }
+                    //     if(var.indices == foundVar.indices){
+                    //       break;
+                    //     }
+                    //   }
                       
-                    }
+                    // }
                   } 
                   ++it;
                 

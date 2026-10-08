@@ -9,13 +9,7 @@
 // CHECK-NOT:   fmi3.start vr = 2
 // CHECK:       fmi3.unknowns [2 : i32]
 // CHECK:       fmi3.initial_dep vr = 2 {initial_deps = [1 : i32]}
-// CHECK:       fmi3.initial_dependent_computation 0 {
-// CHECK-NEXT:    fmi3.variable_update "der_x" indices = {}
-// CHECK-NEXT:  }
-// CHECK:       fmi3.initial_dependent_computation 1 {
-// CHECK-NEXT:    fmi3.variable_update "der_x" indices = {}
-// CHECK-NEXT:  }
-// CHECK:       fmi3.initial_dependents [0 : i32, 1 : i32]
+// CHECK:       fmi3.var_initial_deps "der_x" indices = {} deps = [1 : i32]
 // CHECK:       fmi3.dynamic_dep vr = 2 {dynamic_deps = [1 : i32]}
 
  bmodelica.model @Start der = [<@x, @der_x>] {
@@ -80,23 +74,8 @@
 // CHECK:       fmi3.initial_dep vr = 3 {initial_deps = [1 : i32]}
 // CHECK:       fmi3.initial_dep vr = 4 {initial_deps = []}
 // CHECK:       fmi3.initial_dep vr = 5 {initial_deps = [1 : i32]}
-
-// CHECK:       fmi3.initial_dependent_computation 0 {
-// CHECK-DAG:    fmi3.variable_update "y" indices = {}
-// CHECK-DAG:    fmi3.variable_update "der_y" indices = {}
-// CHECK-DAG:    fmi3.variable_update "der_x" indices = {}
-// CHECK:       }
-// CHECK:       fmi3.initial_dependent_computation 1 {
-// CHECK-DAG:    fmi3.variable_update "y" indices = {}
-// CHECK-DAG:    fmi3.variable_update "der_y" indices = {}
-// CHECK:        }
-// CHECK:       fmi3.initial_dependent_computation 2 {
-// CHECK-DAG:    fmi3.variable_update "der_x" indices = {}
-// CHECK:       }
-// CHECK:       fmi3.initial_dependent_computation 3 {
-// CHECK-DAG:    fmi3.variable_update "der_y" indices = {}
-// CHECK:       }
-// CHECK:       fmi3.initial_dependents [0 : i32, 1 : i32, 2 : i32, 3 : i32]
+// CHECK-DAG:   fmi3.var_initial_deps "der_y" indices = {} deps = [1 : i32]
+// CHECK-DAG:   fmi3.var_initial_deps "y" indices = {} deps = [1 : i32]
 // CHECK:       fmi3.dynamic_dep vr = 4 {dynamic_deps = [2 : i32]}
 // CHECK:       fmi3.dynamic_dep vr = 5 {dynamic_deps = [3 : i32]}
 
@@ -220,22 +199,8 @@ bmodelica.model @Example_1 der = [<@x, @der_x>, <@y, @der_y>] {
 // CHECK:       fmi3.unknowns [4 : i32, 5 : i32]
 // CHECK:       fmi3.initial_dep vr = 4 {initial_deps = [2 : i32]}
 // CHECK:       fmi3.initial_dep vr = 5 {initial_deps = [3 : i32, 2 : i32]}
-
-// CHECK:       fmi3.initial_dependent_computation 0 {
-// CHECK-DAG:    fmi3.variable_update "x" indices = {[0,1]}
-// CHECK-DAG:    fmi3.variable_update "der_x" indices = {[0,1]}
-// CHECK:       }
-// CHECK:       fmi3.initial_dependent_computation 2 {
-// CHECK-DAG:    fmi3.variable_update "x" indices = {[0,1]}
-// CHECK-DAG:    fmi3.variable_update "der_x" indices = {[0,1]}
-// CHECK:       }
-// CHECK:       fmi3.initial_dependent_computation 3 {
-// CHECK-DAG:    fmi3.variable_update "der_x" indices = {[0,1]}
-// CHECK:       }
-// CHECK:       fmi3.initial_dependent_computation 4 {
-// CHECK-DAG:    fmi3.variable_update "der_x" indices = {[0,1]}
-// CHECK:       }
-// CHECK:       fmi3.initial_dependents [0 : i32, 2 : i32, 3 : i32, 4 : i32] 
+// CHECK-DAG:   fmi3.var_initial_deps "x" indices = {[0,1]} deps = [2 : i32]
+// CHECK-DAG:   fmi3.var_initial_deps "der_x" indices = {[0,1]} deps = [3 : i32, 2 : i32]
 // CHECK:       fmi3.dynamic_dep vr = 5 {dynamic_deps = [4 : i32]}
 
 bmodelica.model @Array der = [<@x, @der_x, {[0,1]}>] {
