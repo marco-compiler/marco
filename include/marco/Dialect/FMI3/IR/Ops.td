@@ -273,23 +273,6 @@ def FMI3_InitialDepOp : FMI3_Op<"initial_dep",
     let assemblyFormat = "`vr` `=` $value_reference attr-dict";
 }
 
-def FMI3_InitialDependentOp : FMI3_Op<"initial_dependents",
-    [HasParent<"mlir::ModuleOp">]>
-{
-    let summary = [{
-        Operation holding the variables and the indices of the variables which are dependent on before the simulation.
-    }];
-
-    let description = [{
-        The operation holds the list of the variables which have dependent variables.
-    }];
-
-    let arguments = (ins 
-        I32ArrayAttr:$value_references);
-
-    let assemblyFormat = "$value_references attr-dict";
-}
-
 def FMI3_VariableInitialDepOp : FMI3_Op<"var_initial_deps",
     [HasParent<"mlir::ModuleOp">]>
 {
@@ -355,30 +338,6 @@ def FMI3_UpdateConditionOp : FMI3_Op<"update_condition",
     );
 
     let assemblyFormat = "$deps $bodyRegion attr-dict";
-}
-
-def FMI3_InitialDependentComputationOp : FMI3_Op<"initial_dependent_computation",
-    [HasParent<"mlir::ModuleOp">, SingleBlock,
-    NoTerminator]>
-{
-    let summary = [{
-        Operation holding the initial equations of the dependent variables.
-    }];
-
-    let description = [{
-        The operation holds the list of the initial equations of the dependent variables.
-    }];
-
-    let arguments = (ins 
-        I32Attr:$value_reference);
-
-    let results = (outs);
-
-    let regions = (region
-        SizedRegion<1>:$bodyRegion
-    );
-
-    let assemblyFormat = "$value_reference $bodyRegion attr-dict";
 }
 
 def FMI3_DynamicDepOp : FMI3_Op<"dynamic_dep",
@@ -714,26 +673,8 @@ def FMI3_ReturnOp : FMI3_Op<"return",
     ];
 }
 
-def FMI3_VariableUpdateOp : FMI3_Op<"variable_update",
-    [HasParent<"InitialDependentComputationOp">]>
-{
-    let summary = "Variable update operation.";
-
-    let description = [{
-        The `fmi3.variable_update` operation hold the variable to be updated and the relative indices.
-        ```
-    }];
-
-    let arguments = (ins StrAttr:$variable_name, 
-        IndexSetProperty:$variable_indices
-    );
-    let results = (outs);
-
-    let assemblyFormat = "$variable_name `indices` `=` custom<Indices>($variable_indices) attr-dict";
-} 
-
 def FMI3_EquationCallOp : FMI3_Op<"equation_call",
-    [ParentOneOf<["InitialDependentComputationOp","UpdateConditionOp"]>]>
+    [ParentOneOf<["UpdateConditionOp"]>]>
 {
     let summary = "Function call operation.";
 

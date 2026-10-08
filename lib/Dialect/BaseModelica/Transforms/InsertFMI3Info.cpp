@@ -101,13 +101,13 @@ namespace {
       // TODO : NEED TO BE CHECKED lookup(var.indices) lookup indices containing var.indices
       auto depMap = lookupDeps(DepVar{var.varName, var.indices});
       // DEBUG PRINT
-      llvm::errs() << "VISITING variable " << var.varName << " " << var.indices << " \n";
+      // llvm::errs() << "VISITING variable " << var.varName << " " << var.indices << " \n";
       for(auto depName : depMap.allDepVars()){
         // DEBUG PRINT
-        llvm::errs() << "FOUND variable " << depName << " \n";
+        // llvm::errs() << "FOUND variable " << depName << " \n";
         if(initialExactVars.contains(depName)){
           // DEBUG PRINT
-          llvm::errs() << depName << " has INITIAL EXACT \n";
+          // llvm::errs() << depName << " has INITIAL EXACT \n";
           result.insert(depName.str());
           if(result.size() == initialExactVars.size()){
             break;
@@ -116,7 +116,7 @@ namespace {
           // if not added find subdependencies
 
           // DEBUG PRINT
-          llvm::errs() << depName << " is CALCULATED \n";
+          // llvm::errs() << depName << " is CALCULATED \n";
           auto deps = findInitialDeps(initialExactVars, DepVar{depName, depMap.lookupDepVarIndices(depName)}, queue);
           result.insert(deps.begin(), deps.end());
           if(deps.size() == initialExactVars.size()){
@@ -135,35 +135,35 @@ namespace {
       for(auto &[k, v] : dependentDeps){
         for(auto &[varIndices, depMap]: v){
           // DEBUG PRINT
-          llvm::errs() << "Stat findDep for variable " << k << " " << varIndices << " \n";
+          // llvm::errs() << "Stat findDep for variable " << k << " " << varIndices << " \n";
           llvm::SmallVector<DepVar> queue;
           for(auto dep : findInitialDeps(initialExactVars, DepVar{k, varIndices}, queue)){
             // DEBUG PRINT
-            llvm::errs() << "Found " << dep << " \n";
+            // llvm::errs() << "Found " << dep << " \n";
             initialDepMap[k][varIndices].push_back(dep);
             
           }
           // DEBUG PRINT
-          llvm::errs() << "variable " << k << " " << varIndices << " has deps: ";
-          for(auto dep: initialDepMap.lookup(k).lookup(varIndices)){
-            llvm::errs() << dep << " ";
-          }
-          llvm::errs() << "\n";
+          // llvm::errs() << "variable " << k << " " << varIndices << " has deps: ";
+          // for(auto dep: initialDepMap.lookup(k).lookup(varIndices)){
+          //   llvm::errs() << dep << " ";
+          // }
+          // llvm::errs() << "\n";
         }
       }
 
       // DEBUG PRINT
-      llvm::errs() << "PRINT DEPS AFTER FIND (in Find function)\n";
-      for(auto &[k, v] : initialDepMap){
-        llvm::errs() << "VAR " << k << " has dependents: \n";
-        for(auto &[indices, deps] : v){
-          llvm:: errs() << "indices: " << indices << "\n";
-          for(auto dep : deps){
-            llvm::errs() << dep << " ";
-          }
-          llvm::errs() << "\n";
-        }
-      }
+      // llvm::errs() << "PRINT DEPS AFTER FIND (in Find function)\n";
+      // for(auto &[k, v] : initialDepMap){
+      //   llvm::errs() << "VAR " << k << " has dependents: \n";
+      //   for(auto &[indices, deps] : v){
+      //     llvm:: errs() << "indices: " << indices << "\n";
+      //     for(auto dep : deps){
+      //       llvm::errs() << dep << " ";
+      //     }
+      //     llvm::errs() << "\n";
+      //   }
+      // }
       return initialDepMap;
     }
 
@@ -382,12 +382,6 @@ mlir::LogicalResult InsertFMI3InfoPass::processModelOp(ModelOp modelOp) {
     // createVariableSetterOp(builder, variable.getLoc(), variable, varOps[i]);
     ++i;      
   }
-
-  llvm::errs() << "Variable with start value are: ";
-  for(auto x : hasStartValue){
-    llvm::errs() << x << " ";
-  }
-  llvm::errs() << "\n";
 
   // Model Variable Sizes
   builder.setInsertionPointToEnd(moduleOp.getBody());
@@ -836,8 +830,6 @@ mlir::LogicalResult InsertFMI3InfoPass::createDependencyMap(ModelOp modelOp, llv
         const auto &equation = dependencyGraph[*sccElement];
         const IndexSet &indices = sccElement.getIndices();
 
-        llvm::errs() << "EQ. " << equation->getId() << ":\n";
-
         llvm::SmallVector<VariableAccess> accesses;
         llvm::SmallVector<VariableAccess> writeAccesses;
         llvm::SmallVector<VariableAccess> readAccesses;
@@ -870,7 +862,6 @@ mlir::LogicalResult InsertFMI3InfoPass::createDependencyMap(ModelOp modelOp, llv
             {
               readIndices = readAccess.getAccessFunction().map(indices);
             }
-            llvm::errs() << readAccess.getVariable() << " indices: " << readIndices << "\n";
             initialDependentDeps.addDep(DepVar{access.getVariable().getRootReference(), writeIndices}, DepVar{readAccess.getVariable().getRootReference(), readIndices});
             
           }
@@ -878,34 +869,22 @@ mlir::LogicalResult InsertFMI3InfoPass::createDependencyMap(ModelOp modelOp, llv
 
       }
     }
-  
-    llvm::errs() << "PRINT DEPS BEFORE TRANSITIVE CLOSURE\n";
-    for(auto &[k, v] : initialDependentDeps.getMap()){
-      llvm::errs() << "VAR " << k << ": \n";
-      for(auto &[varIndices, depMap] : v){
-        llvm::errs() << " INDICES " << varIndices << " has dependencies: \n";
-        for(auto dep : depMap.allDepVars()){
-          auto depedentIndices = depMap.lookupDepVarIndices(dep);
-          llvm:: errs() << "  " << dep << " " << depedentIndices << "\n";
-        }
-      }
-    }
     
     // transitive closure
     initialDepMap = initialDependentDeps.findAllInitialDependencies(hasStartValue);
 
     // DEBUG PRINT
-    llvm::errs() << "PRINT DEPS AFTER FIND (out find func)\n";
-    for(auto &[k, v] : initialDepMap){
-      llvm::errs() << "VAR " << k << " has dependents: \n";
-      for(auto &[indices, deps] : v){
-        llvm:: errs() << "indices: " << indices << "\n";
-        for(auto dep : deps){
-          llvm::errs() << dep << " ";
-        }
-        llvm::errs() << "\n";
-      }
-    }
+    // llvm::errs() << "PRINT DEPS AFTER FIND (out find func)\n";
+    // for(auto &[k, v] : initialDepMap){
+    //   llvm::errs() << "VAR " << k << " has dependents: \n";
+    //   for(auto &[indices, deps] : v){
+    //     llvm:: errs() << "indices: " << indices << "\n";
+    //     for(auto dep : deps){
+    //       llvm::errs() << dep << " ";
+    //     }
+    //     llvm::errs() << "\n";
+    //   }
+    // }
   }
   return mlir::success();
 }
