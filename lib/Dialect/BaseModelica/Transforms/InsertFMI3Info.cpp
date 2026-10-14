@@ -334,29 +334,27 @@ mlir::LogicalResult InsertFMI3InfoPass::processModelOp(ModelOp modelOp) {
   llvm::SmallVector<int32_t> unknowns;
   llvm::StringMap<StartOp> starts;
   modelOp.walk([&](StartOp startOp) {
-    if(!startOp.getEach()){ // each already solved
-      starts[startOp.getVariable().getRootReference()] = startOp;
-    }
+    starts[startOp.getVariable().getRootReference()] = startOp;
   });
 
   // Model VariableOp and StartOp
   int i = 1;
   for(auto variable : modelOp.getVariables()){
 
-    bool isState = false;
+    bool isStateOrDer = false;
     variables[variable.getSymName()] = i;
     if(getCausality(variable)==mlir::fmi3::Causality::Output){
       outputs.push_back(i);
     }else if(getCausality(variable)==mlir::fmi3::Causality::Local){
       for(auto state : states){
         if(variable.getSymName()==state.first || variable.getSymName()==state.second){
-          isState=true;
+          isStateOrDer=true;
           break;
         }
       }
     }
     auto start = starts.lookup(variable.getSymName());
-    varOps[i] = createVariableOp(builder, moduleOp, variable, i, start, isState, unknowns, hasStartValue);
+    varOps[i] = createVariableOp(builder, moduleOp, variable, i, start, isStateOrDer, unknowns, hasStartValue);
     
     // compute the size of the variable
     int64_t size = 1;
@@ -556,6 +554,7 @@ mlir::fmi3::VariableOp InsertFMI3InfoPass::createVariableOp(mlir::OpBuilder &bui
     var.getSymName(), getType(builder, var), builder.getI64ArrayAttr(getDimensions(var)),
     index, getCausality(var), getVariability(var)
   );
+  
   // startOp
   if(!start.getImplicit()){
     mlir::Block &block = start.getBodyRegion().front();
@@ -585,6 +584,7 @@ mlir::fmi3::VariableOp InsertFMI3InfoPass::createVariableOp(mlir::OpBuilder &bui
   }
   // add in unknowns the vars without start value
   unknowns.push_back(index);
+
   return varOp;
 }  
 
