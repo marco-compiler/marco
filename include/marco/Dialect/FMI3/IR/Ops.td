@@ -53,11 +53,12 @@ def FMI3_VariableOp : FMI3_Op<"variable",
     let results = (outs);
 
     let assemblyFormat = [{
-    $name 
-    `vr` `=` $value_reference 
-    `causality` `=` $causality 
-    `variability` `=` $variability 
-    attr-dict `:` $type 
+    $name `(`
+    `vr` `=` $value_reference `,`
+    `causality` `=` $causality `,`
+    `variability` `=` $variability `,` 
+    `type` `=` $type `,`
+    attr-dict  `)`
 }];
 }
 
@@ -211,6 +212,22 @@ def FMI3_DerivativeOp : FMI3_Op<"derivative",
     let assemblyFormat = "`vr` `=` $value_reference attr-dict";
 }
 
+def FMI3_InputListOp : FMI3_Op<"inputs",
+    [HasParent<"mlir::ModuleOp">]>
+{
+   
+    let summary = [{
+        Operation holding the list of the inputs' value references.
+    }];
+    let description = [{
+        The operation holds the list of the inputs' value references.
+    }]; 
+    let arguments = (ins
+        I32ArrayAttr:$inputs);
+
+    let assemblyFormat = "$inputs attr-dict";
+}
+
 def FMI3_OutputListOp : FMI3_Op<"outputs",
     [HasParent<"mlir::ModuleOp">]>
 {
@@ -315,7 +332,7 @@ def FMI3_UpdateICOp : FMI3_Op<"update_ic",
     let assemblyFormat = "$bodyRegion attr-dict";
 }
 
-def FMI3_UpdateConditionOp : FMI3_Op<"update_condition",
+def FMI3_UpdateConditionListOp : FMI3_Op<"update_condition_list",
     [HasParent<"UpdateICOp">, SingleBlock,
     NoTerminator]>
 {
@@ -338,6 +355,27 @@ def FMI3_UpdateConditionOp : FMI3_Op<"update_condition",
     );
 
     let assemblyFormat = "$deps $bodyRegion attr-dict";
+}
+
+def FMI3_UpdateConditionOp : FMI3_Op<"update_condition",
+    [HasParent<"UpdateICOp">]>
+{
+    let summary = [{
+        Operation holding the condition to call a ic equation/function.
+    }];
+
+    let description = [{
+        The operation holds the condition to call a ic equation/function.
+    }];
+
+    let arguments = (ins
+        I32ArrayAttr: $deps,
+        AnyMemRef: $changed
+    );
+
+    let results = (outs I1: $result);
+
+    let assemblyFormat = "$deps `changed` `=` $changed `:` type($changed) attr-dict";
 }
 
 def FMI3_DynamicDepOp : FMI3_Op<"dynamic_dep",
@@ -374,7 +412,7 @@ def FMI3_StartOp : FMI3_Op<"start",
         TypeAttr:$type,
         OptionalAttr<AnyAttr>:$start_value);
 
-    let assemblyFormat = "`vr` `=` $value_reference attr-dict `:` $type";
+    let assemblyFormat = "`vr` `=` $value_reference attr-dict";
 }
 
 def FMI3_StartsOp : FMI3_Op<"starts",
@@ -674,7 +712,7 @@ def FMI3_ReturnOp : FMI3_Op<"return",
 }
 
 def FMI3_EquationCallOp : FMI3_Op<"equation_call",
-    [ParentOneOf<["UpdateConditionOp"]>]>
+    [ParentOneOf<["UpdateConditionListOp"]>]>
 {
     let summary = "Function call operation.";
 

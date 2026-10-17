@@ -159,7 +159,7 @@ mlir::LogicalResult UpdateFMI3InfoPass::processModelOp(ModelOp modelOp) {
                     if(!found){
                       builder.setInsertionPointToEnd(fmi3IC.getBody());
                       // create condition op and its blockRegion
-                      auto cond = builder.create<mlir::fmi3::UpdateConditionOp>(modelOp.getLoc(), varInitialDeps.getDeps());
+                      auto cond = builder.create<mlir::fmi3::UpdateConditionListOp>(modelOp.getLoc(), varInitialDeps.getDeps());
                       mlir::OpBuilder::InsertionGuard guard(builder);
                       builder.createBlock(&cond.getBodyRegion());
                       builder.setInsertionPointToEnd(cond.getBody());
@@ -178,6 +178,8 @@ mlir::LogicalResult UpdateFMI3InfoPass::processModelOp(ModelOp modelOp) {
                     ++it;
                   }
                   
+                } else {
+                  ++it;
                 }
               }
             }
@@ -192,33 +194,33 @@ mlir::LogicalResult UpdateFMI3InfoPass::processModelOp(ModelOp modelOp) {
   return mlir::success();
 }
 
-IndexSet UpdateFMI3InfoPass::findEquationIndices(IndexSet allEqIndices, IndexSet writtenVarIndices, IndexSet interestedVarIndices){
+// IndexSet UpdateFMI3InfoPass::findEquationIndices(IndexSet allEqIndices, IndexSet writtenVarIndices, IndexSet interestedVarIndices){
   
-  IndexSet eqIndices;
+//   IndexSet eqIndices;
   
-  if(interestedVarIndices.compare(writtenVarIndices)){
-    auto varIt = interestedVarIndices.begin();
-    for (auto [i, v] : llvm::enumerate(llvm::zip(writtenVarIndices, allEqIndices))){
-      auto [varIndex, eqIndex] = v;
-      if(varIndex == (*varIt)){
-        eqIndices += eqIndex;
-        ++varIt;
-        if((*varIt).compare(*(interestedVarIndices.end()))){
-          break;
-        }
-      }
-    }
-  } else {
-    eqIndices = allEqIndices;
-  }
-  return eqIndices;
-}
+//   if(interestedVarIndices.compare(writtenVarIndices)){
+//     auto varIt = interestedVarIndices.begin();
+//     for (auto [i, v] : llvm::enumerate(llvm::zip(writtenVarIndices, allEqIndices))){
+//       auto [varIndex, eqIndex] = v;
+//       if(varIndex == (*varIt)){
+//         eqIndices += eqIndex;
+//         ++varIt;
+//         if((*varIt).compare(*(interestedVarIndices.end()))){
+//           break;
+//         }
+//       }
+//     }
+//   } else {
+//     eqIndices = allEqIndices;
+//   }
+//   return eqIndices;
+// }
 
 void UpdateFMI3InfoPass::createEquationCallOp(mlir::OpBuilder &builder, EquationCallOp eqOp, IndexSet eqIndices,
   mlir::fmi3::UpdateICOp fmi3IC, ModelOp modelOp, mlir::fmi3::VariableInitialDepOp varInitialDeps){
   builder.setInsertionPointToEnd(fmi3IC.getBody());
   // create condition op and its blockRegion
-  auto cond = builder.create<mlir::fmi3::UpdateConditionOp>(modelOp.getLoc(), varInitialDeps.getDeps());
+  auto cond = builder.create<mlir::fmi3::UpdateConditionListOp>(modelOp.getLoc(), varInitialDeps.getDeps());
   mlir::OpBuilder::InsertionGuard guard(builder);
   builder.createBlock(&cond.getBodyRegion());
   builder.setInsertionPointToEnd(cond.getBody());

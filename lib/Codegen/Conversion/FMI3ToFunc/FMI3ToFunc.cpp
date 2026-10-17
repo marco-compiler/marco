@@ -944,22 +944,13 @@ public:
         rewriter.getFunctionType(inputType, mlir::TypeRange()));
     
     mlir::Block *entryBlock = funcOp.addEntryBlock();
-    mlir::Value inputArray = entryBlock->getArgument(0);
     rewriter.setInsertionPointToStart(entryBlock);
 
-    op.walk([&](UpdateConditionOp condOp){
+    op.walk([&](UpdateConditionListOp condOp){
       auto indices = condOp.getDeps();
-      mlir::Value finalCondition;
-      for(auto index : indices.getAsRange<mlir::IntegerAttr>()){
-        mlir::Value indexConst = rewriter.create<mlir::arith::ConstantIndexOp>(op.getLoc(), index.getInt());
-        mlir::Value cond = rewriter.create<mlir::memref::LoadOp>(op.getLoc(), inputArray, indexConst);
-        if(!finalCondition) {
-          finalCondition = cond;
-        } else {
-          finalCondition = rewriter.create<mlir::arith::OrIOp>(op.getLoc(), finalCondition, cond);
-        }
-      }
-      auto ifOp = rewriter.create<mlir::scf::IfOp>(op.getLoc(), finalCondition, false);
+      auto finalCondition = rewriter.create<UpdateConditionOp>(op.getLoc(), rewriter.getI1Type(), indices, entryBlock->getArgument(0));
+
+      auto ifOp = rewriter.create<mlir::scf::IfOp>(op.getLoc(), finalCondition.getResult(), false);
       mlir::Block *thenBlock = &ifOp.getThenRegion().front();
       mlir::Block *condBlock = &condOp.getRegion().front();
       rewriter.eraseOp(thenBlock->getTerminator());
@@ -978,6 +969,93 @@ public:
 
 
   }
+};
+
+class UpdateConditionOpLowering : public FMI3OpRewritePattern<UpdateConditionOp> {
+public:
+  using FMI3OpRewritePattern<UpdateConditionOp>::FMI3OpRewritePattern;
+  
+  mlir::LogicalResult
+  matchAndRewrite(UpdateConditionOp op, mlir::PatternRewriter &rewriter) const override {
+    mlir::Value finalCondition;
+    for(auto index : op.getDeps().getAsRange<mlir::IntegerAttr>()){
+      mlir::Value indexConst = rewriter.create<mlir::arith::ConstantIndexOp>(op.getLoc(), index.getInt());
+      mlir::Value cond = rewriter.create<mlir::memref::LoadOp>(op.getLoc(), op.getChanged(), indexConst);
+      if(!finalCondition) {
+        finalCondition = cond;
+      } else {
+        finalCondition = rewriter.create<mlir::arith::OrIOp>(op.getLoc(), finalCondition, cond);
+      }
+    }
+    rewriter.replaceOp(op, finalCondition);
+    return mlir::success();
+
+
+  }
+};
+
+class InputListOpLowering : public FMI3OpRewritePattern<InputListOp> {
+  public:
+  using FMI3OpRewritePattern<InputListOp>::FMI3OpRewritePattern;
+  
+  mlir::LogicalResult
+  matchAndRewrite(InputListOp op, mlir::PatternRewriter &rewriter) const override {
+    auto loc = op.getLoc();
+
+    auto funcOp = rewriter.create<mlir::func::FuncOp>(
+        loc, "isInput",
+        rewriter.getFunctionType(rewriter.getI64Type(), rewriter.getI1Type()));
+
+    // Create the entry block.
+    mlir::Block *entryBlock = funcOp.addEntryBlock();
+    
+    // Create the last block receiving the value to be returned.
+    mlir::Block *returnBlock = rewriter.createBlock(
+        &funcOp.getFunctionBody(), funcOp.getFunctionBody().end(), rewriter.getI1Type(), loc);
+
+    rewriter.setInsertionPointToEnd(returnBlock);
+
+    rewriter.create<mlir::func::ReturnOp>(loc, returnBlock->getArgument(0));
+
+    // Create the blocks and the switch.
+    auto inputsAttr = op.getInputs();
+    size_t numCases = inputsAttr.size();
+    llvm::SmallVector<int64_t> caseValues(numCases);
+    llvm::SmallVector<mlir::Block *> caseBlocks(numCases);
+    llvm::SmallVector<mlir::ValueRange> caseOperandsRefs(numCases);
+
+    for(size_t i = 0; i < numCases; ++i){
+      caseValues[i] = mlir::dyn_cast<mlir::IntegerAttr>(inputsAttr[i]).getInt();;
+      caseBlocks[i] = rewriter.createBlock(returnBlock);
+      caseOperandsRefs[i] = {};
+    }
+
+    rewriter.setInsertionPointToStart(entryBlock);
+    mlir::Value defaultOperand = rewriter.create<mlir::arith::ConstantOp>(
+        loc, rewriter.getBoolAttr(false));
+    rewriter.create<mlir::cf::SwitchOp>(
+        loc, entryBlock->getArgument(0), returnBlock, defaultOperand,
+        rewriter.getI64TensorAttr(caseValues), caseBlocks, caseOperandsRefs);
+    
+    rewriter.setInsertionPointToStart(entryBlock);
+    // result value
+    mlir::Value result = rewriter.create<mlir::arith::ConstantOp>(
+      loc, rewriter.getBoolAttr(true));
+
+    // Populate the case blocks.
+    for (auto vr : llvm::enumerate(
+             inputsAttr.getAsRange<mlir::IntegerAttr>())) {
+      size_t i = vr.index();
+      rewriter.setInsertionPointToStart(caseBlocks[i]);
+      rewriter.create<mlir::cf::BranchOp>(loc, returnBlock, result);
+    }
+    rewriter.setInsertionPointAfter(funcOp);
+
+    rewriter.eraseOp(op);
+
+    return mlir::success();
+  }
+
 };
 
 struct ReturnOpLowering : public FMI3OpRewritePattern<ReturnOp> {
@@ -1080,7 +1158,7 @@ mlir::LogicalResult FMI3ToFuncConversionPass::convertOps() {
   mlir::ConversionTarget target(getContext());
 
   target.addIllegalOp<InstantiationTokenOp, RealBitWidthOp, IntegerBitWidthOp, FloatVarsOp, IntVarsOp, BoolVarsOp, VariableSizesOp,
-    VariableOp, GetVariableOp, VariableSetterOp, CopyInOp, VariableGetterOp, CopyFromOp, StartsOp, ReturnOp, EquationCallOp, UpdateICOp>();
+    VariableOp, GetVariableOp, VariableSetterOp, CopyInOp, VariableGetterOp, CopyFromOp, StartsOp, ReturnOp, EquationCallOp, UpdateICOp, UpdateConditionOp, InputListOp>();
 
   target.markUnknownOpDynamicallyLegal(
       [](mlir::Operation *op) { return true; });
@@ -1089,8 +1167,8 @@ mlir::LogicalResult FMI3ToFuncConversionPass::convertOps() {
 
   patterns
       .insert<InstantiationTokenOpLowering, RealBitWidthOpLowering, IntegerBitWidthOpLowering, FloatVarsOpLowering, IntVarsOpLowering, BoolVarsOpLowering, VariableSizesOpLowering,
-        VariableOpLowering, GetVariableOpLowering, VariableSetterOpLowering, VariableGetterOpLowering, CopyInOpLowering, CopyFromOpLowering, StartsOpLowering, 
-        UpdateICOpLowering,
+        VariableOpLowering, GetVariableOpLowering, VariableSetterOpLowering, VariableGetterOpLowering, CopyInOpLowering, CopyFromOpLowering, StartsOpLowering, InputListOpLowering,
+        UpdateICOpLowering, UpdateConditionOpLowering,
         ReturnOpLowering, EquationCallOpLowering>(
           &getContext());
 
