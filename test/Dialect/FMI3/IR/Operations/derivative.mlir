@@ -2,11 +2,11 @@
 
 // COM: Simple First Order System (2 states): Derivatives
 
-// CHECK:       fmi3.variable "time" vr = 0 causality = independent variability = continuous {dimensions = []} : f64
-// CHECK:       fmi3.variable "x" vr = 1 causality = local variability = continuous {dimensions = []} : f64
-// CHECK:       fmi3.variable "y" vr = 2 causality = local variability = continuous {dimensions = []} : f64
-// CHECK:       fmi3.variable "der_x" vr = 3 causality = local variability = continuous {dimensions = []} : f64
-// CHECK:       fmi3.variable "der_y" vr = 4 causality = local variability = continuous {dimensions = []} : f64
+// CHECK:       fmi3.variable "time"(vr = 0, causality = independent, variability = continuous, type = f64, {dimensions = []})
+// CHECK:       fmi3.variable "x"(vr = 1, causality = local, variability = continuous, type = f64, {dimensions = []})
+// CHECK:       fmi3.variable "y"(vr = 2, causality = local, variability = continuous, type = f64, {dimensions = []})
+// CHECK:       fmi3.variable "der_x"(vr = 3, causality = local, variability = continuous, type = f64, {dimensions = []})
+// CHECK:       fmi3.variable "der_y"(vr = 4, causality = local, variability = continuous, type = f64, {dimensions = []})
 // CHECK:       fmi3.derivative vr = 3 {derived_vr = 1 : i32}
 // CHECK:       fmi3.derivative vr = 4 {derived_vr = 2 : i32}
 

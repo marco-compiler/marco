@@ -19,10 +19,10 @@
 
 
 fmi3.update_ic {
-  fmi3.update_condition [1 : i32] {
+  fmi3.update_condition_list [1 : i32] {
     fmi3.equation_call "equation_2" indices = {}
   }
-  fmi3.update_condition [1 : i32] {
+  fmi3.update_condition_list [1 : i32] {
     fmi3.equation_call "equation_5" indices = {}
   }
 }
@@ -64,10 +64,10 @@ func.func @equation_5() {
 
 
 fmi3.update_ic {
-  fmi3.update_condition [1 : i32, 2 : i32] {
+  fmi3.update_condition_list [1 : i32, 2 : i32] {
     fmi3.equation_call "equation_2" indices = {}
   }
-  fmi3.update_condition [1 : i32, 3 : i32, 4 : i32] {
+  fmi3.update_condition_list [1 : i32, 3 : i32, 4 : i32] {
     fmi3.equation_call "equation_5" indices = {}
   }
 }

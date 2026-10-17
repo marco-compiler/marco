@@ -1,13 +1,13 @@
 // RUN: marco-opt %s --split-input-file --insert-fmi3-info | FileCheck %s
 
 // COM: Simple First Order System: Float_vars, Integer_vars
-// CHECK:       fmi3.variable "time" vr = 0 causality = independent variability = continuous {dimensions = []} : f32
-// CHECK:       fmi3.variable "n" vr = 1 causality = parameter variability = fixed {dimensions = [], is_exact_initial = true} : i32
-// CHECK:       fmi3.variable "x0" vr = 2 causality = parameter variability = fixed {dimensions = [2], is_exact_initial = true} : f32
-// CHECK:       fmi3.variable "u" vr = 3 causality = parameter variability = fixed {dimensions = [2], is_exact_initial = true} : f32
-// CHECK:       fmi3.variable "x" vr = 4 causality = local variability = continuous {dimensions = [2]} : f32
-// CHECK:       fmi3.variable "test" vr = 5 causality = parameter variability = fixed {dimensions = [], is_exact_initial = true} : i1
-// CHECK:       fmi3.variable "der_x" vr = 6 causality = local variability = continuous {dimensions = [2]} : f32
+// CHECK:       fmi3.variable "time"(vr = 0, causality = independent, variability = continuous, type = f32, {dimensions = []})
+// CHECK:       fmi3.variable "n"(vr = 1, causality = parameter, variability = fixed, type = i32, {dimensions = [], is_exact_initial = true})
+// CHECK:       fmi3.variable "x0"(vr = 2, causality = parameter, variability = fixed, type = f32, {dimensions = [2], is_exact_initial = true})
+// CHECK:       fmi3.variable "u"(vr = 3, causality = parameter, variability = fixed, type = f32, {dimensions = [2], is_exact_initial = true})
+// CHECK:       fmi3.variable "x"(vr = 4, causality = local, variability = continuous, type = f32, {dimensions = [2]})
+// CHECK:       fmi3.variable "test"(vr = 5, causality = parameter, variability = fixed, type = i1, {dimensions = [], is_exact_initial = true})
+// CHECK:       fmi3.variable "der_x"(vr = 6, causality = local, variability = continuous, type = f32, {dimensions = [2]})
 // CHECK:       fmi3.float_vars [2 : i32, 3 : i32, 4 : i32, 6 : i32] {dim = {{\[\[}}2], [2], [2], [2]]} : f32
 // CHECK:       fmi3.int_vars [1 : i32] {dim = {{\[\[}}]]} : i32
 // CHECK:       fmi3.bool_vars [5 : i32] {dim = {{\[\[}}]]} : i1
@@ -144,12 +144,12 @@ module attributes {dlti.dl_spec = #dlti.dl_spec<!bmodelica.int = ["size", 32], !
 // -----
 
 // COM: Simple First Order System: Float_vars, Integer_vars
-// CHECK:       fmi3.variable "time" vr = 0 causality = independent variability = continuous {dimensions = []} : f32
-// CHECK:       fmi3.variable "n" vr = 1 causality = parameter variability = fixed {dimensions = [], is_exact_initial = true} : i32
-// CHECK:       fmi3.variable "a" vr = 2 causality = parameter variability = fixed {dimensions = [2], is_exact_initial = true} : i32
-// CHECK:       fmi3.variable "x0" vr = 3 causality = parameter variability = fixed {dimensions = [], is_exact_initial = true} : f32
-// CHECK:       fmi3.variable "x" vr = 4 causality = local variability = continuous {dimensions = [], is_algebraic = true} : f32
-// CHECK:       fmi3.variable "test" vr = 5 causality = parameter variability = fixed {dimensions = [2], is_exact_initial = true} : i1
+// CHECK:       fmi3.variable "time"(vr = 0, causality = independent, variability = continuous, type = f32, {dimensions = []})
+// CHECK:       fmi3.variable "n"(vr = 1, causality = parameter, variability = fixed, type = i32, {dimensions = [], is_exact_initial = true})
+// CHECK:       fmi3.variable "a"(vr = 2, causality = parameter, variability = fixed, type = i32, {dimensions = [2], is_exact_initial = true})
+// CHECK:       fmi3.variable "x0"(vr = 3, causality = parameter, variability = fixed, type = f32, {dimensions = [], is_exact_initial = true})
+// CHECK:       fmi3.variable "x"(vr = 4, causality = local, variability = continuous, type = f32, {dimensions = [], is_algebraic = true})
+// CHECK:       fmi3.variable "test"(vr = 5, causality = parameter, variability = fixed, type = i1, {dimensions = [2], is_exact_initial = true})
 // CHECK:       fmi3.float_vars [3 : i32, 4 : i32] {dim = {{\[\[}}], []]} : f32
 // CHECK:       fmi3.int_vars [1 : i32, 2 : i32] {dim = {{\[\[}}], [2]]} : i32
 // CHECK:       fmi3.bool_vars [5 : i32] {dim = {{\[\[}}2]]} : i1

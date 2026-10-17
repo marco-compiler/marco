@@ -10,7 +10,7 @@ memref.global "private" constant @var : memref<f64> = dense<0.0> {fmi3_var_name 
 // CHECK-NEXT:      return %[[cst]] : i1
 // CHECK-NEXT:  }
 
-fmi3.variable "x" vr = 1 causality = local variability = continuous {dimensions = [], is_algebraic = true} : f64
+fmi3.variable "x"(vr = 1, causality = local, variability = continuous, type = f64, {dimensions = [], is_algebraic = true})
 
 // COM: Vector variable.
 memref.global "private" constant @var_0 : memref<2xf64> = dense<0.0>  {fmi3_var_name = "y"}
@@ -22,7 +22,7 @@ memref.global "private" constant @var_0 : memref<2xf64> = dense<0.0>  {fmi3_var_
 // CHECK-NEXT:      return %[[cst]] : i1
 // CHECK-NEXT:  }
 
-fmi3.variable "y" vr = 2 causality = local variability = continuous {dimensions = [2]} : f64
+fmi3.variable "y"(vr = 2, causality = local, variability = continuous, type = f64, {dimensions = [2]})
 
 // COM: Constant variable.
 memref.global "private" constant @var_1 : memref<2xf64> = dense<0.0>  {fmi3_var_name = "n"}
@@ -32,4 +32,4 @@ memref.global "private" constant @var_1 : memref<2xf64> = dense<0.0>  {fmi3_var_
 // CHECK-NEXT:      return %[[cst]] : i1
 // CHECK-NEXT:  }
 
-fmi3.variable "n" vr = 3 causality = parameter variability = constant {dimensions = [2]} : f64
+fmi3.variable "n"(vr = 3, causality = parameter, variability = constant, type = f64, {dimensions = [2]})

@@ -1,12 +1,12 @@
 // RUN: marco-opt %s --split-input-file --insert-fmi3-info | FileCheck %s
 
 // COM: Simple First Order System: Start value (using Array)
-// CHECK:       fmi3.variable "time" vr = 0 causality = independent variability = continuous {dimensions = []} : f64
-// CHECK:       fmi3.variable "n" vr = 1 causality = parameter variability = fixed {dimensions = [], is_exact_initial = true} : i64
-// CHECK:       fmi3.variable "x0" vr = 2 causality = parameter variability = fixed {dimensions = [2], is_exact_initial = true} : f64
-// CHECK:       fmi3.variable "u" vr = 3 causality = parameter variability = fixed {dimensions = [2], is_exact_initial = true} : f64
-// CHECK:       fmi3.variable "x" vr = 4 causality = local variability = continuous {dimensions = [2]} : f64
-// CHECK:       fmi3.variable "der_x" vr = 5 causality = local variability = continuous {dimensions = [2]} : f64
+// CHECK:       fmi3.variable "time"(vr = 0, causality = independent, variability = continuous, type = f64, {dimensions = []})
+// CHECK:       fmi3.variable "n"(vr = 1, causality = parameter, variability = fixed, type = i64, {dimensions = [], is_exact_initial = true})
+// CHECK:       fmi3.variable "x0"(vr = 2, causality = parameter, variability = fixed, type = f64, {dimensions = [2], is_exact_initial = true})
+// CHECK:       fmi3.variable "u"(vr = 3, causality = parameter, variability = fixed, type = f64, {dimensions = [2], is_exact_initial = true})
+// CHECK:       fmi3.variable "x"(vr = 4, causality = local, variability = continuous, type = f64, {dimensions = [2]})
+// CHECK:       fmi3.variable "der_x"(vr = 5, causality = local, variability = continuous, type = f64, {dimensions = [2]})
 // CHECK:       fmi3.variable_sizes [1, 2, 2, 2, 2]
 
 bmodelica.model @Array der = [<@x, @der_x, {[0,1]}>] {

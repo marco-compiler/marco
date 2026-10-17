@@ -1,0 +1,73 @@
+// RUN: marco-opt %s --split-input-file --insert-fmi3-info | FileCheck %s
+
+// COM: Simple First Order System: Inputs
+
+// CHECK:       fmi3.variable "time"(vr = 0, causality = independent, variability = continuous, type = f64, {dimensions = []})
+// CHECK:       fmi3.variable "g"(vr = 1, causality = input, variability = continuous, type = f64, {dimensions = []})
+// CHECK:       fmi3.variable "x"(vr = 2, causality = local, variability = continuous, type = f64, {dimensions = []})
+// CHECK:       fmi3.variable "der_x"(vr = 3, causality = local, variability = continuous, type = f64, {dimensions = []})
+// CHECK:       fmi3.inputs [1 : i32]
+
+bmodelica.model @Start der = [<@x, @der_x>] {
+    bmodelica.variable @g : !bmodelica.variable<!bmodelica.real, input>
+    bmodelica.variable @x : !bmodelica.variable<!bmodelica.real>
+    %0 = bmodelica.equation_template inductions = [] {
+      %3 = bmodelica.constant #bmodelica<int 2> : !bmodelica.int
+      %4 = bmodelica.variable.get @g : !bmodelica.real
+      %5 = bmodelica.equation_side %4 : tuple<!bmodelica.real>
+      %6 = bmodelica.equation_side %3 : tuple<!bmodelica.int>
+      bmodelica.equation_sides %5, %6 : tuple<!bmodelica.real>, tuple<!bmodelica.int>
+    }
+    %1 = bmodelica.equation_template inductions = [] {
+      %3 = bmodelica.variable.get @x : !bmodelica.real
+      %4 = bmodelica.variable.get @g : !bmodelica.real
+      %5 = bmodelica.equation_side %3 : tuple<!bmodelica.real>
+      %6 = bmodelica.equation_side %4 : tuple<!bmodelica.real>
+      bmodelica.equation_sides %5, %6 : tuple<!bmodelica.real>, tuple<!bmodelica.real>
+    }
+    %2 = bmodelica.equation_template inductions = [] {
+      %3 = bmodelica.constant #bmodelica<int 1> : !bmodelica.int
+      %4 = bmodelica.variable.get @der_x : !bmodelica.real
+      %5 = bmodelica.variable.get @x : !bmodelica.real
+      %6 = bmodelica.sub %3, %5 : !bmodelica.int, !bmodelica.real -> !bmodelica.real
+      %7 = bmodelica.equation_side %4 : tuple<!bmodelica.real>
+      %8 = bmodelica.equation_side %6 : tuple<!bmodelica.real>
+      bmodelica.equation_sides %7, %8 : tuple<!bmodelica.real>, tuple<!bmodelica.real>
+    }
+    bmodelica.variable @der_x : !bmodelica.variable<!bmodelica.real>
+    bmodelica.start @g {
+      %3 = bmodelica.constant #bmodelica<real 0.000000e+00> : !bmodelica.real
+      bmodelica.yield %3 : !bmodelica.real
+    } {each = false, fixed = false, implicit = true}
+    bmodelica.start @x {
+      %3 = bmodelica.constant #bmodelica<real 0.000000e+00> : !bmodelica.real
+      bmodelica.yield %3 : !bmodelica.real
+    } {each = false, fixed = false, implicit = true}
+    bmodelica.start @der_x {
+      %3 = bmodelica.constant #bmodelica<real 0.000000e+00> : !bmodelica.real
+      bmodelica.yield %3 : !bmodelica.real
+    } {each = false, fixed = false, implicit = true}
+    bmodelica.start @der_x {
+      %3 = bmodelica.constant #bmodelica<real 0.000000e+00> : !bmodelica.real
+      bmodelica.yield %3 : !bmodelica.real
+    } {each = false, fixed = false, implicit = true}
+    bmodelica.initial {
+      bmodelica.scc {
+        bmodelica.equation_instance %0, match = @g
+      }
+      bmodelica.scc {
+        bmodelica.equation_instance %1, match = @x
+      }
+      bmodelica.scc {
+        bmodelica.equation_instance %2, match = @der_x
+      }
+    }
+    bmodelica.dynamic {
+      bmodelica.scc {
+        bmodelica.equation_instance %0, match = @g
+      }
+      bmodelica.scc {
+        bmodelica.equation_instance %2, match = @der_x
+      }
+    }
+  }

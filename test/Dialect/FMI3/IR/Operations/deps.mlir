@@ -2,10 +2,10 @@
 
 // COM: Simple First Order System: Unknowns
 
-// CHECK:       fmi3.variable "time" vr = 0 causality = independent variability = continuous {dimensions = []} : f64
-// CHECK:       fmi3.variable "x" vr = 1 causality = local variability = continuous {dimensions = [], is_exact_initial = true} : f64
-// CHECK:       fmi3.start vr = 1 {start_value = 0.000000e+00 : f64} : f64
-// CHECK:       fmi3.variable "der_x" vr = 2 causality = local variability = continuous {dimensions = []} : f64
+// CHECK:       fmi3.variable "time"(vr = 0, causality = independent, variability = continuous, type = f64, {dimensions = []})
+// CHECK:       fmi3.variable "x"(vr = 1, causality = local, variability = continuous, type = f64, {dimensions = [], is_exact_initial = true})
+// CHECK:       fmi3.start vr = 1 {start_value = 0.000000e+00 : f64, type = f64}
+// CHECK:       fmi3.variable "der_x"(vr = 2, causality = local, variability = continuous, type = f64, {dimensions = []})
 // CHECK-NOT:   fmi3.start vr = 2
 // CHECK:       fmi3.unknowns [2 : i32]
 // CHECK:       fmi3.initial_dep vr = 2 {initial_deps = [1 : i32]}
@@ -62,13 +62,13 @@
 
 // COM: Simple First Order System (2 states)
 
-// CHECK:       fmi3.variable "time" vr = 0 causality = independent variability = continuous {dimensions = []} : f64
-// CHECK:       fmi3.variable "a" vr = 1 causality = parameter variability = fixed {dimensions = [], is_exact_initial = true} : i64
+// CHECK:       fmi3.variable "time"(vr = 0, causality = independent, variability = continuous, type = f64, {dimensions = []})
+// CHECK:       fmi3.variable "a"(vr = 1, causality = parameter, variability = fixed, type = i64, {dimensions = [], is_exact_initial = true})
 // CHECK:       fmi3.start vr = 1
-// CHECK:       fmi3.variable "x" vr = 2 causality = local variability = continuous {dimensions = []} : f64
-// CHECK:       fmi3.variable "y" vr = 3 causality = local variability = continuous {dimensions = []} : f64
-// CHECK:       fmi3.variable "der_x" vr = 4 causality = local variability = continuous {dimensions = []} : f64
-// CHECK:       fmi3.variable "der_y" vr = 5 causality = local variability = continuous {dimensions = []} : f64
+// CHECK:       fmi3.variable "x"(vr = 2, causality = local, variability = continuous, type = f64, {dimensions = []})
+// CHECK:       fmi3.variable "y"(vr = 3, causality = local, variability = continuous, type = f64, {dimensions = []})
+// CHECK:       fmi3.variable "der_x"(vr = 4, causality = local, variability = continuous, type = f64, {dimensions = []})
+// CHECK:       fmi3.variable "der_y"(vr = 5, causality = local, variability = continuous, type = f64, {dimensions = []})
 // CHECK:       fmi3.unknowns [2 : i32, 3 : i32, 4 : i32, 5 : i32]
 // CHECK:       fmi3.initial_dep vr = 2 {initial_deps = []}
 // CHECK:       fmi3.initial_dep vr = 3 {initial_deps = [1 : i32]}
@@ -187,15 +187,15 @@ bmodelica.model @Example_1 der = [<@x, @der_x>, <@y, @der_y>] {
 
 // COM: Simple First Order System (array)
 
-// CHECK:       fmi3.variable "time" vr = 0 causality = independent variability = continuous {dimensions = []} : f64
-// CHECK:       fmi3.variable "n" vr = 1 causality = parameter variability = fixed {dimensions = [], is_exact_initial = true} : i64
+// CHECK:       fmi3.variable "time"(vr = 0, causality = independent, variability = continuous, type = f64, {dimensions = []})
+// CHECK:       fmi3.variable "n"(vr = 1, causality = parameter, variability = fixed, type = i64, {dimensions = [], is_exact_initial = true})
 // CHECK:       fmi3.start vr = 1
-// CHECK:       fmi3.variable "x0" vr = 2 causality = parameter variability = fixed {dimensions = [2], is_exact_initial = true} : f64
+// CHECK:       fmi3.variable "x0"(vr = 2, causality = parameter, variability = fixed, type = f64, {dimensions = [2], is_exact_initial = true})
 // CHECK:       fmi3.start vr = 2
-// CHECK:       fmi3.variable "u" vr = 3 causality = parameter variability = fixed {dimensions = [2], is_exact_initial = true} : f64
+// CHECK:       fmi3.variable "u"(vr = 3, causality = parameter, variability = fixed, type = f64, {dimensions = [2], is_exact_initial = true})
 // CHECK:       fmi3.start vr = 3
-// CHECK:       fmi3.variable "x" vr = 4 causality = local variability = continuous {dimensions = [2]} : f64
-// CHECK:       fmi3.variable "der_x" vr = 5 causality = local variability = continuous {dimensions = [2]} : f64
+// CHECK:       fmi3.variable "x"(vr = 4, causality = local, variability = continuous, type = f64, {dimensions = [2]})
+// CHECK:       fmi3.variable "der_x"(vr = 5, causality = local, variability = continuous, type = f64, {dimensions = [2]})
 // CHECK:       fmi3.unknowns [4 : i32, 5 : i32]
 // CHECK:       fmi3.initial_dep vr = 4 {initial_deps = [2 : i32]}
 // CHECK:       fmi3.initial_dep vr = 5 {initial_deps = [3 : i32, 2 : i32]}

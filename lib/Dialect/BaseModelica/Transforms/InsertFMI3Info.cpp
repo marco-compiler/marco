@@ -344,14 +344,15 @@ mlir::LogicalResult InsertFMI3InfoPass::processModelOp(ModelOp modelOp) {
 
     bool isStateOrDer = false;
     variables[variable.getSymName()] = i;
-    if(getCausality(variable)==mlir::fmi3::Causality::Output){
-      outputs.push_back(i);
-    }else if(getCausality(variable)==mlir::fmi3::Causality::Local){
+    if(getCausality(variable)==mlir::fmi3::Causality::Local || getCausality(variable)==mlir::fmi3::Causality::Output){
       for(auto state : statesAndDers){
         if(variable.getSymName()==state.first || variable.getSymName()==state.second){
           isStateOrDer=true;
           break;
         }
+      }
+      if(getCausality(variable)==mlir::fmi3::Causality::Output){
+        outputs.push_back(i);
       }
     }else if(getCausality(variable)==mlir::fmi3::Causality::Input) {
       inputs.push_back(i);
@@ -572,7 +573,7 @@ mlir::fmi3::VariableOp InsertFMI3InfoPass::createVariableOp(mlir::OpBuilder &bui
       varOp.setCausality(mlir::fmi3::Causality::CalculatedParameter);
     }
   }else{ 
-    if(getCausality(var) != mlir::fmi3::Causality::Input){
+    if(getCausality(var) == mlir::fmi3::Causality::Input){
       // must consider input changes
       hasStartValue.insert(var.getSymName());
     }
@@ -682,16 +683,16 @@ mlir::Type InsertFMI3InfoPass::getType(mlir::OpBuilder &builder, VariableOp var)
 }
 
 mlir::fmi3::Causality InsertFMI3InfoPass::getCausality(VariableOp var){
+  if(var.isInput()){
+    return mlir::fmi3::Causality::Input;
+  }
+  if(var.isOutput()){
+    return mlir::fmi3::Causality::Output;
+  }
   if(var.isParameter()){
-      return mlir::fmi3::Causality::Parameter;
-    }
-    if(var.isInput()){
-      return mlir::fmi3::Causality::Input;
-    }
-    if(var.isOutput()){
-      return mlir::fmi3::Causality::Output;
-    }
-    return mlir::fmi3::Causality::Local;  // local state
+    return mlir::fmi3::Causality::Parameter;
+  }
+  return mlir::fmi3::Causality::Local;  // local state
 }
 
 mlir::fmi3::Variability InsertFMI3InfoPass::getVariability(VariableOp var){

@@ -21,13 +21,13 @@ module {
     fmi3.model_CoSimulation {modelIdentifier = "Test"}
     fmi3.start_time unspecified
     fmi3.end_time unspecified
-    fmi3.variable "time" vr = 0 causality = independent variability = continuous {dimensions = []} : f64
-    fmi3.variable "a" vr = 1 causality = parameter variability = fixed {dimensions = [], is_exact_initial = true} : i32
-    fmi3.start vr = 1 {start_value = 2 : i32} : i64
-    fmi3.variable "x" vr = 2 causality = local variability = continuous {dimensions = []} : f64
-    fmi3.variable "u" vr = 3 causality = parameter variability = fixed {dimensions = [2], is_exact_initial = true} : f64
-    fmi3.start vr = 3 {start_value = dense<1.000000e+00> : tensor<2xf64>} : f64
-    fmi3.variable "der_x" vr = 4 causality = local variability = continuous {dimensions = []} : f64
+    fmi3.variable "time"(vr = 0, causality = independent, variability = continuous, type = f64, {dimensions = []})
+    fmi3.variable "a"(vr = 1, causality = parameter, variability = fixed, type = i32, {dimensions = [], is_exact_initial = true})
+    fmi3.start vr = 1 {start_value = 2 : i32, type = i64}
+    fmi3.variable "x"(vr = 2, causality = local, variability = continuous, type = f64, {dimensions = []})
+    fmi3.variable "u"(vr = 3, causality = parameter, variability = fixed, type = f64, {dimensions = [2], is_exact_initial = true})
+    fmi3.start vr = 3 {start_value = dense<1.000000e+00> : tensor<2xf64>, type = f64}
+    fmi3.variable "der_x" (vr = 4, causality = local, variability = continuous, type = f64, {dimensions = []})
     fmi3.derivative vr = 4 {derived_vr = 2 : i32}
     fmi3.dynamic_dep vr = 4 {dynamic_deps = [2 : i32]}
 }

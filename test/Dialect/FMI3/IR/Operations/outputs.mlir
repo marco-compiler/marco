@@ -2,11 +2,11 @@
 
 // COM: Simple First Order System: Outputs
 
-// CHECK:       fmi3.variable "time" vr = 0 causality = independent variability = continuous {dimensions = []} : f64
-// CHECK:       fmi3.variable "x" vr = 1 causality = output variability = continuous {dimensions = []} : f64
-// CHECK:       fmi3.variable "y" vr = 2 causality = output variability = continuous {dimensions = []} : f64
-// CHECK:       fmi3.variable "der_x" vr = 3 causality = local variability = continuous {dimensions = []} : f64
-// CHECK:       fmi3.variable "der_y" vr = 4 causality = local variability = continuous {dimensions = []} : f64
+// CHECK:       fmi3.variable "time"(vr = 0, causality = independent, variability = continuous, type = f64, {dimensions = []})
+// CHECK:       fmi3.variable "x"(vr = 1, causality = output, variability = continuous, type = f64, {dimensions = []})
+// CHECK:       fmi3.variable "y"(vr = 2, causality = output, variability = continuous, type = f64, {dimensions = []})
+// CHECK:       fmi3.variable "der_x"(vr = 3, causality = local, variability = continuous, type = f64, {dimensions = []})
+// CHECK:       fmi3.variable "der_y"(vr = 4, causality = local, variability = continuous, type = f64, {dimensions = []})
 // CHECK:       fmi3.outputs [1 : i32, 2 : i32]
 
 bmodelica.model @Example_1 der = [<@x, @der_x>, <@y, @der_y>] {

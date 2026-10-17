@@ -2,8 +2,8 @@
 
 // COM: Simple Scalar Variable (algebraic variable, no start value) -> WITHOUT GETTER SETTER
 
-// CHECK:       fmi3.variable "time" vr = 0 causality = independent variability = continuous {dimensions = []} : f64
-// CHECK:       fmi3.variable "x" vr = 1 causality = local variability = continuous {dimensions = [], is_algebraic = true} : f64
+// CHECK:       fmi3.variable "time"(vr = 0, causality = independent, variability = continuous, type = f64, {dimensions = []})
+// CHECK:       fmi3.variable "x"(vr = 1, causality = local, variability = continuous, type = f64, {dimensions = [], is_algebraic = true})
 // CHECK-NOT:   fmi3.start vr = 1
 
 bmodelica.model @Test {
@@ -30,10 +30,10 @@ bmodelica.model @Test {
 
 // COM: Simple First Order System
 
-// CHECK:       fmi3.variable "time" vr = 0 causality = independent variability = continuous {dimensions = []} : f64
-// CHECK:       fmi3.variable "x" vr = 1 causality = local variability = continuous {dimensions = []} : f64
+// CHECK:       fmi3.variable "time"(vr = 0, causality = independent, variability = continuous, type = f64, {dimensions = []})
+// CHECK:       fmi3.variable "x"(vr = 1, causality = local, variability = continuous, type = f64, {dimensions = []})
 // CHECK-NOT:   fmi3.start vr = 1
-// CHECK:       fmi3.variable "der_x" vr = 2 causality = local variability = continuous {dimensions = []} : f64
+// CHECK:       fmi3.variable "der_x"(vr = 2, causality = local, variability = continuous, type = f64, {dimensions = []})
 // CHECK-NOT:   fmi3.start vr = 2
 
 bmodelica.model @Example_1 der = [<@x, @der_x>] {
@@ -88,10 +88,10 @@ bmodelica.model @Example_1 der = [<@x, @der_x>] {
 
 // COM: Simple First Order System: Start value
 
-// CHECK:       fmi3.variable "time" vr = 0 causality = independent variability = continuous {dimensions = []} : f64
-// CHECK:       fmi3.variable "x" vr = 1 causality = local variability = continuous {dimensions = [], is_exact_initial = true} : f64
-// CHECK:       fmi3.start vr = 1 {start_value = 0.000000e+00 : f64} : f64
-// CHECK:       fmi3.variable "der_x" vr = 2 causality = local variability = continuous {dimensions = []} : f64
+// CHECK:       fmi3.variable "time"(vr = 0, causality = independent, variability = continuous, type = f64, {dimensions = []})
+// CHECK:       fmi3.variable "x"(vr = 1, causality = local, variability = continuous, type = f64, {dimensions = [], is_exact_initial = true})
+// CHECK:       fmi3.start vr = 1 {start_value = 0.000000e+00 : f64, type = f64}
+// CHECK:       fmi3.variable "der_x"(vr = 2, causality = local, variability = continuous, type = f64, {dimensions = []})
 // CHECK-NOT:   fmi3.start vr = 2
 
  bmodelica.model @Start der = [<@x, @der_x>] {
@@ -143,16 +143,16 @@ bmodelica.model @Example_1 der = [<@x, @der_x>] {
 // -----
 
 // COM: Simple First Order System: Start value (using Array)
-// CHECK:       fmi3.variable "time" vr = 0 causality = independent variability = continuous {dimensions = []} : f64
-// CHECK:       fmi3.variable "n" vr = 1 causality = parameter variability = fixed {dimensions = [], is_exact_initial = true} : i64
-// CHECK:       fmi3.start vr = 1 {start_value = 2 : i64} : i64
-// CHECK:       fmi3.variable "x0" vr = 2 causality = parameter variability = fixed {dimensions = [2], is_exact_initial = true} : f64
-// CHECK:       fmi3.start vr = 2 {start_value = dense<[2.000000e+00, 4.000000e+00]> : tensor<2xf64>} : f64
-// CHECK:       fmi3.variable "u" vr = 3 causality = parameter variability = fixed {dimensions = [2], is_exact_initial = true} : f64
-// CHECK:       fmi3.start vr = 3 {start_value = dense<1.000000e+00> : tensor<2xf64>} : f64
-// CHECK:       fmi3.variable "x" vr = 4 causality = local variability = continuous {dimensions = [2]} : f64
+// CHECK:       fmi3.variable "time"(vr = 0, causality = independent, variability = continuous, type = f64, {dimensions = []})
+// CHECK:       fmi3.variable "n"(vr = 1, causality = parameter, variability = fixed, type = i64, {dimensions = [], is_exact_initial = true})
+// CHECK:       fmi3.start vr = 1 {start_value = 2 : i64, type = i64}
+// CHECK:       fmi3.variable "x0"(vr = 2, causality = parameter, variability = fixed, type = f64, {dimensions = [2], is_exact_initial = true})
+// CHECK:       fmi3.start vr = 2 {start_value = dense<[2.000000e+00, 4.000000e+00]> : tensor<2xf64>, type = f64}
+// CHECK:       fmi3.variable "u"(vr = 3, causality = parameter, variability = fixed, type = f64, {dimensions = [2], is_exact_initial = true})
+// CHECK:       fmi3.start vr = 3 {start_value = dense<1.000000e+00> : tensor<2xf64>, type = f64}
+// CHECK:       fmi3.variable "x"(vr = 4, causality = local, variability = continuous, type = f64, {dimensions = [2]})
 // CHECK-NOT:   fmi3.start vr = 4
-// CHECK:       fmi3.variable "der_x" vr = 5 causality = local variability = continuous {dimensions = [2]} : f64
+// CHECK:       fmi3.variable "der_x"(vr = 5, causality = local, variability = continuous, type = f64, {dimensions = [2]})
 // CHECK-NOT:   fmi3.start vr = 5
 
 bmodelica.model @Array der = [<@x, @der_x, {[0,1]}>] {
