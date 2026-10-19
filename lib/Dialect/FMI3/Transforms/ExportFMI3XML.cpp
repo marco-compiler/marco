@@ -37,11 +37,11 @@ public:
 
   template <typename T>
   void printAttrVec(llvm::StringRef attrName, llvm::ArrayRef<T> attrValues){
+    os << " " << attrName << "=\"";
     if(!attrValues.empty()){
-      os << " " << attrName << "=\"";
       os << llvm::formatv("{0:$[ ]}", llvm::make_range(attrValues.begin(), attrValues.end()));
-      os << "\"";
     }
+    os << "\"";
   }
 
   void printStartAttr(llvm::StringRef attrName, mlir::Attribute startAttr){
@@ -279,7 +279,7 @@ void ExportFMI3XMLPass::runOnOperation() {
     if(!var.getDimensions().empty()){
       xml.closeTag();
     }
-    if(var.getIsAlgebraic()){ /* For Model Structure */
+    if(var.getIsAlgebraic() && var.getCausality() == Causality::Local){ /* For Model Structure */
       algebraics.push_back(var.getValueReference());
     }
   }

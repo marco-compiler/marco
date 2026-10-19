@@ -65,6 +65,11 @@ namespace {
     }
   };
 
+  struct VisitedVar {
+    std::string varName;
+    IndexSet indices;
+  };
+
   class DependentDepsMap {
     llvm::StringMap<llvm::DenseMap<IndexSet, DependencyMap>> dependentDeps;
 
@@ -88,7 +93,7 @@ namespace {
       return dependentDeps;
     }
 
-    std::set<std::string> findInitialDeps(llvm::SmallSetVector<llvm::StringRef, 1> &initialExactVars, DepVar var, llvm::SmallVector<DepVar> &queue){
+    std::set<std::string> findInitialDeps(llvm::SmallSetVector<llvm::StringRef, 1> &initialExactVars, DepVar var, llvm::SmallVector<VisitedVar> &queue, bool timeDep){
       for(auto visiting : queue){
         if(var.varName == visiting.varName && var.indices == visiting.indices){
           // variable already in the queue
@@ -96,7 +101,7 @@ namespace {
         }
       }
       // add variable in queue
-      queue.push_back(var);
+      queue.push_back({var.varName.str(), var.indices});
       std::set<std::string> result;
       // TODO : NEED TO BE CHECKED lookup(var.indices) lookup indices containing var.indices
       auto depMap = lookupDeps(DepVar{var.varName, var.indices});
@@ -109,7 +114,7 @@ namespace {
           // DEBUG PRINT
           // llvm::errs() << depName << " has INITIAL EXACT \n";
           result.insert(depName.str());
-          if(result.size() == initialExactVars.size() + 1){
+          if(result.size() == initialExactVars.size() + timeDep){
             break;
           }
         }else{
@@ -117,9 +122,9 @@ namespace {
 
           // DEBUG PRINT
           // llvm::errs() << depName << " is CALCULATED \n";
-          auto deps = findInitialDeps(initialExactVars, DepVar{depName, depMap.lookupDepVarIndices(depName)}, queue);
+          auto deps = findInitialDeps(initialExactVars, DepVar{depName, depMap.lookupDepVarIndices(depName)}, queue, timeDep);
           result.insert(deps.begin(), deps.end());
-          if(deps.size() == initialExactVars.size() + 1){
+          if(result.size() == initialExactVars.size() + timeDep){
             break;
           }
         }
@@ -130,14 +135,14 @@ namespace {
     }
 
     // TODO: should optimized
-    llvm::StringMap<llvm::DenseMap<IndexSet, llvm::SmallVector<std::string>>> findAllInitialDependencies(llvm::SmallSetVector<llvm::StringRef, 1> &initialExactVars) {
+    llvm::StringMap<llvm::DenseMap<IndexSet, llvm::SmallVector<std::string>>> findAllInitialDependencies(llvm::SmallSetVector<llvm::StringRef, 1> &initialExactVars, bool timeDep) {
       llvm::StringMap<llvm::DenseMap<IndexSet, llvm::SmallVector<std::string>>> initialDepMap;
       for(auto &[k, v] : dependentDeps){
         for(auto &[varIndices, depMap]: v){
           // DEBUG PRINT
           // llvm::errs() << "Stat findDep for variable " << k << " " << varIndices << " \n";
-          llvm::SmallVector<DepVar> queue;
-          for(auto dep : findInitialDeps(initialExactVars, DepVar{k, varIndices}, queue)){
+          llvm::SmallVector<VisitedVar> queue;
+          for(auto dep : findInitialDeps(initialExactVars, DepVar{k, varIndices}, queue, timeDep)){
             // DEBUG PRINT
             // llvm::errs() << "Found " << dep << " \n";
             initialDepMap[k][varIndices].push_back(dep);
@@ -801,6 +806,7 @@ mlir::LogicalResult InsertFMI3InfoPass::createDependencyMap(ModelOp modelOp, llv
   auto storage = bridge::Storage::create();
   llvm::SmallVector<EquationBridge *> equationPtrs;
   mlir::SymbolTableCollection symbolTableCollection;
+  bool timeDep{false};
 
 
   for (VariableOp variableOp : modelOp.getVariables()) {
@@ -871,6 +877,7 @@ mlir::LogicalResult InsertFMI3InfoPass::createDependencyMap(ModelOp modelOp, llv
           }
           // add Time dependencies:
           equation->getOp().getTemplate().walk([&] (TimeOp time){
+            timeDep = true;
             initialDependentDeps.addDep(DepVar{access.getVariable().getRootReference(), writeIndices}, DepVar{"time", IndexSet{}});
           });
         }
@@ -879,7 +886,8 @@ mlir::LogicalResult InsertFMI3InfoPass::createDependencyMap(ModelOp modelOp, llv
     }
     
     // transitive closure
-    initialDepMap = initialDependentDeps.findAllInitialDependencies(hasStartValue);
+    initialDepMap = initialDependentDeps.findAllInitialDependencies(hasStartValue, timeDep);
+    
 
     // DEBUG PRINT
     // llvm::errs() << "PRINT DEPS AFTER FIND (out find func)\n";

@@ -1138,10 +1138,10 @@ void CodeGenAction::buildMLIRLoweringPipeline(mlir::PassManager &pm) {
   pm.addNestedPass<mlir::func::FuncOp>(
       mlir::memref::createExpandStridedMetadataPass());
 
-  // Move loop-independent code outside of loops.
-  if (ci.getCodeGenOptions().loopHoisting) {
-    pm.addNestedPass<mlir::func::FuncOp>(createAggressiveLICMPass());
-  }
+  // // Move loop-independent code outside of loops.
+  // if (ci.getCodeGenOptions().loopHoisting) {
+  //   pm.addNestedPass<mlir::func::FuncOp>(createAggressiveLICMPass());
+  // }
 
   pm.addNestedPass<mlir::func::FuncOp>(mlir::createLowerAffinePass());
   pm.addNestedPass<mlir::func::FuncOp>(mlir::createSCFToControlFlowPass());
