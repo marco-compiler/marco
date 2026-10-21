@@ -426,6 +426,14 @@ mlir::LogicalResult InsertFMI3InfoPass::processModelOp(ModelOp modelOp) {
     dynamics.insert(outputs.begin(), outputs.end());
   }
 
+  // Model Variables with initial exact value
+  builder.setInsertionPointToEnd(moduleOp.getBody());
+  llvm::SmallVector<int32_t> startsVrs;
+  for(auto var_name : hasStartValue){
+    startsVrs.push_back(variables.lookup(var_name));
+  }
+  builder.create<mlir::fmi3::StartsOp>(moduleOp.getLoc(), builder.getI32ArrayAttr(startsVrs));
+
 
   // Model Deps for unknown var
   llvm::SmallVector<EquationInstanceOp> initialEqs;
