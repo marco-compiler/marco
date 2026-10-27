@@ -123,6 +123,8 @@ def FMI3_CosimulationOp : FMI3_Op<"model_CoSimulation",
         DefaultValuedAttr<BoolAttr, "false">:$needsExecutionTool,
         DefaultValuedAttr<BoolAttr, "true">:$canBeInstantiatedOnlyOncePerProcess,
         DefaultValuedAttr<BoolAttr, "true">:$canGetAndSetFMUState,
+        DefaultValuedAttr<BoolAttr, "false">:$hasEventMode,
+        DefaultValuedAttr<BoolAttr, "false">:$providesIntermediateUpdate,
         DefaultValuedAttr<I32Attr, "0">:$maxOutputDerivativeOrder
         );
 

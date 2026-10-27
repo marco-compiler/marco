@@ -447,9 +447,9 @@ protected:
     // return mlir::success();
   }
   
-  mlir::LogicalResult createGetTotalNum(mlir::PatternRewriter &rewriter, mlir::Location loc, mlir::ArrayAttr varAttrs, mlir::ArrayAttr dimAttrs)const {
+  mlir::LogicalResult createGetTotalNumVariables(mlir::PatternRewriter &rewriter, mlir::Location loc, mlir::ArrayAttr varAttrs, mlir::ArrayAttr dimAttrs)const {
     auto funcOp = rewriter.create<mlir::func::FuncOp>(
-        loc, "getTotalNumOf"+getFuncName(),
+        loc, "getTotalNumVariablesOf"+getFuncName(),
         rewriter.getFunctionType(mlir::ValueRange{}, rewriter.getI64Type()));
     mlir::Block *entryBlock = funcOp.addEntryBlock();
     rewriter.setInsertionPointToStart(entryBlock);
@@ -460,9 +460,9 @@ protected:
     return mlir::success();
   }
   
-  mlir::LogicalResult createGetTotalSize(mlir::PatternRewriter &rewriter, mlir::Location loc, mlir::ArrayAttr varAttrs, mlir::ArrayAttr dimAttrs)const {
+  mlir::LogicalResult createGetTotalNumValues(mlir::PatternRewriter &rewriter, mlir::Location loc, mlir::ArrayAttr varAttrs, mlir::ArrayAttr dimAttrs)const {
     auto funcOp = rewriter.create<mlir::func::FuncOp>(
-        loc, "getTotalSizeOf"+getFuncName(),
+        loc, "getTotalNumValuesOf"+getFuncName(),
         rewriter.getFunctionType(mlir::ValueRange{}, rewriter.getI64Type()));
     mlir::Block *entryBlock = funcOp.addEntryBlock();
     rewriter.setInsertionPointToStart(entryBlock);
@@ -546,10 +546,10 @@ public:
     if (mlir::failed(createSetters(rewriter, loc, op.getVrs(), op.getDim(), op.getType()))) {
       return mlir::failure();
     }
-    if (mlir::failed(createGetTotalNum(rewriter, loc, op.getVrs(), op.getDim()))) {
+    if (mlir::failed(createGetTotalNumVariables(rewriter, loc, op.getVrs(), op.getDim()))) {
       return mlir::failure();
     }
-    if (mlir::failed(createGetTotalSize(rewriter, loc, op.getVrs(), op.getDim()))) {
+    if (mlir::failed(createGetTotalNumValues(rewriter, loc, op.getVrs(), op.getDim()))) {
       return mlir::failure();
     }
     if (mlir::failed(createIsType(rewriter, loc, op.getVrs()))) {
