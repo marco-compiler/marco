@@ -714,7 +714,7 @@ mlir::fmi3::Variability InsertFMI3InfoPass::getVariability(VariableOp var){
     }else if(var.isDiscrete()){
       return mlir::fmi3::Variability::Discrete;
     }else{
-      if(var.isParameter()){
+      if(var.isParameter() && !var.isInput()){
         return mlir::fmi3::Variability::Fixed;
       }
       return mlir::fmi3::Variability::Continuous; // continuous
