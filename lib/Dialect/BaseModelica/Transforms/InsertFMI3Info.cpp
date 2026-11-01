@@ -322,6 +322,7 @@ mlir::LogicalResult InsertFMI3InfoPass::processModelOp(ModelOp modelOp) {
                                     
   // Model Variables and Start value
   llvm::SmallSetVector<llvm::StringRef, 1> hasStartValue;
+  llvm::SmallVector<int32_t> constants;
   llvm::SmallVector<int32_t> inputs;
   llvm::SmallVector<int32_t> outputs;
   llvm::SmallSetVector<int32_t, 1> dynamics;
@@ -376,6 +377,9 @@ mlir::LogicalResult InsertFMI3InfoPass::processModelOp(ModelOp modelOp) {
       }
     }else if(getCausality(variable)==mlir::fmi3::Causality::Input) {
       inputs.push_back(i);
+    }
+    if(getVariability(variable)==mlir::fmi3::Variability::Constant) {
+      constants.push_back(i);
     }
     auto start = starts.lookup(variable.getSymName());
     varOps[i] = createVariableOp(builder, moduleOp, variable, i, start, isStateOrDer, unknowns, hasStartValue);
@@ -447,6 +451,8 @@ mlir::LogicalResult InsertFMI3InfoPass::processModelOp(ModelOp modelOp) {
   for(auto var_name : hasStartValue){
     startsVrs.push_back(variables.lookup(var_name));
   }
+  // add constants to startsVrs
+  startsVrs.append(constants.begin(), constants.end());
   builder.create<mlir::fmi3::StartsOp>(moduleOp.getLoc(), builder.getI32ArrayAttr(startsVrs));
 
 
