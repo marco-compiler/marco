@@ -680,6 +680,10 @@ def InsertFMI3InfoPass
         "mlir::fmi3::FMI3Dialect"
     ];
 
+    let options = [
+        Option<"solver", "solver", "std::string", "", "Solver">
+    ];
+
     let constructor = "mlir::bmodelica::createInsertFMI3InfoPass()";
 }
 

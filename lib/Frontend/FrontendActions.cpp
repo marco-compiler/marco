@@ -969,7 +969,9 @@ void CodeGenAction::buildMLIRModelSolvingPipeline(mlir::PassManager &pm) {
 
     // emit fmu xml
   if (ci.getFrontendOptions().fmu) {
-    pm.addPass(mlir::bmodelica::createInsertFMI3InfoPass());
+    mlir::bmodelica::InsertFMI3InfoPassOptions options;
+    options.solver = ci.getSimulationOptions().solver;
+    pm.addPass(mlir::bmodelica::createInsertFMI3InfoPass(options));
     std::unique_ptr<llvm::raw_ostream> xmlFile;
     if(!ci.getFrontendOptions().fmuXmlPath.empty()){
       xmlFile = ci.createOutputFile(ci.getFrontendOptions().fmuXmlPath, false, true, true);

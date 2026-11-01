@@ -4,7 +4,7 @@
 #include "mlir/Pass/Pass.h"
 
 namespace mlir::bmodelica {
-#define GEN_PASS_DECL_INSERTFMI3INFO
+#define GEN_PASS_DECL_UPDATEFMI3INFOPASS
 #include "marco/Dialect/BaseModelica/Transforms/Passes.h.inc"
 
 std::unique_ptr<mlir::Pass> createUpdateFMI3InfoPass();

@@ -275,9 +275,24 @@ mlir::LogicalResult InsertFMI3InfoPass::processModelOp(ModelOp modelOp) {
   // Model Description
   builder.setInsertionPointToEnd(moduleOp.getBody());
   builder.create<mlir::fmi3::ModelDescOp>(modelOp.getLoc(), getTime());
-  // Model Description
+  // Co-Simulation Description
   builder.setInsertionPointToEnd(moduleOp.getBody());
-  builder.create<mlir::fmi3::CosimulationOp>(modelOp.getLoc(), modelOp.getSymName());
+  auto cs = builder.create<mlir::fmi3::CosimulationOp>(modelOp.getLoc(), modelOp.getSymName());
+  // TODO: FMUGetState / FMUSetState now supports only 64-bit (default bit-width)
+  moduleOp.walk([&](mlir::fmi3::RealBitWidthOp realBitOp){
+    if(realBitOp.getBitwidth()!=64){
+      cs.setCanGetAndSetFMUState(false);
+    }
+  });
+  moduleOp.walk([&](mlir::fmi3::IntegerBitWidthOp intBitOp){
+    if(intBitOp.getBitwidth()!=64){
+      cs.setCanGetAndSetFMUState(false);
+    }
+  });
+  // ida solver has fixed step size
+  if(solver == "ida"){
+    cs.setCanHandleVariableCommunicationStepSize(false);
+  }
 
   
   
@@ -953,5 +968,9 @@ namespace mlir::bmodelica {
 
 std::unique_ptr<mlir::Pass> createInsertFMI3InfoPass() {
   return std::make_unique<InsertFMI3InfoPass>();
+}  
+
+std::unique_ptr<mlir::Pass> createInsertFMI3InfoPass(const InsertFMI3InfoPassOptions &options) {
+  return std::make_unique<InsertFMI3InfoPass>(options);
 }  
 } // namespace mlir::bmodelica
