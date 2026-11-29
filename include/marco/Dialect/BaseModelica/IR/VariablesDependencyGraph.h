@@ -62,6 +62,9 @@ public:
   /// Check if the graph contains cycles.
   bool hasCycles() const;
 
+  /// Get the groups of variables depending on each other.
+  llvm::SmallVector<llvm::SmallVector<VariableOp>> getCycles() const;
+
   /// Perform a post-order visit of the graph and get the ordered
   /// variables.
   llvm::SmallVector<VariableOp> postOrder() const;

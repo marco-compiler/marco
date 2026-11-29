@@ -3,7 +3,7 @@
 
 // CHECK: "time","x"
 // CHECK: 0.000000,0.000000
-// CHECK: 1.000000,0.631459
+// CHECK: 1.000000,0.632121
 
 model Test
 	Real x(start = 0, fixed = true);

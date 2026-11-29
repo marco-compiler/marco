@@ -1,4 +1,7 @@
 #include "marco/Modeling/MCIM.h"
+#include "marco/Modeling/AccessFunctionConstant.h"
+#include "marco/Modeling/DimensionAccessDimension.h"
+#include "marco/Modeling/DimensionAccessRange.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 
@@ -1412,4 +1415,112 @@ TEST(MCIM_UnderdimensionedEquations, columnsFilter) {
   EXPECT_FALSE(result.get(6, {0, 1}));
   EXPECT_FALSE(result.get(6, {1, 0}));
   EXPECT_FALSE(result.get(6, {1, 1}));
+}
+
+//===----------------------------------------------------------------------===//
+// Accesses reaching indices outside the variable space
+//===----------------------------------------------------------------------===//
+
+static std::unique_ptr<AccessFunction>
+buildRangeAccess(mlir::MLIRContext *context, uint64_t numOfDimensions,
+                 Range range) {
+  llvm::SmallVector<std::unique_ptr<DimensionAccess>, 1> results;
+  results.push_back(std::make_unique<DimensionAccessRange>(context, range));
+  return AccessFunction::build(context, numOfDimensions, results);
+}
+
+// The equations access the whole array, but only part of it belongs to the
+// variable space.
+TEST(MCIM_PartialAccesses, applyConstantAccess) {
+  mlir::MLIRContext context;
+  MultidimensionalRange eq(Range(0, 2));
+  MultidimensionalRange var(Range(0, 2));
+
+  MCIM mcim(eq, var);
+  mcim.apply(*buildRangeAccess(&context, 1, Range(0, 3)));
+
+  MCIM expected(eq, var);
+
+  for (Point::data_type equation = 0; equation < 2; ++equation) {
+    for (Point::data_type variable = 0; variable < 2; ++variable) {
+      expected.set(Point(equation), Point(variable));
+    }
+  }
+
+  EXPECT_EQ(mcim, expected);
+
+  MCIM copy(mcim);
+  EXPECT_EQ(copy, expected);
+}
+
+// The same, with each equation accessing different indices.
+TEST(MCIM_PartialAccesses, applyGenericAccess) {
+  mlir::MLIRContext context;
+  MultidimensionalRange eq(Range(0, 2));
+  MultidimensionalRange var({Range(0, 2), Range(0, 1)});
+
+  // x[i, 0:2]
+  llvm::SmallVector<std::unique_ptr<DimensionAccess>, 2> results;
+  results.push_back(std::make_unique<DimensionAccessDimension>(&context, 0));
+  results.push_back(
+      std::make_unique<DimensionAccessRange>(&context, Range(0, 2)));
+
+  auto access = AccessFunction::build(&context, 1, results);
+  ASSERT_FALSE(access->isa<AccessFunctionConstant>());
+
+  MCIM mcim(eq, var);
+  mcim.apply(*access);
+
+  MCIM expected(eq, var);
+  expected.set(Point(0), {0, 0});
+  expected.set(Point(1), {1, 0});
+
+  EXPECT_EQ(mcim, expected);
+
+  MCIM copy(mcim);
+  EXPECT_EQ(copy, expected);
+}
+
+TEST(MCIM_PartialAccesses, setVariableSpace) {
+  mlir::MLIRContext context;
+  MultidimensionalRange eq(Range(0, 2));
+  MultidimensionalRange var(Range(0, 3));
+
+  MCIM mcim(eq, var);
+  mcim.apply(*buildRangeAccess(&context, 1, Range(0, 3)));
+  mcim.setVariableSpace(
+      std::make_shared<const IndexSet>(MultidimensionalRange(Range(1, 3))));
+
+  MCIM expected(eq, MultidimensionalRange(Range(1, 3)));
+
+  for (Point::data_type equation = 0; equation < 2; ++equation) {
+    for (Point::data_type variable = 1; variable < 3; ++variable) {
+      expected.set(Point(equation), Point(variable));
+    }
+  }
+
+  EXPECT_EQ(mcim, expected);
+
+  MCIM copy(mcim);
+  EXPECT_EQ(copy, expected);
+}
+
+// The points are filtered according to their variable indices, also when the
+// equations and the variables have a different rank.
+TEST(MCIM_PartialAccesses, setVariableSpacePoints) {
+  MultidimensionalRange eq({Range(0, 2), Range(0, 2)});
+  MultidimensionalRange var(Range(0, 3));
+
+  MCIM mcim(eq, var);
+  mcim.set({0, 0}, Point(0));
+  mcim.set({0, 1}, Point(1));
+  mcim.set({1, 1}, Point(2));
+  mcim.setVariableSpace(
+      std::make_shared<const IndexSet>(MultidimensionalRange(Range(1, 3))));
+
+  MCIM expected(eq, MultidimensionalRange(Range(1, 3)));
+  expected.set({0, 1}, Point(1));
+  expected.set({1, 1}, Point(2));
+
+  EXPECT_EQ(mcim, expected);
 }

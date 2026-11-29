@@ -166,9 +166,9 @@ struct RangeBoundedOpInterface
   DEFINE_DEFAULT_IS_EQUIVALENT(RangeBoundedOp)
 };
 
-struct ReductionOpInterface
-    : public EquationExpressionOpInterface::ExternalModel<
-          ::ReductionOpInterface, ReductionOp> {
+struct ReductionOpModel
+    : public EquationExpressionOpInterface::ExternalModel<::ReductionOpModel,
+                                                          ReductionOp> {
   void printExpression(
       mlir::Operation *op, llvm::raw_ostream &os,
       const llvm::DenseMap<mlir::Value, int64_t> &inductions) const {
@@ -243,8 +243,30 @@ struct ReductionOpInterface
         symbolTableCollection);
   }
 
+  /// Whether the reduction has no iterations, due to an empty range.
+  static bool hasNoIterations(ReductionOp op) {
+    return llvm::any_of(op.getIterables(), [](mlir::Value iterable) {
+      auto constantOp = iterable.getDefiningOp<ConstantOp>();
+
+      if (!constantOp) {
+        return false;
+      }
+
+      auto rangeAttr = mlir::dyn_cast<IntegerRangeAttr>(
+          mlir::cast<mlir::Attribute>(constantOp.getValue()));
+
+      return rangeAttr && rangeAttr.getStep() != 0 &&
+             getRangeIndices(rangeAttr).empty();
+    });
+  }
+
   uint64_t getNumOfExpressionElements(mlir::Operation *op) const {
     auto castedOp = mlir::cast<ReductionOp>(op);
+
+    // The body of a reduction without iterations accesses nothing.
+    if (hasNoIterations(castedOp)) {
+      return 0;
+    }
 
     auto terminator = mlir::cast<YieldOp>(castedOp.getBody()->getTerminator());
 
@@ -274,6 +296,10 @@ struct ReductionOpInterface
                           AdditionalInductions &additionalInductions) const {
     auto castedOp = mlir::cast<ReductionOp>(op);
 
+    if (hasNoIterations(castedOp)) {
+      return mlir::success();
+    }
+
     IndexSet indices;
     llvm::SmallVector<std::pair<mlir::Value, uint64_t>> inductionsMap;
 
@@ -288,20 +314,16 @@ struct ReductionOpInterface
       auto iterableAttr = constantOp.getValue();
 
       if (auto rangeAttr = mlir::dyn_cast<IntegerRangeAttr>(iterableAttr)) {
-        assert(rangeAttr.getStep() == 1);
+        IndexSet values = getRangeIndices(rangeAttr);
 
-        auto lowerBound =
-            static_cast<Range::data_type>(rangeAttr.getLowerBound());
-
-        auto upperBound =
-            static_cast<Range::data_type>(rangeAttr.getUpperBound());
-
-        Range range(lowerBound, upperBound + 1);
+        if (values.empty()) {
+          return mlir::failure();
+        }
 
         if (indices.empty()) {
-          indices = {MultidimensionalRange(range)};
+          indices = std::move(values);
         } else {
-          indices = indices.append(IndexSet());
+          indices = indices.append(values);
         }
 
         auto currentDimension = static_cast<int64_t>(indices.rank() - 1);
@@ -319,7 +341,7 @@ struct ReductionOpInterface
         auto upperBound = static_cast<Range::data_type>(
             rangeAttr.getUpperBound().convertToDouble());
 
-        Range range(lowerBound, upperBound);
+        Range range(lowerBound, upperBound + 1);
 
         if (indices.empty()) {
           indices = {MultidimensionalRange(range)};
@@ -2075,7 +2097,7 @@ void registerEquationExpressionOpInterfaceExternalModels(
     ZerosOp::attachInterface<::ZerosOpInterface>(*context);
 
     // Various operations.
-    ReductionOp::attachInterface<::ReductionOpInterface>(*context);
+    ReductionOp::attachInterface<::ReductionOpModel>(*context);
     RangeBoundedOp::attachInterface<::RangeBoundedOpInterface>(*context);
     DerOp::attachInterface<::DerOpInterface>(*context);
     TimeOp::attachInterface<::TimeOpInterface>(*context);

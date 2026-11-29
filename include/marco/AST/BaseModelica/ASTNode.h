@@ -10,8 +10,6 @@ enum class ASTNodeKind : int32_t {
   Annotation,
   Argument,
   Argument_ElementModification,
-  Argument_ElementRedeclaration,
-  Argument_ElementReplaceable,
   Argument_LastArgument,
   ArrayDimension,
   Class,

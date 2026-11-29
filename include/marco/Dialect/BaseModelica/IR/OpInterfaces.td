@@ -212,6 +212,42 @@ def InvertibleOpInterface : BaseModelica_OpInterface<"InvertibleOpInterface">
     ];
 }
 
+def ReductionOpInterface
+    : BaseModelica_OpInterface<"ReductionOpInterface">
+{
+    let description = [{
+        Interface for an operation reducing the elements of a tensor to a
+        scalar value through an associative and commutative operation, so that
+        the order of the elements doesn't matter and the reduction of a single
+        element is the element itself.
+
+        This allows splitting the reduction of a tensor into the reductions of
+        some of its parts, then combining their results.
+    }];
+
+    let methods = [
+        InterfaceMethod<
+            "Get the reduced tensor.",
+            "::mlir::Value", "getReducedTensor"
+        >,
+        InterfaceMethod<
+            "Create the same reduction of another tensor.",
+            "::mlir::Value", "reduce",
+            (ins "::mlir::OpBuilder&":$builder,
+                 "::mlir::Location":$loc,
+                 "::mlir::Value":$tensor)
+        >,
+        InterfaceMethod<
+            "Combine the results of two reductions.",
+            "::mlir::Value", "combine",
+            (ins "::mlir::OpBuilder&":$builder,
+                 "::mlir::Location":$loc,
+                 "::mlir::Value":$lhs,
+                 "::mlir::Value":$rhs)
+        >
+    ];
+}
+
 def DistributableOpInterface : BaseModelica_OpInterface<"DistributableOpInterface">
 {
     let description = [{

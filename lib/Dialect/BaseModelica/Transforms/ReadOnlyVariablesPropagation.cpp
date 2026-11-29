@@ -4,6 +4,8 @@
 #include "mlir/IR/Threading.h"
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/StringMap.h"
+#include <functional>
 
 namespace mlir::bmodelica {
 #define GEN_PASS_DEF_READONLYVARIABLESPROPAGATIONPASS
@@ -17,7 +19,7 @@ class ReadOnlyVariablesPropagationPass
     : public mlir::bmodelica::impl::ReadOnlyVariablesPropagationPassBase<
           ReadOnlyVariablesPropagationPass> {
 public:
-  using ReadOnlyVariablesPropagationPassBase ::
+  using ReadOnlyVariablesPropagationPassBase::
       ReadOnlyVariablesPropagationPassBase;
 
   void runOnOperation() override {
@@ -55,15 +57,6 @@ ReadOnlyVariablesPropagationPass::processModelOp(ModelOp modelOp) {
   llvm::DenseSet<llvm::StringRef> nonPropagatableVariables =
       getIgnoredVariableNames();
 
-  // Collect the regions into which the replacement has to be performed.
-  llvm::SmallVector<mlir::Region *> regions;
-
-  for (auto &op : modelOp.getOps()) {
-    for (mlir::Region &region : op.getRegions()) {
-      regions.push_back(&region);
-    }
-  }
-
   // Collect the binding equations for faster lookup.
   llvm::StringMap<BindingEquationOp> bindingEquations;
 
@@ -72,61 +65,130 @@ ReadOnlyVariablesPropagationPass::processModelOp(ModelOp modelOp) {
     bindingEquations[bindingEquationOp.getVariable()] = bindingEquationOp;
   }
 
-  return mlir::failableParallelForEach(
-      &getContext(), regions,
-      [&symbolTable, &nonPropagatableVariables,
-       &bindingEquations](mlir::Region *region) {
-        mlir::OpBuilder builder(region->getContext());
-        llvm::SmallVector<VariableGetOp> getOps;
+  // Get the binding equation to be propagated in place of a read, if any.
+  auto getPropagatedBinding = [&](VariableGetOp getOp) -> BindingEquationOp {
+    if (nonPropagatableVariables.contains(getOp.getVariable())) {
+      // The variable has been explicitly set as ignored.
+      return nullptr;
+    }
 
-        region->walk([&](VariableGetOp getOp) { getOps.push_back(getOp); });
+    // Check if there is a binding equation for the variable.
+    auto bindingEquationIt = bindingEquations.find(getOp.getVariable());
 
-        for (VariableGetOp getOp : getOps) {
-          if (nonPropagatableVariables.contains(getOp.getVariable())) {
-            // The variable has been explicitly set as ignored.
-            continue;
-          }
+    if (bindingEquationIt == bindingEquations.end()) {
+      return nullptr;
+    }
 
-          // Check if there is a binding equation for the variable.
-          auto bindingEquationIt = bindingEquations.find(getOp.getVariable());
+    BindingEquationOp bindingEquationOp = bindingEquationIt->getValue();
 
-          if (bindingEquationIt == bindingEquations.end()) {
-            continue;
-          }
+    // Get the variable declaration.
+    auto variable = symbolTable.lookup<VariableOp>(getOp.getVariable());
 
-          BindingEquationOp bindingEquationOp = bindingEquationIt->getValue();
+    if (!variable.isReadOnly()) {
+      // Writable variables can't be propagated.
+      return nullptr;
+    }
 
-          // Get the variable declaration.
-          auto variable = symbolTable.lookup<VariableOp>(getOp.getVariable());
+    // The binding may have another type, like with 'parameter Real p = 1',
+    // and the users must keep seeing the type of the variable. Only scalars
+    // can be converted, so the other variables are not propagated.
+    auto yieldOp = mlir::cast<YieldOp>(
+        bindingEquationOp.getBodyRegion().back().getTerminator());
 
-          if (!variable.isReadOnly()) {
-            // Writable variables can't be propagated.
-            continue;
-          }
+    mlir::Type bindingType = yieldOp.getValues()[0].getType();
+    mlir::Type variableType = getOp.getResult().getType();
 
-          // Clone the operations used to obtain the replacement value.
-          builder.setInsertionPoint(getOp);
-          mlir::IRMapping mapping;
+    if (bindingType != variableType &&
+        (!isScalar(bindingType) || !isScalar(variableType))) {
+      return nullptr;
+    }
 
-          for (auto &op : bindingEquationOp.getBodyRegion().getOps()) {
-            if (!mlir::isa<YieldOp>(op)) {
-              builder.clone(op, mapping);
-            }
-          }
+    return bindingEquationOp;
+  };
 
-          // Get the value to be used as replacement.
-          auto yieldOp = mlir::cast<YieldOp>(
-              bindingEquationOp.getBodyRegion().back().getTerminator());
+  // Replace the reads within a region with the values of the bindings.
+  auto propagate = [&](mlir::Region &region) {
+    mlir::OpBuilder builder(region.getContext());
+    llvm::SmallVector<VariableGetOp> getOps;
 
-          mlir::Value replacement = mapping.lookup(yieldOp.getValues()[0]);
+    region.walk([&](VariableGetOp getOp) { getOps.push_back(getOp); });
 
-          // Perform the replacement.
-          getOp.replaceAllUsesWith(replacement);
-          getOp->erase();
+    for (VariableGetOp getOp : getOps) {
+      BindingEquationOp bindingEquationOp = getPropagatedBinding(getOp);
+
+      if (!bindingEquationOp) {
+        continue;
+      }
+
+      // Clone the operations used to obtain the replacement value.
+      builder.setInsertionPoint(getOp);
+      mlir::IRMapping mapping;
+
+      for (auto &op : bindingEquationOp.getBodyRegion().getOps()) {
+        if (!mlir::isa<YieldOp>(op)) {
+          builder.clone(op, mapping);
+        }
+      }
+
+      // Get the value to be used as replacement.
+      auto yieldOp = mlir::cast<YieldOp>(
+          bindingEquationOp.getBodyRegion().back().getTerminator());
+
+      mlir::Value replacement = mapping.lookup(yieldOp.getValues()[0]);
+      mlir::Type variableType = getOp.getResult().getType();
+
+      if (replacement.getType() != variableType) {
+        replacement =
+            builder.create<CastOp>(getOp.getLoc(), variableType, replacement);
+      }
+
+      // Perform the replacement.
+      getOp.replaceAllUsesWith(replacement);
+      getOp->erase();
+    }
+  };
+
+  // The bindings are both modified and cloned, so they are processed
+  // sequentially. The ones being read are processed first, so that their
+  // bodies are cloned already propagated.
+  llvm::DenseSet<mlir::Operation *> visitedBindings;
+
+  std::function<void(BindingEquationOp)> processBinding =
+      [&](BindingEquationOp bindingEquationOp) {
+        if (!visitedBindings.insert(bindingEquationOp).second) {
+          return;
         }
 
-        return mlir::success();
-      });
+        bindingEquationOp.walk([&](VariableGetOp getOp) {
+          if (BindingEquationOp dependency = getPropagatedBinding(getOp)) {
+            processBinding(dependency);
+          }
+        });
+
+        propagate(bindingEquationOp.getBodyRegion());
+      };
+
+  for (BindingEquationOp bindingEquationOp :
+       modelOp.getOps<BindingEquationOp>()) {
+    processBinding(bindingEquationOp);
+  }
+
+  // The other regions only read the bindings, so they are processed in
+  // parallel.
+  llvm::SmallVector<mlir::Region *> regions;
+
+  for (auto &op : modelOp.getOps()) {
+    if (!mlir::isa<BindingEquationOp>(op)) {
+      for (mlir::Region &region : op.getRegions()) {
+        regions.push_back(&region);
+      }
+    }
+  }
+
+  mlir::parallelForEach(&getContext(), regions,
+                        [&](mlir::Region *region) { propagate(*region); });
+
+  return mlir::success();
 }
 
 namespace mlir::bmodelica {

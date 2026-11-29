@@ -106,6 +106,11 @@ private:
 
   Token makeToken(TokenKind kind);
 
+  /// Create the token of the number being built, or an error token if it is
+  /// too large.
+  Token makeIntegerToken();
+  Token makeFloatToken();
+
   template <typename T>
   Token makeToken(TokenKind kind, T value) {
     return {kind, SourceRange(beginPosition, endPosition), std::move(value)};

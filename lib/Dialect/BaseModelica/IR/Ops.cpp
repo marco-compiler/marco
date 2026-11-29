@@ -1,4 +1,5 @@
 #include "marco/Dialect/BaseModelica/IR/Ops.h"
+#include "marco/Dialect/BaseModelica/IR/DefaultValuesDependencyGraph.h"
 #include "marco/Dialect/BaseModelica/IR/Dialect.h"
 #include "mlir/IR/Builders.h"
 #include "mlir/IR/BuiltinOps.h"
@@ -515,7 +516,10 @@ mlir::OpFoldResult RangeSizeOp::fold(FoldAdaptor adaptor) {
     int64_t beginValue = intRange.getLowerBound();
     int64_t endValue = intRange.getUpperBound();
     int64_t step = intRange.getStep();
-    int64_t result = 1 + (endValue - beginValue) / step;
+
+    // The division truncates toward zero, so empty ranges are handled apart.
+    bool isEmpty = step > 0 ? endValue < beginValue : endValue > beginValue;
+    int64_t result = isEmpty ? 0 : 1 + (endValue - beginValue) / step;
 
     return mlir::IntegerAttr::get(mlir::IndexType::get(getContext()), result);
   }
@@ -524,7 +528,8 @@ mlir::OpFoldResult RangeSizeOp::fold(FoldAdaptor adaptor) {
     double beginValue = realRange.getLowerBound().convertToDouble();
     double endValue = realRange.getUpperBound().convertToDouble();
     double step = realRange.getStep().convertToDouble();
-    double result = 1 + (endValue - beginValue) / step;
+    bool isEmpty = step > 0 ? endValue < beginValue : endValue > beginValue;
+    double result = isEmpty ? 0 : 1 + (endValue - beginValue) / step;
 
     return mlir::IntegerAttr::get(mlir::IndexType::get(getContext()),
                                   static_cast<int64_t>(result));
@@ -824,7 +829,7 @@ mlir::LogicalResult TensorExtractOp::verify() {
         }
 
         if (int64_t dimSize = getTensor().getType().getDimSize(i);
-            *index >= dimSize) {
+            dimSize != mlir::ShapedType::kDynamic && *index >= dimSize) {
           return emitOpError() << "out of bounds access (index = " << *index
                                << ", dimension = " << dimSize << ")";
         }
@@ -997,7 +1002,7 @@ mlir::LogicalResult LoadOp::verify() {
         }
 
         if (int64_t dimSize = getArray().getType().getDimSize(i);
-            *index >= dimSize) {
+            dimSize != mlir::ShapedType::kDynamic && *index >= dimSize) {
           return emitOpError() << "out of bounds access (index = " << *index
                                << ", dimension = " << dimSize << ")";
         }
@@ -1090,7 +1095,7 @@ mlir::LogicalResult StoreOp::verify() {
         }
 
         if (int64_t dimSize = getArray().getType().getDimSize(i);
-            *index >= dimSize) {
+            dimSize != mlir::ShapedType::kDynamic && *index >= dimSize) {
           return emitOpError() << "out of bounds access (index = " << *index
                                << ", dimension = " << dimSize << ")";
         }
@@ -9469,7 +9474,11 @@ mlir::LogicalResult EquationInstanceOp::setIndices(
       writeAccesses = llvm::ArrayRef(writeAccessesStorage);
     }
 
-    assert(!writeAccesses.empty());
+    // Continuing would silently lose the written indices.
+    if (writeAccesses.empty()) {
+      return emitOpError() << "can't determine the written variable indices";
+    }
+
     getProperties().match.indices = {};
 
     for (const VariableAccess &writeAccess : writeAccesses) {
@@ -9800,6 +9809,61 @@ mlir::FunctionType FunctionOp::getFunctionType() {
   }
 
   return mlir::FunctionType::get(getContext(), argTypes, resultTypes);
+}
+
+mlir::LogicalResult FunctionOp::verify() {
+  llvm::StringMap<DefaultOp> defaultOps;
+
+  for (DefaultOp defaultOp : getDefaultValues()) {
+    defaultOps[defaultOp.getVariable()] = defaultOp;
+  }
+
+  if (defaultOps.empty()) {
+    return mlir::success();
+  }
+
+  auto variableOps = llvm::to_vector(getVariables());
+  DefaultValuesDependencyGraph graph(defaultOps);
+  graph.addVariables(variableOps);
+  graph.discoverDependencies();
+
+  auto cycles = graph.getCycles();
+
+  if (cycles.empty()) {
+    return mlir::success();
+  }
+
+  // Report the variables in declaration order.
+  llvm::DenseSet<VariableOp> cycle(cycles.front().begin(),
+                                   cycles.front().end());
+
+  llvm::SmallVector<llvm::StringRef> names;
+
+  for (VariableOp variableOp : variableOps) {
+    if (cycle.contains(variableOp)) {
+      names.push_back(variableOp.getSymName());
+    }
+  }
+
+  // Not using emitOpError, which would attach the whole function as a note.
+  mlir::InFlightDiagnostic diagnostic = defaultOps[names.front()].emitError();
+
+  if (names.size() == 1) {
+    return diagnostic << "the default value of '" << names.front()
+                      << "' depends on itself";
+  }
+
+  diagnostic << "the default values of ";
+
+  for (size_t i = 0; i < names.size(); ++i) {
+    if (i != 0) {
+      diagnostic << (i + 1 == names.size() ? " and " : ", ");
+    }
+
+    diagnostic << "'" << names[i] << "'";
+  }
+
+  return diagnostic << " depend on each other";
 }
 
 bool FunctionOp::shouldBeInlined() {
@@ -10538,6 +10602,38 @@ mlir::Block *ForOp::bodyBlock() {
 mlir::Block *ForOp::stepBlock() {
   assert(!getStepRegion().empty());
   return &getStepRegion().front();
+}
+} // namespace mlir::bmodelica
+
+//===---------------------------------------------------------------------===//
+// BreakOp
+
+namespace mlir::bmodelica {
+mlir::LogicalResult BreakOp::verify() {
+  mlir::Operation *parentOp = getOperation()->getParentOp();
+
+  while (parentOp && !mlir::isa<AlgorithmOp, FunctionOp>(parentOp)) {
+    if (mlir::isa<ForOp, WhileOp>(parentOp)) {
+      return mlir::success();
+    }
+
+    parentOp = parentOp->getParentOp();
+  }
+
+  return emitOpError("must be within a for-loop or a while-loop");
+}
+} // namespace mlir::bmodelica
+
+//===---------------------------------------------------------------------===//
+// ReturnOp
+
+namespace mlir::bmodelica {
+mlir::LogicalResult ReturnOp::verify() {
+  if (!getOperation()->getParentOfType<FunctionOp>()) {
+    return emitOpError("must be within the algorithm of a function");
+  }
+
+  return mlir::success();
 }
 } // namespace mlir::bmodelica
 

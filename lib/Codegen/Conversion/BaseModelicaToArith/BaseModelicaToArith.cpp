@@ -168,7 +168,11 @@ struct CastOpFloatLowering : public mlir::OpConversionPattern<CastOp> {
 
     mlir::Value result = operand;
     auto bitWidth = result.getType().getIntOrFloatBitWidth();
-    auto requestedBitWidth = resultType.getIntOrFloatBitWidth();
+
+    // Indices have no bit width, and are obtained from 64-bit integers.
+    unsigned requestedBitWidth = mlir::isa<mlir::IndexType>(resultType)
+                                     ? mlir::IndexType::kInternalStorageBitWidth
+                                     : resultType.getIntOrFloatBitWidth();
 
     if (mlir::isa<mlir::IndexType, mlir::IntegerType>(resultType)) {
       if (bitWidth == 1) {
@@ -219,18 +223,34 @@ struct RangeSizeOpLowering : public mlir::OpRewritePattern<RangeSizeOp> {
 
     mlir::Value stepValue = rewriter.create<RangeStepOp>(loc, op.getRange());
 
-    mlir::Value result = rewriter.create<SubOp>(
-        loc, op.getRange().getType().getInductionType(), endValue, beginValue);
+    mlir::Type inductionType = op.getRange().getType().getInductionType();
 
-    result =
-        rewriter.create<DivOp>(loc, rewriter.getIndexType(), result, stepValue);
+    mlir::Value distance =
+        rewriter.create<SubOp>(loc, inductionType, endValue, beginValue);
+
+    mlir::Value result = rewriter.create<DivOp>(loc, rewriter.getIndexType(),
+                                                distance, stepValue);
 
     mlir::Value one =
         rewriter.create<mlir::arith::ConstantOp>(loc, rewriter.getIndexAttr(1));
 
     result = rewriter.create<AddOp>(loc, rewriter.getIndexType(), result, one);
 
-    rewriter.replaceOp(op, result);
+    // The division truncates toward zero, so the ranges whose bounds point
+    // against the step are handled apart, as they are empty.
+    mlir::Value zero =
+        rewriter.create<mlir::arith::ConstantOp>(loc, rewriter.getIndexAttr(0));
+
+    mlir::Value direction =
+        rewriter.create<MulOp>(loc, inductionType, distance, stepValue);
+
+    mlir::Value isEmpty = rewriter.create<LtOp>(
+        loc, BooleanType::get(rewriter.getContext()), direction, zero);
+
+    auto selectOp = rewriter.create<SelectOp>(loc, rewriter.getIndexType(),
+                                              isEmpty, zero, result);
+
+    rewriter.replaceOp(op, selectOp.getResult(0));
     return mlir::success();
   }
 };
@@ -1714,13 +1734,23 @@ struct ReductionOpLowering : public mlir::OpConversionPattern<ReductionOp> {
 
     mlir::Type indexType = rewriter.getIndexType();
 
+    // The bounds of the loops are indices, whatever the type of the range.
+    auto toIndex = [&](mlir::Value value) -> mlir::Value {
+      if (mlir::isa<mlir::IndexType>(value.getType())) {
+        return value;
+      }
+
+      return rewriter.create<CastOp>(loc, indexType, value);
+    };
+
     for (mlir::Value iterable : op.getIterables()) {
-      mlir::Value step = rewriter.create<RangeStepOp>(loc, iterable);
+      mlir::Value step = toIndex(rewriter.create<RangeStepOp>(loc, iterable));
 
       mlir::Value isNonNegativeStep = rewriter.create<GteOp>(
           loc, BooleanType::get(rewriter.getContext()), step, zero);
 
-      mlir::Value beginValue = rewriter.create<RangeBeginOp>(loc, iterable);
+      mlir::Value beginValue =
+          toIndex(rewriter.create<RangeBeginOp>(loc, iterable));
 
       mlir::Value size = rewriter.create<RangeSizeOp>(loc, iterable);
 
@@ -1962,7 +1992,7 @@ private:
 
         if (bitWidth == 32) {
           mlir::Attribute value = builder.getFloatAttr(
-              resultType, std::numeric_limits<float>::min());
+              resultType, std::numeric_limits<float>::lowest());
 
           initialValues.push_back(builder.create<ConstantOp>(loc, value));
           return mlir::success();
@@ -1970,7 +2000,7 @@ private:
 
         if (bitWidth == 64) {
           mlir::Attribute value = builder.getFloatAttr(
-              resultType, std::numeric_limits<double>::min());
+              resultType, std::numeric_limits<double>::lowest());
 
           initialValues.push_back(builder.create<ConstantOp>(loc, value));
           return mlir::success();

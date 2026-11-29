@@ -7,6 +7,7 @@
 #include "marco/Dialect/BaseModelica/Transforms/DerivableTypeInterfaceImpl.h"
 #include "marco/Dialect/BaseModelica/Transforms/EquationExpressionOpInterfaceImpl.h"
 #include "marco/Dialect/BaseModelica/Transforms/InvertibleOpInterfaceImpl.h"
+#include "marco/Dialect/BaseModelica/Transforms/ReductionOpInterfaceImpl.h"
 #include "marco/Dialect/BaseModelica/Transforms/RuntimeVerifiableOpInterfaceImpl.h"
 #include "marco/Dialect/BaseModelica/Transforms/VectorizableOpInterfaceImpl.h"
 
@@ -20,6 +21,7 @@ void registerAllDialectInterfaceImplementations(
   registerDerivableOpInterfaceExternalModels(registry);
   registerEquationExpressionOpInterfaceExternalModels(registry);
   registerInvertibleOpInterfaceExternalModels(registry);
+  registerReductionOpInterfaceExternalModels(registry);
   registerRuntimeVerifiableOpInterfaceExternalModels(registry);
   registerVectorizableOpInterfaceExternalModels(registry);
 

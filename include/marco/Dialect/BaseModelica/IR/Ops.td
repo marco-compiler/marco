@@ -212,7 +212,7 @@ def BaseModelica_RangeBoundedOp : BaseModelica_Op<"range.bounded", [
         AnyType:$step);
 
     let results = (outs BaseModelicaRange:$result);
-    let assemblyFormat = "$lowerBound `,` $upperBound `,` $step attr-dict `:` type($lowerBound) `,` type($upperBound) `,` type($step) `->` type($result)";
+    let assemblyFormat = "$lowerBound `,` $upperBound `,` $step attr-dict `:` type($lowerBound) `,` type($upperBound) `,` type($step) `->` qualified(type($result))";
     let hasFolder = 1;
 
     let extraClassDeclaration = [{
@@ -232,7 +232,7 @@ def BaseModelica_RangeUnboundedOp : BaseModelica_Op<"range.unbounded", [Pure]>
 
     let arguments = (ins);
     let results = (outs BaseModelicaRange:$result);
-    let assemblyFormat = "attr-dict `:` type($result)";
+    let assemblyFormat = "attr-dict `:` qualified(type($result))";
 }
 
 def BaseModelica_RangeBeginOp : BaseModelica_Op<"range.begin", [
@@ -249,7 +249,7 @@ def BaseModelica_RangeBeginOp : BaseModelica_Op<"range.begin", [
     let arguments = (ins BaseModelicaRange:$range);
     let results = (outs AnyType:$result);
 
-    let assemblyFormat = "$range attr-dict `:` type($range) `->` type($result)";
+    let assemblyFormat = "$range attr-dict `:` qualified(type($range)) `->` type($result)";
 
     let hasFolder = 1;
 }
@@ -268,7 +268,7 @@ def BaseModelica_RangeEndOp : BaseModelica_Op<"range.end", [
     let arguments = (ins BaseModelicaRange:$range);
     let results = (outs AnyType:$result);
 
-    let assemblyFormat = "$range attr-dict `:` type($range) `->` type($result)";
+    let assemblyFormat = "$range attr-dict `:` qualified(type($range)) `->` type($result)";
 
     let hasFolder = 1;
 }
@@ -287,7 +287,7 @@ def BaseModelica_RangeStepOp : BaseModelica_Op<"range.step", [
     let arguments = (ins BaseModelicaRange:$range);
     let results = (outs AnyType:$result);
 
-    let assemblyFormat = "$range attr-dict `:` type($range) `->` type($result)";
+    let assemblyFormat = "$range attr-dict `:` qualified(type($range)) `->` type($result)";
 
     let hasFolder = 1;
 }
@@ -302,7 +302,7 @@ def BaseModelica_RangeSizeOp : BaseModelica_Op<"range.size", [Pure]>
 
     let arguments = (ins BaseModelicaRange:$range);
     let results = (outs Index:$result);
-    let assemblyFormat = "$range attr-dict `:` type($range)";
+    let assemblyFormat = "$range attr-dict `:` qualified(type($range))";
     let hasFolder = 1;
 }
 
@@ -907,7 +907,7 @@ def BaseModelica_VariableOp : BaseModelica_Op<"variable", [
 
 def BaseModelica_VariableGetOp : BaseModelica_Op<"variable.get", [
         DeclareOpInterfaceMethods<SymbolUserOpInterface>,
-        NoMemoryEffect
+        MemoryEffects<[MemRead]>
     ]>
 {
     let summary = "Get the data held by a variable.";
@@ -2859,6 +2859,8 @@ def BaseModelica_FunctionOp : BaseModelica_Class<"function">
         }]>
     ];
 
+    let hasVerifier = 1;
+
     let extraClassDeclaration = extraBaseClassDeclaration # [{
         auto getDefaultValues()
         {
@@ -4438,6 +4440,7 @@ def BaseModelica_BreakOp : BaseModelica_Op<"break", [Terminator]>
     let arguments = (ins);
     let results = (outs);
     let assemblyFormat = "attr-dict";
+    let hasVerifier = 1;
 }
 
 def BaseModelica_ReturnOp : BaseModelica_Op<"return", [Terminator]>
@@ -4452,6 +4455,7 @@ def BaseModelica_ReturnOp : BaseModelica_Op<"return", [Terminator]>
     let arguments = (ins);
     let results = (outs);
     let assemblyFormat = "attr-dict";
+    let hasVerifier = 1;
 }
 
 def BaseModelica_IfOp : BaseModelica_Op<"if", [NoTerminator]>

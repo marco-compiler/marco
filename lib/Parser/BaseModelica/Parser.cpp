@@ -68,6 +68,11 @@ Parser::convertLocation(const SourceRange &location) const {
 }
 
 void Parser::emitUnexpectedTokenError(const Token &found, TokenKind expected) {
+  if (found.isa<TokenKind::Error>()) {
+    emitLexerError(found);
+    return;
+  }
+
   auto &diags = *diagnosticsEngine;
   auto location = convertLocation(found.getLocation());
 
@@ -76,6 +81,30 @@ void Parser::emitUnexpectedTokenError(const Token &found, TokenKind expected) {
                             "Unexpected token: found '%0' instead of '%1'");
 
   diags.Report(location, diagID) << toString(found) << toString(expected);
+}
+
+void Parser::emitExpectedExpressionError(const Token &found) {
+  if (found.isa<TokenKind::Error>()) {
+    emitLexerError(found);
+    return;
+  }
+
+  auto &diags = *diagnosticsEngine;
+  auto location = convertLocation(found.getLocation());
+
+  auto diagID = diags.getCustomDiagID(
+      clang::DiagnosticsEngine::Error,
+      "Unexpected token: found '%0' instead of an expression");
+
+  diags.Report(location, diagID) << toString(found);
+}
+
+void Parser::emitLexerError(const Token &found) {
+  auto &diags = *diagnosticsEngine;
+  auto location = convertLocation(found.getLocation());
+  auto diagID = diags.getCustomDiagID(clang::DiagnosticsEngine::Error, "%0");
+
+  diags.Report(location, diagID) << found.getString();
 }
 
 void Parser::emitUnexpectedIdentifierError(const SourceRange &location,
@@ -187,17 +216,17 @@ ParseResult<std::unique_ptr<ASTNode>> Parser::parseClassDefinition() {
   loc.end = name->getLocation().end;
   result->setLocation(loc);
 
-  if (accept<TokenKind::EqualityOperator>()) {
+  if (result->isa<StandardFunction>() &&
+      accept<TokenKind::EqualityOperator>()) {
     // Function derivative
-    assert(result->isa<StandardFunction>());
     EXPECT(TokenKind::Der);
     EXPECT(TokenKind::LPar);
 
-    TRY(derivedFunction, parseExpression());
+    TRY(derivedFunction, parseComponentReference());
     llvm::SmallVector<std::unique_ptr<ASTNode>, 3> independentVariables;
 
     while (accept<TokenKind::Comma>()) {
-      TRY(var, parseExpression());
+      TRY(var, parseComponentReference());
       independentVariables.push_back(std::move(*var));
     }
 
@@ -256,6 +285,15 @@ ParseResult<std::unique_ptr<ASTNode>> Parser::parseClassDefinition() {
       TRY(algorithm, parseAlgorithmSection());
       algorithms.emplace_back(std::move(*algorithm));
       continue;
+    }
+
+    // Tokens that don't start anything would never be consumed.
+    if (accept<TokenKind::Initial>()) {
+      EXPECT(TokenKind::Equation);
+    }
+
+    if (lookahead[0].isa<TokenKind::EndOfFile>()) {
+      EXPECT(TokenKind::End);
     }
 
     if (lookahead[0].isa<TokenKind::Class>() ||
@@ -464,18 +502,8 @@ Parser::parseArgumentList() {
 }
 
 ParseResult<std::unique_ptr<ASTNode>> Parser::parseArgument() {
-  if (lookahead[0].isa<TokenKind::Redeclare>()) {
-    TRY(elementRedeclaration, parseElementRedeclaration());
-    return std::move(*elementRedeclaration);
-  }
-
   const bool each = accept<TokenKind::Each>();
   const bool final = accept<TokenKind::Final>();
-
-  if (lookahead[0].isa<TokenKind::Replaceable>()) {
-    TRY(elementReplaceable, parseElementReplaceable(each, final));
-    return std::move(*elementReplaceable);
-  }
 
   TRY(elementModification, parseElementModification(each, final));
   return std::move(*elementModification);
@@ -504,17 +532,6 @@ Parser::parseElementModification(bool each, bool final) {
   result->setLocation(loc);
   result->setModification(std::move(*modification));
   return static_cast<std::unique_ptr<ASTNode>>(std::move(result));
-}
-
-ParseResult<std::unique_ptr<ASTNode>> Parser::parseElementRedeclaration() {
-  llvm_unreachable("Not implemented");
-  return std::nullopt;
-}
-
-ParseResult<std::unique_ptr<ASTNode>>
-Parser::parseElementReplaceable(bool each, bool final) {
-  llvm_unreachable("Not implemented");
-  return std::nullopt;
 }
 
 ParseResult<std::unique_ptr<ASTNode>> Parser::parseAlgorithmSection() {
@@ -1468,9 +1485,10 @@ ParseResult<std::unique_ptr<ASTNode>> Parser::parsePrimary() {
     newResult->setCallee(std::move(*identifier));
     newResult->setArguments(functionCallArgs->getValue());
     result = std::move(newResult);
+  } else {
+    emitExpectedExpressionError(lookahead[0]);
+    return std::nullopt;
   }
-
-  assert(result != nullptr);
 
   if (lookahead[0].isa<TokenKind::LSquare>()) {
     TRY(arraySubscripts, parseArraySubscripts());
@@ -1890,8 +1908,8 @@ ParseResult<std::unique_ptr<ASTNode>> Parser::parseVariableType() {
   std::unique_ptr<ASTNode> result;
 
   const bool globalLookup = accept<TokenKind::Dot>();
-  const std::string name = lookahead[0].getString();
   EXPECT(TokenKind::Identifier);
+  const std::string name = getString();
   SourceRange loc = getLocation();
 
   if (name == "String") {
@@ -1912,8 +1930,8 @@ ParseResult<std::unique_ptr<ASTNode>> Parser::parseVariableType() {
 
     while (accept<TokenKind::Dot>()) {
       loc.end = lookahead[0].getLocation().end;
-      path.push_back(lookahead[0].getString());
       EXPECT(TokenKind::Identifier);
+      path.push_back(getString());
     }
 
     result = std::make_unique<UserDefinedType>(loc);
@@ -1960,8 +1978,8 @@ ParseResult<std::unique_ptr<ASTNode>> Parser::parseTermModification() {
 
   do {
     accept<TokenKind::Each>();
-    const std::string lastIndentifier = lookahead[0].getString();
     EXPECT(TokenKind::Identifier);
+    const std::string lastIndentifier = getString();
     EXPECT(TokenKind::EqualityOperator);
 
     if (lastIndentifier == "start") {

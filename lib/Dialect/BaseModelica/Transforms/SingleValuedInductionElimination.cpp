@@ -92,6 +92,26 @@ mlir::LogicalResult SingleValuedInductionEliminationPass::processEquation(
 
   IndexSet remainingIndices = equationIndices;
 
+  // The written indices have to be computed on the original equation, as the
+  // reduced ones have different inductions.
+  bool isMatched = static_cast<bool>(equation.getProperties().match);
+  llvm::SmallVector<VariableAccess> writeAccesses;
+
+  if (isMatched) {
+    llvm::SmallVector<VariableAccess> accesses;
+
+    if (mlir::failed(equation.getAccesses(accesses, symbolTableCollection)) ||
+        mlir::failed(equation.getWriteAccesses(
+            writeAccesses, symbolTableCollection, accesses))) {
+      return mlir::failure();
+    }
+
+    if (writeAccesses.empty()) {
+      return equation.emitOpError()
+             << "can't determine the written variable indices";
+    }
+  }
+
   for (const MultidimensionalRange &range : llvm::make_range(
            equationIndices.rangesBegin(), equationIndices.rangesEnd())) {
     size_t rank = range.rank();
@@ -137,15 +157,19 @@ mlir::LogicalResult SingleValuedInductionEliminationPass::processEquation(
 
       remainingIndices -= MultidimensionalRange(removedRanges);
 
-      if (newRanges.empty()) {
-        if (mlir::failed(newInstance.setIndices({}, symbolTableCollection))) {
-          return mlir::failure();
-        }
-      } else {
-        if (mlir::failed(newInstance.setIndices(
-                IndexSet(MultidimensionalRange(newRanges)),
-                symbolTableCollection))) {
-          return mlir::failure();
+      auto &newProperties = newInstance.getProperties();
+      newProperties.indices = {};
+
+      if (!newRanges.empty()) {
+        newProperties.indices = IndexSet(MultidimensionalRange(newRanges));
+      }
+
+      if (isMatched) {
+        newProperties.match.indices = {};
+
+        for (const VariableAccess &writeAccess : writeAccesses) {
+          newProperties.match.indices +=
+              writeAccess.getAccessFunction().map(IndexSet(range));
         }
       }
     }

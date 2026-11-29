@@ -859,7 +859,7 @@ void CodeGenAction::buildMLIRModelCanonicalizationPipeline(
   if (ci.getCodeGenOptions().readOnlyVariablesPropagation) {
     // Propagate the read-only variables and try to fold the constants right
     // after.
-    pm.addPass(createMLIRReadOnlyVariablesPropagationPass());
+    pm.addPass(mlir::bmodelica::createReadOnlyVariablesPropagationPass());
     pm.addPass(mlir::createCanonicalizerPass());
   }
 
@@ -1169,25 +1169,6 @@ CodeGenAction::createMLIRFunctionScalarizationPass() {
   options.assertions = ci.getCodeGenOptions().assertions;
 
   return mlir::bmodelica::createFunctionScalarizationPass(options);
-}
-
-std::unique_ptr<mlir::Pass>
-CodeGenAction::createMLIRReadOnlyVariablesPropagationPass() {
-  CompilerInstance &ci = getInstance();
-
-  mlir::bmodelica::ReadOnlyVariablesPropagationPassOptions options;
-  std::string modelName = ci.getSimulationOptions().modelName;
-
-  if (!ci.getFrontendOptions().omcBypass) {
-    auto pos = modelName.find_last_of('.');
-
-    if (pos != std::string::npos) {
-      modelName = llvm::StringRef(modelName).drop_front(pos).str();
-    }
-  }
-
-  options.modelName = modelName;
-  return mlir::bmodelica::createReadOnlyVariablesPropagationPass(options);
 }
 
 std::unique_ptr<mlir::Pass>

@@ -11,8 +11,6 @@ namespace marco::ast::bmodelica {
 class Argument;
 class ClassModification;
 class ElementModification;
-class ElementRedeclaration;
-class ElementReplaceable;
 class Expression;
 class Modification;
 class ArrayConstant;
@@ -167,44 +165,6 @@ private:
   bool final{false};
   std::string name;
   std::unique_ptr<ASTNode> modification;
-};
-
-// TODO: ElementReplaceable
-class ElementReplaceable : public Argument {
-public:
-  explicit ElementReplaceable(SourceRange location);
-
-  ElementReplaceable(const ElementReplaceable &other);
-
-  ~ElementReplaceable() override;
-
-  static bool classof(const ASTNode *node) {
-    return node->getKind<ASTNodeKind>() ==
-           ASTNodeKind::Argument_ElementReplaceable;
-  }
-
-  std::unique_ptr<ast::ASTNode> clone() const override;
-
-  llvm::json::Value toJSON() const override;
-};
-
-// TODO: ElementRedeclaration
-class ElementRedeclaration : public Argument {
-public:
-  explicit ElementRedeclaration(SourceRange location);
-
-  ElementRedeclaration(const ElementRedeclaration &other);
-
-  ~ElementRedeclaration() override;
-
-  static bool classof(const ASTNode *node) {
-    return node->getKind<ASTNodeKind>() ==
-           ASTNodeKind::Argument_ElementRedeclaration;
-  }
-
-  std::unique_ptr<ast::ASTNode> clone() const override;
-
-  llvm::json::Value toJSON() const override;
 };
 } // namespace marco::ast::bmodelica
 

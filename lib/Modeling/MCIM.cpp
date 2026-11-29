@@ -1,5 +1,8 @@
 #include "marco/Modeling/MCIM.h"
 #include "marco/Modeling/AccessFunction.h"
+#include "marco/Modeling/AccessFunctionAffineConstant.h"
+#include "marco/Modeling/AccessFunctionConstant.h"
+#include "marco/Modeling/AccessFunctionRotoTranslation.h"
 #include "marco/Modeling/LocalMatchingSolutions.h"
 #include "llvm/ADT/iterator_range.h"
 #include "llvm/Support/Casting.h"
@@ -74,6 +77,57 @@ void MCIM::IndicesIterator::advance() {
 //===----------------------------------------------------------------------===//
 // MCIM
 //===----------------------------------------------------------------------===//
+
+namespace {
+/// Get the equations whose accessed indices all belong to the variable space,
+/// and which can thus be represented by a group. Groups can't represent the
+/// equations accessing only part of their indices within the space, so the
+/// accesses of those equations are added to the given points.
+IndexSet getGroupKeys(const IndexSet &equations, const AccessFunction &access,
+                      const IndexSet &variableSpace, IndexSet &points) {
+  if (variableSpace.contains(access.map(equations))) {
+    return equations;
+  }
+
+  if (access.isa<AccessFunctionRotoTranslation>() ||
+      access.isa<AccessFunctionAffineConstant>()) {
+    // Each equation accesses only one index.
+    return access.inverseMap(access.map(equations).intersect(variableSpace),
+                             equations);
+  }
+
+  if (access.isa<AccessFunctionConstant>()) {
+    // All the equations access the same indices.
+    IndexSet accessed = access.map(equations).intersect(variableSpace);
+
+    for (const MultidimensionalRange &equationsRange :
+         llvm::make_range(equations.rangesBegin(), equations.rangesEnd())) {
+      for (const MultidimensionalRange &variablesRange :
+           llvm::make_range(accessed.rangesBegin(), accessed.rangesEnd())) {
+        points += equationsRange.append(variablesRange);
+      }
+    }
+
+    return {};
+  }
+
+  IndexSet keys;
+
+  for (Point equation : equations) {
+    IndexSet accessed = access.map(equation);
+
+    if (variableSpace.contains(accessed)) {
+      keys += equation;
+    } else {
+      for (Point variable : accessed.intersect(variableSpace)) {
+        points += equation.append(variable);
+      }
+    }
+  }
+
+  return keys;
+}
+} // namespace
 
 namespace marco::modeling::internal {
 MCIM::MCIM(MultidimensionalRange equationSpace,
@@ -165,13 +219,30 @@ void MCIM::setVariableSpace(std::shared_ptr<const IndexSet> newVariableSpace) {
          "New equation space must have the same rank as the current one");
 
   variableSpace = newVariableSpace;
+  IndexSet newPoints;
+
+  for (const MultidimensionalRange &multidimRange :
+       llvm::make_range(points.rangesBegin(), points.rangesEnd())) {
+    // The variable indices are the last dimensions of the points.
+    size_t equationRank = points.rank() - newVariableSpace->rank();
+
+    IndexSet intersection = newVariableSpace->intersect(
+        multidimRange.takeLastDimensions(newVariableSpace->rank()));
+
+    for (const MultidimensionalRange &intersectionMultidimRange :
+         llvm::make_range(intersection.rangesBegin(),
+                          intersection.rangesEnd())) {
+      newPoints += multidimRange.takeFirstDimensions(equationRank)
+                       .append(intersectionMultidimRange);
+    }
+  }
+
   std::vector<std::unique_ptr<MCIMGroup>> newGroups;
 
   for (auto &group : groups) {
-    const AccessFunction &accessFunction = group->getAccessFunction();
-
-    IndexSet newKeys = accessFunction.inverseMap(
-        group->getValues().intersect(*newVariableSpace), group->getKeys());
+    IndexSet newKeys =
+        getGroupKeys(group->getKeys(), group->getAccessFunction(),
+                     *newVariableSpace, newPoints);
 
     if (!newKeys.empty()) {
       group->setKeys(std::move(newKeys));
@@ -180,24 +251,6 @@ void MCIM::setVariableSpace(std::shared_ptr<const IndexSet> newVariableSpace) {
   }
 
   groups = std::move(newGroups);
-  IndexSet newPoints;
-
-  for (const MultidimensionalRange &multidimRange :
-       llvm::make_range(points.rangesBegin(), points.rangesEnd())) {
-    llvm::SmallVector<Range> ranges;
-
-    IndexSet intersection = newVariableSpace->intersect(
-        multidimRange.takeFirstDimensions(newVariableSpace->rank()));
-
-    for (const MultidimensionalRange &intersectionMultidimRange :
-         llvm::make_range(intersection.rangesBegin(),
-                          intersection.rangesEnd())) {
-      newPoints +=
-          intersectionMultidimRange.append(multidimRange.takeLastDimensions(
-              points.rank() - newVariableSpace->rank()));
-    }
-  }
-
   points = std::move(newPoints);
 }
 
@@ -387,8 +440,8 @@ void MCIM::apply(const MultidimensionalRange &equations,
 void MCIM::apply(const IndexSet &equations, const AccessFunction &access) {
   assert(getEquationSpace().contains(equations));
 
-  IndexSet filteredEquations = access.inverseMap(
-      access.map(equations).intersect(getVariableSpace()), equations);
+  IndexSet filteredEquations =
+      getGroupKeys(equations, access, getVariableSpace(), points);
 
   if (!filteredEquations.empty()) {
     auto groupIt =

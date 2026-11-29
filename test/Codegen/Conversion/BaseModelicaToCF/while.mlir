@@ -34,3 +34,29 @@ bmodelica.function @while {
         bmodelica.print %0 : i1
     }
 }
+
+// -----
+
+// The terminator of the body is replaced.
+
+// CHECK-LABEL: @whileWithYield
+// CHECK:       cf.cond_br
+// CHECK-NEXT:  ^[[body:.*]]:
+// CHECK-NEXT:      bmodelica.print
+// CHECK-NEXT:      cf.br
+// CHECK-NOT:   bmodelica.yield
+
+bmodelica.function @whileWithYield {
+    bmodelica.variable @x : !bmodelica.variable<i1, input>
+
+    bmodelica.algorithm {
+        %0 = bmodelica.variable.get @x : i1
+
+        bmodelica.while {
+            bmodelica.condition (%0 : i1)
+        } do {
+            bmodelica.print %0 : i1
+            bmodelica.yield
+        }
+    }
+}

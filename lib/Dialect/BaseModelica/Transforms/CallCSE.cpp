@@ -393,8 +393,10 @@ VariableOp emitCseVariable(mlir::Type type,
     variableShape = llvm::map_to_vector(
         inductionSizes, [](size_t size) { return static_cast<int64_t>(size); });
   }
+  // The name is reserved, so that the variable is not printed.
   return rewriter.create<VariableOp>(
-      loc, "_cse", VariableType::wrap(type).withShape(variableShape));
+      loc, getReservedVariableName("cse"),
+      VariableType::wrap(type).withShape(variableShape));
 }
 
 /// One variable and driver equation will be emitted per result of the

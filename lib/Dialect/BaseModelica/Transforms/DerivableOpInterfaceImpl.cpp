@@ -1940,8 +1940,8 @@ struct PowEWOpInterface
   }
 };
 
-struct ReductionOpInterface
-    : public DerivableOpInterface::ExternalModel<ReductionOpInterface,
+struct ReductionOpModel
+    : public DerivableOpInterface::ExternalModel<ReductionOpModel,
                                                  ReductionOp> {
   mlir::LogicalResult
   createPartialDerivative(mlir::Operation *op, mlir::OpBuilder &builder,
@@ -3374,7 +3374,7 @@ void registerDerivableOpInterfaceExternalModels(
     PowOp::attachInterface<::PowOpInterface>(*context);
     PowEWOp::attachInterface<::PowEWOpInterface>(*context);
 
-    ReductionOp::attachInterface<::ReductionOpInterface>(*context);
+    ReductionOp::attachInterface<::ReductionOpModel>(*context);
 
     // Built-in operations.
     AcosOp::attachInterface<::AcosOpInterface>(*context);

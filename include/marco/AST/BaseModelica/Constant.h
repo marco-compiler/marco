@@ -34,6 +34,12 @@ public:
     return std::visit(std::forward<Visitor>(vis), value);
   }
 
+  /// Get whether the value has exactly the given type.
+  template <typename T>
+  bool holds() const {
+    return std::holds_alternative<T>(value);
+  }
+
   template <typename T>
   T as() const {
     if constexpr (std::is_same_v<T, std::string>) {

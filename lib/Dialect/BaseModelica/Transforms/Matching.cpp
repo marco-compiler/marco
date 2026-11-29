@@ -264,6 +264,147 @@ void printMatchingGraph(const MatchingGraph &graph) {
 }
 } // namespace
 
+namespace {
+/// Get the variable accessed by a value obtained by viewing a variable.
+VariableGetOp getViewedVariable(mlir::Value value) {
+  while (auto viewOp = value.getDefiningOp<TensorViewOp>()) {
+    value = viewOp.getSource();
+  }
+
+  return value.getDefiningOp<VariableGetOp>();
+}
+
+/// Rewrite a reduction of the elements of a variable, one of which is the
+/// matched one, so that the matched element is accessed on its own:
+///   sum(x) -> x[k] + sum(x[remaining indices])
+/// As the reduction doesn't depend on the order of the elements, the remaining
+/// ones are reduced as slices of the variable, whatever the views of the
+/// original operand. The equation instance is moved to a new template, as the
+/// original one may be shared.
+mlir::LogicalResult splitMatchedElementFromReduction(
+    mlir::RewriterBase &rewriter, EquationInstanceOp equationOp,
+    llvm::ArrayRef<VariableAccess> accesses, const IndexSet &equationIndices,
+    mlir::SymbolRefAttr variable, const Point &element) {
+  EquationTemplateOp templateOp = equationOp.getTemplate();
+
+  for (const VariableAccess &access : accesses) {
+    if (access.getVariable() != variable) {
+      continue;
+    }
+
+    IndexSet accessed = access.getAccessFunction().map(equationIndices);
+
+    if (!accessed.contains(element)) {
+      continue;
+    }
+
+    mlir::Value operand = templateOp.getValueAtPath(access.getPath());
+
+    if (!operand.hasOneUse() || !getViewedVariable(operand)) {
+      continue;
+    }
+
+    auto reductionOp =
+        mlir::dyn_cast<ReductionOpInterface>(*operand.user_begin());
+
+    if (!reductionOp || reductionOp.getReducedTensor() != operand) {
+      continue;
+    }
+
+    mlir::OpBuilder::InsertionGuard guard(rewriter);
+    rewriter.setInsertionPointAfter(templateOp);
+
+    auto clonedTemplateOp =
+        mlir::cast<EquationTemplateOp>(rewriter.clone(*templateOp));
+
+    mlir::Value clonedOperand =
+        clonedTemplateOp.getValueAtPath(access.getPath());
+
+    auto clonedReductionOp =
+        mlir::cast<ReductionOpInterface>(*clonedOperand.user_begin());
+
+    VariableGetOp variableGetOp = getViewedVariable(clonedOperand);
+    mlir::Location loc = clonedReductionOp->getLoc();
+    rewriter.setInsertionPoint(clonedReductionOp);
+
+    auto getIndex = [&](int64_t value) -> mlir::Value {
+      return rewriter.create<ConstantOp>(loc, rewriter.getIndexAttr(value));
+    };
+
+    llvm::SmallVector<mlir::Value> elementIndices;
+
+    for (size_t i = 0, rank = element.rank(); i < rank; ++i) {
+      elementIndices.push_back(getIndex(element[i]));
+    }
+
+    mlir::Value result = rewriter.create<TensorExtractOp>(
+        loc, variableGetOp.getResult(), elementIndices);
+
+    IndexSet remaining = accessed - IndexSet(MultidimensionalRange(element));
+
+    auto rangeType =
+        RangeType::get(rewriter.getContext(), rewriter.getIndexType());
+
+    auto variableType =
+        mlir::cast<mlir::TensorType>(variableGetOp.getResult().getType());
+
+    for (const MultidimensionalRange &range :
+         llvm::make_range(remaining.rangesBegin(), remaining.rangesEnd())) {
+      llvm::SmallVector<mlir::Value> subscripts;
+      llvm::SmallVector<int64_t> sliceShape;
+
+      for (size_t i = 0, rank = range.rank(); i < rank; ++i) {
+        if (range[i].size() == 1) {
+          subscripts.push_back(getIndex(range[i].getBegin()));
+        } else {
+          // The ranges include both their bounds.
+          subscripts.push_back(rewriter.create<ConstantOp>(
+              loc, IntegerRangeAttr::get(rewriter.getContext(), rangeType,
+                                         range[i].getBegin(),
+                                         range[i].getEnd() - 1, 1)));
+
+          sliceShape.push_back(range[i].size());
+        }
+      }
+
+      mlir::Value term;
+
+      if (!sliceShape.empty()) {
+        mlir::Value slice = rewriter.create<TensorViewOp>(
+            loc, variableType.clone(sliceShape), variableGetOp.getResult(),
+            subscripts);
+
+        term = clonedReductionOp.reduce(rewriter, loc, slice);
+      } else {
+        term = rewriter.create<TensorExtractOp>(loc, variableGetOp.getResult(),
+                                                subscripts);
+      }
+
+      result = clonedReductionOp.combine(rewriter, loc, result, term);
+    }
+
+    rewriter.replaceOp(clonedReductionOp, result);
+
+    // Erase the views of the original operand.
+    for (mlir::Operation *op = clonedOperand.getDefiningOp();
+         op && op != variableGetOp && op->use_empty();) {
+      auto viewOp = mlir::cast<TensorViewOp>(op);
+      mlir::Operation *sourceOp = viewOp.getSource().getDefiningOp();
+      rewriter.eraseOp(viewOp);
+      op = sourceOp;
+    }
+
+    rewriter.modifyOpInPlace(equationOp, [&]() {
+      equationOp.getBaseMutable().assign(clonedTemplateOp.getResult());
+    });
+
+    return mlir::success();
+  }
+
+  return mlir::failure();
+}
+} // namespace
+
 mlir::LogicalResult
 MatchingPass::match(mlir::IRRewriter &rewriter, ModelOp modelOp,
                     llvm::ArrayRef<EquationInstanceOp> equations,
@@ -360,6 +501,47 @@ MatchingPass::match(mlir::IRRewriter &rewriter, ModelOp modelOp,
     } else {
       matchedEquationOp.getProperties().match =
           Variable(variableBridge.getName(), solution.getVariableIndices());
+    }
+
+    // The equation must be solvable for the matched indices, which is not the
+    // case if it accesses them only together with other ones, as in 'sum(x)'.
+    llvm::SmallVector<VariableAccess> accesses;
+    llvm::SmallVector<VariableAccess> writeAccesses;
+
+    if (mlir::failed(
+            matchedEquationOp.getAccesses(accesses, symbolTableCollection)) ||
+        mlir::failed(matchedEquationOp.getWriteAccesses(
+            writeAccesses, symbolTableCollection, accesses))) {
+      return mlir::failure();
+    }
+
+    // An equation matched with an element within a reduction, as
+    // 'sum(x) = 0', is
+    // rewritten to access that element on its own.
+    const IndexSet &equationIndices = matchedEquationOp.getProperties().indices;
+
+    if (writeAccesses.empty() && matchedVariableIndices.size() == 1 &&
+        (equationRank == 0 || equationIndices.size() == 1) &&
+        mlir::succeeded(splitMatchedElementFromReduction(
+            rewriter, matchedEquationOp, accesses, equationIndices,
+            variableBridge.getName(), *matchedVariableIndices.begin()))) {
+      accesses.clear();
+
+      if (mlir::failed(
+              matchedEquationOp.getAccesses(accesses, symbolTableCollection)) ||
+          mlir::failed(matchedEquationOp.getWriteAccesses(
+              writeAccesses, symbolTableCollection, accesses))) {
+        return mlir::failure();
+      }
+    }
+
+    if (writeAccesses.empty()) {
+      llvm::StringRef name =
+          variableBridge.getName().getLeafReference().getValue();
+
+      return mlir::emitError(matchedEquationOp.getLoc())
+             << "the equation is needed to compute an element of '" << name
+             << "', but it uses '" << name << "' only as a whole";
     }
 
     // Mark the old instance as obsolete.
