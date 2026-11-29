@@ -413,7 +413,7 @@ mlir::LogicalResult BaseModelicaToCFConversionPass::createCFG(
 mlir::LogicalResult BaseModelicaToCFConversionPass::createCFG(
     mlir::RewriterBase &rewriter, BreakOp op, mlir::Block *loopExitBlock) {
   if (!loopExitBlock) {
-    return mlir::failure();
+    return op.emitOpError("must be within a for-loop or a while-loop");
   }
 
   mlir::OpBuilder::InsertionGuard guard(rewriter);
@@ -585,7 +585,10 @@ BaseModelicaToCFConversionPass::createCFG(mlir::RewriterBase &rewriter, IfOp op,
     // Erase the operation.
     rewriter.eraseOp(op);
 
-    if (mlir::failed(recurse(rewriter, elseFirst, elseLast, loopExitBlock,
+    // Recurse on the operations of both the branches.
+    if (mlir::failed(recurse(rewriter, thenFirst, thenLast, loopExitBlock,
+                             functionReturnBlock)) ||
+        mlir::failed(recurse(rewriter, elseFirst, elseLast, loopExitBlock,
                              functionReturnBlock))) {
       return mlir::failure();
     }
@@ -640,7 +643,14 @@ BaseModelicaToCFConversionPass::createCFG(mlir::RewriterBase &rewriter,
 
   rewriter.eraseOp(conditionOp);
 
-  // Branch back to the "condition" region.
+  // Branch back to the "condition" region, replacing the terminator of the
+  // "body" region, if present.
+  if (!bodyLast->empty()) {
+    if (auto yieldOp = mlir::dyn_cast<YieldOp>(bodyLast->back())) {
+      rewriter.eraseOp(yieldOp);
+    }
+  }
+
   rewriter.setInsertionPointToEnd(bodyLast);
   rewriter.create<mlir::cf::BranchOp>(op->getLoc(), conditionFirst);
 

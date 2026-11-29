@@ -1,9 +1,9 @@
-// RUN: marco %s --omc-bypass --model=Test --solver=rk-heun-euler -o %basename_t %link_flags -L %runtime_lib_dir -Wl,-rpath %runtime_lib_dir
+// RUN: marco %s --model=Test --solver=rk-heun-euler -o %basename_t %link_flags -L %runtime_lib_dir -Wl,-rpath %runtime_lib_dir
 // RUN: ./%basename_t --end-time=1 --time-step=0.1 --precision=6 | FileCheck %s
 
 // CHECK: "time","x"
 // CHECK: 0.000000,0.000000
-// CHECK: 1.000000,0.631459
+// CHECK: 1.000000,0.632121
 
 model Test
 	Real x(start = 0, fixed = true);

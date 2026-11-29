@@ -49,3 +49,18 @@ func.func @RealNegativeStep() -> index {
     // CHECK: %[[cst:.*]] = bmodelica.constant 3 : index
     // CHECK: return %[[cst]]
 }
+
+// -----
+
+// The range is empty, although its bounds are closer than the step.
+
+// CHECK-LABEL: @emptyRange
+
+func.func @emptyRange() -> (index) {
+    %0 = bmodelica.constant #bmodelica.int_range<3, 2, 2> : !bmodelica<range !bmodelica.int>
+    %1 = bmodelica.range.size %0 : !bmodelica<range !bmodelica.int>
+    func.return %1 : index
+
+    // CHECK-NEXT: %[[result:.*]] = bmodelica.constant 0 : index
+    // CHECK-NEXT: return %[[result]]
+}

@@ -15,10 +15,6 @@ static std::string toString(ASTNodeKind kind) {
     return "annotation";
   case ASTNodeKind::Argument_ElementModification:
     return "element_modification";
-  case ASTNodeKind::Argument_ElementRedeclaration:
-    return "element_redeclaration";
-  case ASTNodeKind::Argument_ElementReplaceable:
-    return "element_replaceable";
   case ASTNodeKind::ArrayDimension:
     return "array_dimension";
   case ASTNodeKind::Class_Function_PartialDerFunction:

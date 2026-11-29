@@ -1,0 +1,135 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "marco",
+            "type": "cppdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}/build/bin/marco",
+            "args": [
+                "-mc1",
+                "--model=Array",
+                "--solver=euler-forward",
+                "${workspaceFolder}/test/array.mo",
+                "-o",
+                "-",
+                "-emit-mlir-llvm"
+            ],
+            "stopAtEntry": false,
+            "cwd": "${workspaceFolder}",
+            "environment": [],
+            "externalConsole": false,
+            "MIMode": "gdb",
+            "setupCommands": [
+                {
+                    "description": "Enable pretty-printing for gdb",
+                    "text": "-enable-pretty-printing",
+                    "ignoreFailures": true
+                },
+                {
+                    "description": "Set Disassembly Flavor to Intel",
+                    "text": "-gdb-set disassembly-flavor intel",
+                    "ignoreFailures": true
+                },
+                {
+                    "description": "Enable dynamic type printing",
+                    "text": "set print object on",
+                    "ignoreFailures": true
+                }
+            ]
+        },
+        {
+            "name": "modelica-opt",
+            "type": "cppdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}/build/bin/modelica-opt",
+            "args": [
+                "${workspaceFolder}/test/Dialect/BaseModelica/IR/Operations/variable.mlir",
+                "--split-input-file"
+            ],
+            "stopAtEntry": false,
+            "cwd": "${workspaceFolder}",
+            "environment": [],
+            "externalConsole": false,
+            "MIMode": "gdb",
+            "setupCommands": [
+                {
+                    "description": "Enable pretty-printing for gdb",
+                    "text": "-enable-pretty-printing",
+                    "ignoreFailures": true
+                },
+                {
+                    "description": "Set Disassembly Flavor to Intel",
+                    "text": "-gdb-set disassembly-flavor intel",
+                    "ignoreFailures": true
+                },
+                {
+                    "description": "Enable dynamic type printing",
+                    "text": "set print object on",
+                    "ignoreFailures": true
+                }
+            ]
+        },
+        {
+            "name": "marco refactor",
+            "type": "cppdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}/build/bin/marco",
+            "args": [
+                "-mc1",
+                "--omc-bypass",
+                "-emit-llvm",
+                "${workspaceFolder}/test/Frontend/Actions/emit-mlir-llvm.mo",
+                "--model=M",
+                "--solver=euler-forward",
+                "-o",
+                "-",
+                "-O2",
+                "-g"
+            ],
+            "stopAtEntry": false,
+            "cwd": "${workspaceFolder}",
+            "environment": [],
+            "externalConsole": false,
+            "MIMode": "gdb",
+            "setupCommands": [
+                {
+                    "description": "Enable pretty-printing for gdb",
+                    "text": "-enable-pretty-printing",
+                    "ignoreFailures": true
+                },
+                {
+                    "description": "Set Disassembly Flavor to Intel",
+                    "text": "-gdb-set disassembly-flavor intel",
+                    "ignoreFailures": true
+                }
+            ]
+        },
+        {
+            "name": "marco gtest",
+            "type": "cppdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}/build/bin/ModelingTest",
+            "args": [
+                "--gtest_filter=IndexSet.randomInsertionAndRemovalOfRanges"
+            ],
+            "stopAtEntry": false,
+            "cwd": "${workspaceFolder}/build/unittest",
+            "environment": [],
+            "externalConsole": false,
+            "MIMode": "gdb",
+            "setupCommands": [
+                {
+                    "description": "Enable pretty-printing for gdb",
+                    "text": "-enable-pretty-printing",
+                    "ignoreFailures": true
+                },
+                {
+                    "description": "Set Disassembly Flavor to Intel",
+                    "text": "-gdb-set disassembly-flavor intel",
+                    "ignoreFailures": true
+                }
+            ]
+        }
+    ]
+}

@@ -90,6 +90,36 @@ protected:
 
   bool isScalarType(mlir::Type type);
 
+  /// Get whether all the values are numbers, or arrays or ranges of numbers.
+  bool areNumeric(mlir::ValueRange values) const;
+
+  /// }
+  /// @name Iterations.
+  /// The methods emit an error if the input is invalid.
+  /// {
+
+  struct LiteralRange {
+    int64_t begin;
+    int64_t end;
+    int64_t step;
+  };
+
+  /// Get the range of an iterator, or a null pointer if it doesn't have one.
+  const ast::bmodelica::Operation *
+  getIterationRange(const ast::bmodelica::ForIndex &index);
+
+  /// Get the range of an iterator whose bounds and step must be literals.
+  std::optional<LiteralRange>
+  getLiteralRange(const ast::bmodelica::ForIndex &index);
+
+  /// }
+  /// @name Statements.
+  /// {
+
+  /// Erase the operations following a break or return statement in a block, as
+  /// they are unreachable and those statements must terminate it.
+  void eraseUnreachableOps(mlir::Block &block);
+
   /// }
   /// @name Forwarded methods.
   /// {
@@ -241,6 +271,40 @@ protected:
   lower(const ast::bmodelica::WhileStatement &statement) override;
 
   /// }
+  /// @name Expressions.
+  /// The methods emit an error if the input is invalid.
+  /// {
+
+  /// Lower an expression which must have exactly one value.
+  std::optional<mlir::Value>
+  lowerSingleValue(const ast::bmodelica::Expression &expression);
+
+  /// Check that a value can receive the given number of subscripts.
+  [[nodiscard]] bool verifyCanBeSubscripted(mlir::Location location,
+                                            mlir::Value value,
+                                            size_t numOfSubscripts);
+
+  /// Check that the type of the result of a numeric operation can be inferred
+  /// from its operands, as its creation would abort otherwise.
+  template <typename OpTy>
+  [[nodiscard]] bool verifyResultTypeInferable(mlir::Location location,
+                                               mlir::ValueRange operands,
+                                               llvm::StringRef name) {
+    llvm::SmallVector<mlir::Type> types;
+    mlir::MLIRContext *context = builder().getContext();
+
+    if (areNumeric(operands) &&
+        mlir::succeeded(OpTy::inferReturnTypes(
+            context, location, operands, mlir::DictionaryAttr::get(context),
+            nullptr, {}, types))) {
+      return true;
+    }
+
+    emitOperandTypesError(location, operands, name);
+    return false;
+  }
+
+  /// }
   /// @name Error messages.
   /// {
 
@@ -260,6 +324,10 @@ protected:
   void emitUndeclaredComponentError(llvm::StringRef name,
                                     mlir::Location location,
                                     mlir::Operation *parent) const;
+
+  /// Emit the error for an operation whose operands have invalid types.
+  void emitOperandTypesError(mlir::Location location, mlir::ValueRange operands,
+                             llvm::StringRef name) const;
 
 private:
   void

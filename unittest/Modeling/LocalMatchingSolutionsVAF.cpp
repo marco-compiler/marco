@@ -1,4 +1,5 @@
 #include "marco/Modeling/LocalMatchingSolutionsVAF.h"
+#include "marco/Modeling/DimensionAccessRange.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 
@@ -580,4 +581,99 @@ TEST(LocalMatchingSolutionsVAF, 3D_repeatedInductionVariable) {
   m2.set({2, 2, 3}, {2, 2, 2});
 
   EXPECT_THAT(solutions, testing::UnorderedElementsAre(m0, m1, m2));
+}
+
+// clang-format off
+//
+// x[3]
+//
+// for i in [0:2)
+//   f(x[0:3]) = 0
+//
+// Expected solutions: one for each element of the incidence matrix.
+//
+// clang-format on
+
+TEST(LocalMatchingSolutionsVAF, 1D_constantRangeAccess) {
+  mlir::MLIRContext context;
+  MultidimensionalRange var(Range(0, 3));
+  MultidimensionalRange eq(Range(0, 2));
+
+  llvm::SmallVector<std::unique_ptr<DimensionAccess>, 1> results;
+  results.push_back(
+      std::make_unique<DimensionAccessRange>(&context, Range(0, 3)));
+
+  llvm::SmallVector<std::unique_ptr<AccessFunction>, 1> accessFunctions;
+  accessFunctions.push_back(AccessFunction::build(&context, 1, results));
+
+  std::vector<MCIM> solutions;
+
+  for (auto solution : solveLocalMatchingProblem(IndexSet(eq), IndexSet(var),
+                                                 accessFunctions)) {
+    solutions.push_back(solution);
+  }
+
+  std::vector<MCIM> expected;
+
+  for (Point::data_type equation = 0; equation < 2; ++equation) {
+    for (Point::data_type variable = 0; variable < 3; ++variable) {
+      MCIM matrix(eq, var);
+      matrix.set(Point(equation), Point(variable));
+      expected.push_back(std::move(matrix));
+    }
+  }
+
+  EXPECT_THAT(solutions, testing::UnorderedElementsAreArray(expected));
+}
+
+// clang-format off
+//
+// x[4]
+//
+// for i in [0:3)
+//   f(x[i], x[i + 1]) = 0
+//
+// Expected solutions:
+//      (0)  (1)  (2)  (3)
+// (0)   1    0    0    0
+// (1)   0    1    0    0
+// (2)   0    0    1    0
+//
+//      (0)  (1)  (2)  (3)
+// (0)   0    1    0    0
+// (1)   0    0    1    0
+// (2)   0    0    0    1
+//
+// clang-format on
+
+TEST(LocalMatchingSolutionsVAF, 1D_multipleAccessFunctions) {
+  mlir::MLIRContext context;
+  MultidimensionalRange var(Range(0, 4));
+  MultidimensionalRange eq(Range(0, 3));
+  mlir::AffineExpr i = mlir::getAffineDimExpr(0, &context);
+
+  llvm::SmallVector<std::unique_ptr<AccessFunction>, 2> accessFunctions;
+  accessFunctions.push_back(
+      AccessFunction::build(mlir::AffineMap::get(1, 0, i)));
+  accessFunctions.push_back(
+      AccessFunction::build(mlir::AffineMap::get(1, 0, i + 1)));
+
+  std::vector<MCIM> solutions;
+
+  for (auto solution : solveLocalMatchingProblem(IndexSet(eq), IndexSet(var),
+                                                 accessFunctions)) {
+    solutions.push_back(solution);
+  }
+
+  MCIM m0(eq, var);
+  m0.set(Point(0), Point(0));
+  m0.set(Point(1), Point(1));
+  m0.set(Point(2), Point(2));
+
+  MCIM m1(eq, var);
+  m1.set(Point(0), Point(1));
+  m1.set(Point(1), Point(2));
+  m1.set(Point(2), Point(3));
+
+  EXPECT_THAT(solutions, testing::UnorderedElementsAre(m0, m1));
 }

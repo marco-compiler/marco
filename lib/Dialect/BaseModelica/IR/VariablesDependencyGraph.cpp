@@ -68,8 +68,12 @@ void VariablesDependencyGraph::discoverDependencies() {
 
     auto variableOp = mlir::cast<VariableOp>(variable);
 
+    // The names that aren't variables of the graph are reported by the
+    // verification of the symbol uses.
     for (llvm::StringRef dependency : getDependencies(variableOp)) {
-      children.insert(nodesByName[dependency]);
+      if (auto it = nodesByName.find(dependency); it != nodesByName.end()) {
+        children.insert(it->getValue());
+      }
     }
   }
 }
@@ -118,6 +122,23 @@ bool VariablesDependencyGraph::hasCycles() const {
   }
 
   return false;
+}
+
+llvm::SmallVector<llvm::SmallVector<VariableOp>>
+VariablesDependencyGraph::getCycles() const {
+  llvm::SmallVector<llvm::SmallVector<VariableOp>> result;
+
+  for (auto it = llvm::scc_begin(this); it != llvm::scc_end(this); ++it) {
+    if (it.hasCycle()) {
+      auto &cycle = result.emplace_back();
+
+      for (const Node &node : *it) {
+        cycle.push_back(mlir::cast<VariableOp>(node.variable));
+      }
+    }
+  }
+
+  return result;
 }
 
 llvm::SmallVector<VariableOp> VariablesDependencyGraph::postOrder() const {

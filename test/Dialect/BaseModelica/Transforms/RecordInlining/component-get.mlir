@@ -153,3 +153,95 @@ bmodelica.model @callResult {
         }
     }
 }
+
+// -----
+
+// COM: Component of an element of an array of records created from the
+// COM: records.
+
+bmodelica.record @R {
+    bmodelica.variable @x : !bmodelica.variable<!bmodelica.real>
+    bmodelica.variable @y : !bmodelica.variable<!bmodelica.real>
+}
+
+// CHECK-LABEL: @extractFromElements
+
+bmodelica.model @extractFromElements {
+    bmodelica.variable @a : !bmodelica.variable<!bmodelica.real>
+
+    bmodelica.dynamic {
+        bmodelica.equation {
+            %0 = bmodelica.constant #bmodelica<real 1.0>
+            %1 = bmodelica.constant #bmodelica<real 2.0>
+            %2 = bmodelica.constant #bmodelica<real 3.0>
+            %3 = bmodelica.constant #bmodelica<real 4.0>
+            %4 = bmodelica.record_create %0, %1 : !bmodelica.real, !bmodelica.real -> !bmodelica<record @R>
+            %5 = bmodelica.record_create %2, %3 : !bmodelica.real, !bmodelica.real -> !bmodelica<record @R>
+            %6 = bmodelica.tensor.from_elements %4, %5 : !bmodelica<record @R>, !bmodelica<record @R> -> tensor<2x!bmodelica<record @R>>
+            %7 = bmodelica.constant 1 : index
+            %8 = bmodelica.tensor.extract %6[%7] : tensor<2x!bmodelica<record @R>>
+            %9 = bmodelica.component_get %8, @x : !bmodelica<record @R> -> !bmodelica.real
+            %10 = bmodelica.variable.get @a : !bmodelica.real
+            %11 = bmodelica.equation_side %10 : tuple<!bmodelica.real>
+            %12 = bmodelica.equation_side %9 : tuple<!bmodelica.real>
+            bmodelica.equation_sides %11, %12 : tuple<!bmodelica.real>, tuple<!bmodelica.real>
+
+            // CHECK-DAG:   %[[index:.*]] = bmodelica.constant 1 : index
+            // CHECK-DAG:   %[[x:.*]] = bmodelica.constant #bmodelica.dense_real<[1.000000e+00, 3.000000e+00]> : tensor<2x!bmodelica.real>
+            // CHECK:       %[[extract:.*]] = bmodelica.tensor.extract %[[x]][%[[index]]]
+            // CHECK:       %[[rhs:.*]] = bmodelica.equation_side %[[extract]]
+        }
+    }
+}
+
+// -----
+
+// COM: Array component of an element of an array of records created from the
+// COM: records.
+
+bmodelica.record @S {
+    bmodelica.variable @x : !bmodelica.variable<3x!bmodelica.real>
+    bmodelica.variable @y : !bmodelica.variable<!bmodelica.real>
+}
+
+// CHECK-LABEL: @arrayComponentOfExtract
+
+bmodelica.model @arrayComponentOfExtract {
+    bmodelica.variable @a : !bmodelica.variable<3x!bmodelica.real>
+    bmodelica.variable @u : !bmodelica.variable<3x!bmodelica.real>
+    bmodelica.variable @v : !bmodelica.variable<3x!bmodelica.real>
+
+    bmodelica.dynamic {
+        bmodelica.equation {
+            %0 = bmodelica.variable.get @u : tensor<3x!bmodelica.real>
+            %1 = bmodelica.variable.get @v : tensor<3x!bmodelica.real>
+            %2 = bmodelica.constant #bmodelica<real 1.0>
+            %3 = bmodelica.record_create %0, %2 : tensor<3x!bmodelica.real>, !bmodelica.real -> !bmodelica<record @S>
+            %4 = bmodelica.record_create %1, %2 : tensor<3x!bmodelica.real>, !bmodelica.real -> !bmodelica<record @S>
+            %5 = bmodelica.tensor.from_elements %3, %4 : !bmodelica<record @S>, !bmodelica<record @S> -> tensor<2x!bmodelica<record @S>>
+            %6 = bmodelica.constant 1 : index
+            %7 = bmodelica.tensor.extract %5[%6] : tensor<2x!bmodelica<record @S>>
+            %8 = bmodelica.component_get %7, @x : !bmodelica<record @S> -> tensor<3x!bmodelica.real>
+            %9 = bmodelica.variable.get @a : tensor<3x!bmodelica.real>
+            %10 = bmodelica.equation_side %9 : tuple<tensor<3x!bmodelica.real>>
+            %11 = bmodelica.equation_side %8 : tuple<tensor<3x!bmodelica.real>>
+            bmodelica.equation_sides %10, %11 : tuple<tensor<3x!bmodelica.real>>, tuple<tensor<3x!bmodelica.real>>
+
+            // CHECK-DAG:   %[[zero:.*]] = bmodelica.constant 0 : index
+            // CHECK-DAG:   %[[one:.*]] = bmodelica.constant 1 : index
+            // CHECK-DAG:   %[[two:.*]] = bmodelica.constant 2 : index
+            // CHECK-DAG:   %[[u:.*]] = bmodelica.variable.get @u
+            // CHECK-DAG:   %[[v:.*]] = bmodelica.variable.get @v
+            // CHECK-DAG:   %[[u0:.*]] = bmodelica.tensor.extract %[[u]][%[[zero]]]
+            // CHECK-DAG:   %[[u1:.*]] = bmodelica.tensor.extract %[[u]][%[[one]]]
+            // CHECK-DAG:   %[[u2:.*]] = bmodelica.tensor.extract %[[u]][%[[two]]]
+            // CHECK-DAG:   %[[v0:.*]] = bmodelica.tensor.extract %[[v]][%[[zero]]]
+            // CHECK-DAG:   %[[v1:.*]] = bmodelica.tensor.extract %[[v]][%[[one]]]
+            // CHECK-DAG:   %[[v2:.*]] = bmodelica.tensor.extract %[[v]][%[[two]]]
+            // CHECK:       %[[x:.*]] = bmodelica.tensor.from_elements %[[u0]], %[[u1]], %[[u2]], %[[v0]], %[[v1]], %[[v2]] : {{.*}} -> tensor<2x3x!bmodelica.real>
+            // CHECK:       %[[view:.*]] = bmodelica.tensor.view %[[x]][%[[one]]] : tensor<2x3x!bmodelica.real>, index -> tensor<3x!bmodelica.real>
+            // CHECK:       %[[rhs:.*]] = bmodelica.equation_side %[[view]]
+            // CHECK-NOT:   record
+        }
+    }
+}

@@ -7,7 +7,8 @@ namespace marco::modeling {
 class AccessFunctionConstant : public AccessFunctionGeneric {
 public:
   static bool
-  canBeBuilt(llvm::ArrayRef<std::unique_ptr<DimensionAccess>> results);
+  canBeBuilt(uint64_t numOfDimensions,
+             llvm::ArrayRef<std::unique_ptr<DimensionAccess>> results);
 
   static bool canBeBuilt(mlir::AffineMap affineMap);
 

@@ -255,8 +255,10 @@ public:
       newPath.push_back(
           mlir::FlatSymbolRefAttr::get(recordComponentOp.getSymNameAttr()));
 
-      llvm::SmallVector<mlir::Value> subscripts;
-      llvm::SmallVector<int64_t> subscriptsAmounts;
+      // The indices of the set element of an array of records, followed by
+      // the dimensions of the value.
+      llvm::SmallVector<mlir::Value> subscripts(op.getIndices().begin(),
+                                                op.getIndices().end());
 
       if (auto tensorType = mlir::dyn_cast<mlir::TensorType>(valueType)) {
         mlir::Value unboundedRange = RangeUnboundedOp::create(
@@ -264,10 +266,10 @@ public:
             RangeType::get(rewriter.getContext(), rewriter.getIndexType()));
 
         subscripts.append(tensorType.getRank(), unboundedRange);
-        subscriptsAmounts.push_back(tensorType.getRank());
-      } else {
-        subscriptsAmounts.push_back(0);
       }
+
+      llvm::SmallVector<int64_t> subscriptsAmounts = {
+          static_cast<int64_t>(subscripts.size())};
 
       rewriter.create<VariableComponentSetOp>(
           op.getLoc(), rewriter.getArrayAttr(newPath), subscripts,
@@ -845,6 +847,88 @@ private:
   }
 };
 
+/// Unpack the record arguments of the calls that are not the values of
+/// variables, such as the records created from the values of their
+/// components and the arrays of records, as the record inputs of the
+/// functions are unpacked.
+class CallRecordCreateArgUnpackPattern : public RecordInliningPattern<CallOp> {
+public:
+  using RecordInliningPattern<CallOp>::RecordInliningPattern;
+
+  mlir::LogicalResult
+  matchAndRewrite(CallOp op, mlir::PatternRewriter &rewriter) const override {
+    llvm::SmallVector<mlir::Value> newArgs;
+    llvm::SmallVector<mlir::Attribute> newArgNames;
+    std::optional<mlir::ArrayAttr> argNames = op.getArgNames();
+    bool changed = false;
+
+    for (auto [index, arg] : llvm::enumerate(op.getArgs())) {
+      auto recordType =
+          mlir::dyn_cast<RecordType>(mlir::getElementTypeOrSelf(arg.getType()));
+
+      if (!recordType || !arg.getDefiningOp() ||
+          arg.getDefiningOp<VariableGetOp>()) {
+        newArgs.push_back(arg);
+
+        if (argNames) {
+          newArgNames.push_back((*argNames)[index]);
+        }
+
+        continue;
+      }
+
+      RecordOp recordOp = getRecordOp(recordType);
+      llvm::SmallVector<int64_t> argShape;
+
+      if (auto tensorType = mlir::dyn_cast<mlir::TensorType>(arg.getType())) {
+        llvm::append_range(argShape, tensorType.getShape());
+      }
+
+      for (VariableOp component : recordOp.getVariables()) {
+        // Components of arrays of records are arrays.
+        llvm::SmallVector<int64_t> shape(argShape);
+        llvm::append_range(shape, component.getType().getShape());
+        mlir::Type elementType = component.getType().getElementType();
+
+        mlir::Type type = shape.empty()
+                              ? elementType
+                              : mlir::RankedTensorType::get(shape, elementType);
+
+        mlir::Value value = rewriter.create<ComponentGetOp>(
+            op.getLoc(), type, arg, component.getSymName());
+
+        newArgs.push_back(value);
+
+        if (argNames) {
+          auto argName = mlir::cast<mlir::FlatSymbolRefAttr>((*argNames)[index])
+                             .getValue();
+
+          newArgNames.push_back(mlir::FlatSymbolRefAttr::get(
+              rewriter.getContext(),
+              getComposedComponentName(argName, component.getSymName())));
+        }
+      }
+
+      changed = true;
+    }
+
+    if (!changed) {
+      return mlir::failure();
+    }
+
+    std::optional<mlir::ArrayAttr> newArgNamesAttr = std::nullopt;
+
+    if (argNames) {
+      newArgNamesAttr = rewriter.getArrayAttr(newArgNames);
+    }
+
+    rewriter.replaceOpWithNewOp<CallOp>(op, op.getCallee(), op.getResultTypes(),
+                                        newArgs, newArgNamesAttr);
+
+    return mlir::success();
+  }
+};
+
 class CallResultUnpackPattern : public RecordInliningPattern<CallOp> {
 public:
   using RecordInliningPattern<CallOp>::RecordInliningPattern;
@@ -853,6 +937,7 @@ public:
   matchAndRewrite(CallOp op, mlir::PatternRewriter &rewriter) const override {
     llvm::SmallVector<mlir::Type> newResultTypes;
     llvm::DenseMap<size_t, llvm::StringMap<size_t>> components;
+    llvm::DenseMap<size_t, size_t> newPositions;
 
     for (auto result : llvm::enumerate(op.getResults())) {
       mlir::Type resultType = result.value().getType();
@@ -868,6 +953,7 @@ public:
           newResultTypes.push_back(unpackedTypes[i]);
         }
       } else {
+        newPositions[result.index()] = newResultTypes.size();
         newResultTypes.push_back(resultType);
       }
     }
@@ -879,8 +965,6 @@ public:
     auto newCallOp =
         rewriter.create<CallOp>(op.getLoc(), op.getCallee(), newResultTypes,
                                 op.getArgs(), op.getArgNames());
-
-    size_t newResultsCounter = 0;
 
     for (auto oldResult : llvm::enumerate(op.getResults())) {
       if (isRecordBased(oldResult.value())) {
@@ -903,7 +987,7 @@ public:
         }
       } else {
         oldResult.value().replaceAllUsesWith(
-            newCallOp.getResult(newResultsCounter++));
+            newCallOp.getResult(newPositions[oldResult.index()]));
       }
     }
 
@@ -952,8 +1036,8 @@ private:
       if (dimensions.empty()) {
         unpackedTypes.push_back(variableType.unwrap());
       } else {
-        unpackedTypes.push_back(
-            mlir::RankedTensorType::get(dimensions, variableType.unwrap()));
+        unpackedTypes.push_back(mlir::RankedTensorType::get(
+            dimensions, variableType.getElementType()));
       }
 
       ++result;
@@ -1001,6 +1085,68 @@ public:
   }
 };
 
+/// Get the component of the elements of a tensor of records before
+/// extracting the element, so that the component can be taken from the
+/// values the tensor is built from:
+///   component_get(tensor.extract(t, i), c)
+///     -> tensor.extract(component_get(t, c), i)
+/// The components that are arrays are obtained as views instead:
+///   component_get(tensor.extract(t, i), c)
+///     -> tensor.view(component_get(t, c), i)
+class ComponentGetOfExtractPattern
+    : public mlir::OpRewritePattern<ComponentGetOp> {
+public:
+  using mlir::OpRewritePattern<ComponentGetOp>::OpRewritePattern;
+
+  mlir::LogicalResult
+  matchAndRewrite(ComponentGetOp op,
+                  mlir::PatternRewriter &rewriter) const override {
+    auto extractOp = op.getVariable().getDefiningOp<TensorExtractOp>();
+
+    if (!extractOp) {
+      return mlir::failure();
+    }
+
+    auto tensorType =
+        mlir::cast<mlir::TensorType>(extractOp.getTensor().getType());
+
+    // The dimensions of the tensor of records, followed by the ones of the
+    // component.
+    llvm::SmallVector<int64_t> shape(tensorType.getShape());
+    mlir::Type componentType = op.getResult().getType();
+    mlir::Type elementType = componentType;
+
+    if (auto componentTensorType =
+            mlir::dyn_cast<mlir::TensorType>(componentType)) {
+      llvm::append_range(shape, componentTensorType.getShape());
+      elementType = componentTensorType.getElementType();
+    }
+
+    auto componentsType = mlir::RankedTensorType::get(shape, elementType);
+
+    if (mlir::isa<mlir::TensorType>(componentType) &&
+        TensorViewOp::inferResultType(componentsType, extractOp.getIndices()) !=
+            componentType) {
+      // The view would know different dimensions than the component.
+      return mlir::failure();
+    }
+
+    auto components = rewriter.create<ComponentGetOp>(
+        op.getLoc(), componentsType, extractOp.getTensor(),
+        op.getComponentNameAttr());
+
+    if (mlir::isa<mlir::TensorType>(componentType)) {
+      rewriter.replaceOpWithNewOp<TensorViewOp>(op, components,
+                                                extractOp.getIndices());
+    } else {
+      rewriter.replaceOpWithNewOp<TensorExtractOp>(op, components,
+                                                   extractOp.getIndices());
+    }
+
+    return mlir::success();
+  }
+};
+
 class TensorFromElementsUnpackPattern
     : public RecordInliningPattern<TensorFromElementsOp> {
 public:
@@ -1036,10 +1182,21 @@ public:
       return mlir::failure();
     }
 
+    // The elements of the components that are arrays are listed one by one,
+    // which requires their dimensions to be known.
+    for (VariableOp component : recordOp.getVariables()) {
+      if (!component.getType().getShape().empty() &&
+          !component.getType().hasStaticShape()) {
+        return mlir::failure();
+      }
+    }
+
     llvm::StringMap<mlir::Value> componentsMap;
 
-    for (VariableOp component : recordOp.getVariables()) {
+    for (auto [componentIndex, component] :
+         llvm::enumerate(recordOp.getVariables())) {
       llvm::SmallVector<mlir::Value, 3> componentValues;
+      llvm::ArrayRef<int64_t> componentShape = component.getType().getShape();
 
       for (mlir::Value element : op.getValues()) {
         llvm::SmallVector<int64_t, 3> shape;
@@ -1050,13 +1207,55 @@ public:
           elementShape = elementTensorType.getShape();
         }
 
-        mergeShapes(shape, elementShape, component.getType().getShape());
+        mergeShapes(shape, elementShape, componentShape);
 
-        auto componentGetOp = rewriter.create<ComponentGetOp>(
-            op.getLoc(), component.getType().withShape(shape).unwrap(), element,
-            component.getSymName());
+        if (componentShape.empty()) {
+          componentValues.push_back(rewriter.create<ComponentGetOp>(
+              op.getLoc(), component.getType().withShape(shape).unwrap(),
+              element, component.getSymName()));
 
-        componentValues.push_back(componentGetOp);
+          continue;
+        }
+
+        // The values given to the records may have element types different
+        // from the ones of the components, so they are used directly when
+        // known, in order to extract their elements.
+        mlir::Value componentValue;
+
+        if (auto recordCreateOp = element.getDefiningOp<RecordCreateOp>()) {
+          componentValue = recordCreateOp.getValues()[componentIndex];
+        } else {
+          componentValue = rewriter.create<ComponentGetOp>(
+              op.getLoc(), component.getType().withShape(shape).unwrap(),
+              element, component.getSymName());
+        }
+
+        mlir::Type elementType = component.getType().getElementType();
+
+        // The scalar elements of the array, in row-major order.
+        int64_t numOfElements = component.getType().getNumElements();
+
+        for (int64_t flatIndex = 0; flatIndex < numOfElements; ++flatIndex) {
+          llvm::SmallVector<mlir::Value, 3> indices(componentShape.size());
+          int64_t remainder = flatIndex;
+
+          for (size_t dim = componentShape.size(); dim-- > 0;) {
+            indices[dim] = rewriter.create<ConstantOp>(
+                op.getLoc(),
+                rewriter.getIndexAttr(remainder % componentShape[dim]));
+
+            remainder /= componentShape[dim];
+          }
+
+          mlir::Value scalar = rewriter.create<TensorExtractOp>(
+              op.getLoc(), componentValue, indices);
+
+          if (scalar.getType() != elementType) {
+            scalar = rewriter.create<CastOp>(op.getLoc(), elementType, scalar);
+          }
+
+          componentValues.push_back(scalar);
+        }
       }
 
       llvm::SmallVector<int64_t, 3> shape;
@@ -1330,8 +1529,8 @@ mlir::LogicalResult RecordInliningPass::unpackRecordVariables(
   patterns.add<VariableOpUnpackPattern>(&getContext(), moduleOp,
                                         symbolTableCollection, symbolUsers);
 
-  patterns.add<CallResultUnpackPattern>(&getContext(), moduleOp,
-                                        symbolTableCollection);
+  patterns.add<CallResultUnpackPattern, CallRecordCreateArgUnpackPattern>(
+      &getContext(), moduleOp, symbolTableCollection);
 
   mlir::GreedyRewriteConfig config;
   config.setUseTopDownTraversal(true);
@@ -1349,6 +1548,7 @@ mlir::LogicalResult RecordInliningPass::foldRecordCreateOps(
                TensorBroadcastUnpackPattern>(&getContext(), moduleOp,
                                              symbolTableCollection);
 
+  patterns.add<ComponentGetOfExtractPattern>(&getContext());
   patterns.add<RecordCreateOpFoldPattern>(&getContext());
 
   mlir::GreedyRewriteConfig config;

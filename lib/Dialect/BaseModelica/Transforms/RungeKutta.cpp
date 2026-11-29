@@ -268,8 +268,8 @@ std::unique_ptr<ButcherTableau> ButcherTableau::cashKarp() {
   // 1    | -11/54      5/2     -70/27      35/27
   // 7/8  | 1631/55296  175/512 575/13824   44275/110592  253/4096
   // -----|------------------------------------------------------------------
-  //      | 37/378      0       250/521     125/594       0         512/1771
-  //      | 2825/27648  0       18575/48384 13535/55296   277/14336 1/4
+  //      | 37/378      0       250/621     125/594       0         512/1771
+  //      | 2825/27648  0       18575/48384 13525/55296   277/14336 1/4
 
   auto tableau = std::make_unique<ButcherTableau>(6, 6);
 
@@ -283,8 +283,8 @@ std::unique_ptr<ButcherTableau> ButcherTableau::cashKarp() {
   });
 
   tableau->setNodes({0, 1.0 / 5, 3.0 / 10, 3.0 / 5, 1, 7.0 / 8});
-  tableau->setWeights({37.0 / 378, 0, 250.0 / 521, 125.0 / 594, 0, 512.0 / 1771});
-  tableau->setAdaptiveWeights({2825.0 / 27648, 0, 18575.0 / 48384, 13535.0 / 55296, 277.0 / 14336, 1.0 / 4});
+  tableau->setWeights({37.0 / 378, 0, 250.0 / 621, 125.0 / 594, 0, 512.0 / 1771});
+  tableau->setAdaptiveWeights({2825.0 / 27648, 0, 18575.0 / 48384, 13525.0 / 55296, 277.0 / 14336, 1.0 / 4});
 
   return tableau;
   // clang-format on
@@ -416,7 +416,8 @@ void ButcherTableau::setNodes(llvm::ArrayRef<double> newNodes) {
   nodes.append(newNodes.begin(), newNodes.end());
 }
 
-// Given a variable of the model, returns the variable holding the next value.
+// Given a state variable of the model, returns the variable holding its next
+// value.
 using FutureVariablesMap = llvm::DenseMap<VariableOp, VariableOp>;
 
 // Given a state variable of the model, returns the list of coefficients ('k')
@@ -428,20 +429,12 @@ using SlopeVariablesMap =
 // for adaptive Runge-Kutta.
 using ErrorVariablesMap = llvm::DenseMap<VariableOp, VariableOp>;
 
-namespace {
-struct EquationRhsFunction {
-  IndexSet equationIndices;
-  std::unique_ptr<AccessFunction> equationAccessFunction;
-  FunctionOp functionOp;
-};
-} // namespace
-
-// Given a state variable of the model, returns the function used to compute
-// the right-hand side of the associated explicit ODE.
-// The function is associated with the indices corresponding to the original
-// equation.
-using EquationFunctionsMap =
-    llvm::DenseMap<VariableOp, llvm::SmallVector<EquationRhsFunction, 1>>;
+// For each stage, maps the variables of the model to the ones holding their
+// values at that stage: the states to their stage values, the derivatives to
+// the slopes, and the other variables the derivatives depend on to their
+// values computed from the stage values of the states.
+using StageVariablesMap =
+    llvm::SmallVector<llvm::DenseMap<VariableOp, VariableOp>, 4>;
 
 namespace {
 class RungeKuttaPass
@@ -464,57 +457,49 @@ private:
                  mlir::ModuleOp moduleOp, ModelOp modelOp,
                  llvm::ArrayRef<SCCOp> SCCs);
 
+  /// Collect the SCCs computing the derivatives, together with the ones
+  /// computing the variables the derivatives depend on.
+  mlir::LogicalResult
+  collectStageSCCs(mlir::SymbolTableCollection &symbolTableCollection,
+                   ModelOp modelOp, llvm::ArrayRef<SCCOp> SCCs,
+                   llvm::SmallVectorImpl<SCCOp> &stageSCCs);
+
   mlir::LogicalResult declareSupportVariables(
       mlir::IRRewriter &rewriter,
       mlir::SymbolTableCollection &symbolTableCollection, ModelOp modelOp,
-      const ButcherTableau &tableau, FutureVariablesMap &futureVars,
-      SlopeVariablesMap &slopeVars, ErrorVariablesMap &errorVars);
-
-  mlir::LogicalResult
-  createEquationFunctions(mlir::IRRewriter &rewriter,
-                          mlir::SymbolTableCollection &symbolTableCollection,
-                          mlir::ModuleOp moduleOp, ModelOp modelOp,
-                          const llvm::DenseSet<SCCOp> &derMatchedSCCs,
-                          const FutureVariablesMap &futureVars,
-                          EquationFunctionsMap &equationFunctions);
-
-  /// Create the function for computing the right-hand side of the equation.
-  std::pair<FunctionOp, std::unique_ptr<AccessFunction>>
-  createEquationFunction(mlir::IRRewriter &rewriter,
-                         mlir::SymbolTableCollection &symbolTableCollection,
-                         mlir::ModuleOp moduleOp, ModelOp modelOp,
-                         const FutureVariablesMap &futureVariables,
-                         VariableOp stateVariableOp,
-                         EquationInstanceOp equationOp);
+      const ButcherTableau &tableau,
+      llvm::ArrayRef<VariableOp> stateVariableOps,
+      llvm::ArrayRef<SCCOp> stageSCCs, FutureVariablesMap &futureVars,
+      SlopeVariablesMap &slopeVars, ErrorVariablesMap &errorVars,
+      StageVariablesMap &stageVars);
 
   mlir::LogicalResult createTryStepFunction(
       mlir::IRRewriter &rewriter,
       mlir::SymbolTableCollection &symbolTableCollection,
       mlir::ModuleOp moduleOp, ModelOp modelOp,
       llvm::ArrayRef<VariableOp> stateVariableOps,
-      llvm::ArrayRef<SCCOp> derMatchedSCCs, GlobalVariableOp timeStepVariableOp,
+      llvm::ArrayRef<SCCOp> stageSCCs, GlobalVariableOp timeStepVariableOp,
       const FutureVariablesMap &futureVars, const SlopeVariablesMap &slopeVars,
-      const EquationFunctionsMap &eqRhsFuncs, const ButcherTableau &tableau);
+      const StageVariablesMap &stageVars, const ButcherTableau &tableau);
 
   mlir::LogicalResult createEstimateErrorFunction(
       mlir::IRRewriter &rewriter,
       mlir::SymbolTableCollection &symbolTableCollection,
       mlir::ModuleOp moduleOp, ModelOp modelOp,
       llvm::ArrayRef<VariableOp> stateVariableOps,
-      GlobalVariableOp timeStepVariableOp,
-      const EquationFunctionsMap &eqRhsFuncs,
-      const SlopeVariablesMap &slopeVars, const ErrorVariablesMap &errorVars,
-      const ButcherTableau &tableau);
+      GlobalVariableOp timeStepVariableOp, const SlopeVariablesMap &slopeVars,
+      const ErrorVariablesMap &errorVars, const ButcherTableau &tableau);
 
   mlir::LogicalResult
   createAcceptStepFunction(mlir::IRRewriter &rewriter,
                            mlir::SymbolTableCollection &symbolTableCollection,
                            mlir::ModuleOp moduleOp, ModelOp modelOp,
+                           llvm::ArrayRef<VariableOp> stateVariableOps,
                            const FutureVariablesMap &futureVars);
 
   mlir::LogicalResult createUpdateNonStateVariablesFunction(
       mlir::RewriterBase &rewriter, mlir::ModuleOp moduleOp, ModelOp modelOp,
-      llvm::ArrayRef<SCCOp> SCCs, const llvm::DenseSet<SCCOp> &derMatchedSCCs);
+      llvm::ArrayRef<SCCOp> SCCs);
 
   mlir::LogicalResult
   computeSCCs(mlir::RewriterBase &rewriter,
@@ -637,27 +622,31 @@ mlir::LogicalResult RungeKuttaPass::solveMainModel(
   FutureVariablesMap futureVars;
   SlopeVariablesMap slopeVars;
   ErrorVariablesMap errorVars;
-  EquationFunctionsMap equationFunctions;
+  StageVariablesMap stageVars;
 
   auto cleanOnFailure = llvm::make_scope_exit([&]() {
+    llvm::DenseSet<VariableOp> variableOps;
+
     for (const auto &entry : futureVars) {
-      rewriter.eraseOp(entry.getSecond());
+      variableOps.insert(entry.getSecond());
     }
 
     for (const auto &entry : slopeVars) {
-      for (VariableOp variableOp : entry.getSecond()) {
-        rewriter.eraseOp(variableOp);
-      }
+      variableOps.insert(entry.getSecond().begin(), entry.getSecond().end());
     }
 
     for (const auto &entry : errorVars) {
-      rewriter.eraseOp(entry.getSecond());
+      variableOps.insert(entry.getSecond());
     }
 
-    for (const auto &entry : equationFunctions) {
-      for (const auto &eqRhsFunc : entry.getSecond()) {
-        rewriter.eraseOp(eqRhsFunc.functionOp);
+    for (const auto &stage : stageVars) {
+      for (const auto &entry : stage) {
+        variableOps.insert(entry.getSecond());
       }
+    }
+
+    for (VariableOp variableOp : variableOps) {
+      rewriter.eraseOp(variableOp);
     }
   });
 
@@ -682,89 +671,45 @@ mlir::LogicalResult RungeKuttaPass::solveMainModel(
     }
   }
 
-  // Collect the SCCs without cycles that have been matched with a derivative
-  // variable. Fail if there is a cycle involving a derivative variable.
-  llvm::SmallVector<SCCOp> derMatchedSCCs;
-  llvm::DenseSet<SCCOp> derMatchedSCCsSet;
+  // Collect the SCCs to be computed at each stage.
+  llvm::SmallVector<SCCOp> stageSCCs;
 
-  for (SCCOp scc : SCCs) {
-    // Collect the equations composing the SCC.
-    llvm::SmallVector<EquationInstanceOp> equationOps;
-    scc.collectEquations(equationOps);
-
-    // Collect the matched variables.
-    llvm::SmallVector<VariableOp> matchedVariables;
-
-    for (EquationInstanceOp equationOp : equationOps) {
-      matchedVariables.push_back(
-          symbolTableCollection.lookupSymbolIn<VariableOp>(
-              modelOp, equationOp.getProperties().match.name));
-    }
-
-    // Check if the SCC involves a modification of any state variable.
-    bool involvesStateVariable =
-        llvm::any_of(matchedVariables, [&](VariableOp variableOp) {
-          auto variableName =
-              mlir::SymbolRefAttr::get(variableOp.getSymNameAttr());
-
-          return derivativesMap.getDerivedVariable(variableName).has_value();
-        });
-
-    // Skip the SCC if no state variables is written.
-    if (!involvesStateVariable) {
-      continue;
-    }
-
-    // Fail in case of cycles involving state variables.
-    if (scc.getCycle() && involvesStateVariable) {
-      return mlir::failure();
-    }
-
-    derMatchedSCCs.push_back(scc);
-    derMatchedSCCsSet.insert(scc);
-  }
-
-  // Declare the additional variables needed for the Runge-Kutta method.
-  if (mlir::failed(declareSupportVariables(rewriter, symbolTableCollection,
-                                           modelOp, *tableau, futureVars,
-                                           slopeVars, errorVars))) {
+  if (mlir::failed(
+          collectStageSCCs(symbolTableCollection, modelOp, SCCs, stageSCCs))) {
     return mlir::failure();
   }
 
-  // Create the functions for the right-hand side of the equations.
-  if (mlir::failed(createEquationFunctions(rewriter, symbolTableCollection,
-                                           moduleOp, modelOp, derMatchedSCCsSet,
-                                           futureVars, equationFunctions))) {
+  // Declare the additional variables needed for the Runge-Kutta method.
+  if (mlir::failed(declareSupportVariables(
+          rewriter, symbolTableCollection, modelOp, *tableau, stateVariableOps,
+          stageSCCs, futureVars, slopeVars, errorVars, stageVars))) {
     return mlir::failure();
   }
 
   if (mlir::failed(createTryStepFunction(
           rewriter, symbolTableCollection, moduleOp, modelOp, stateVariableOps,
-          derMatchedSCCs, timeStepVariableOp, futureVars, slopeVars,
-          equationFunctions, *tableau))) {
+          stageSCCs, timeStepVariableOp, futureVars, slopeVars, stageVars,
+          *tableau))) {
     return mlir::failure();
   }
 
   if (mlir::failed(createEstimateErrorFunction(
           rewriter, symbolTableCollection, moduleOp, modelOp, stateVariableOps,
-          timeStepVariableOp, equationFunctions, slopeVars, errorVars,
-          *tableau))) {
+          timeStepVariableOp, slopeVars, errorVars, *tableau))) {
     return mlir::failure();
   }
 
   if (mlir::failed(createAcceptStepFunction(rewriter, symbolTableCollection,
-                                            moduleOp, modelOp, futureVars))) {
+                                            moduleOp, modelOp, stateVariableOps,
+                                            futureVars))) {
     return mlir::failure();
   }
 
-  if (mlir::failed(createUpdateNonStateVariablesFunction(
-          rewriter, moduleOp, modelOp, SCCs, derMatchedSCCsSet))) {
+  // The derivatives are computed again after each step, together with the
+  // other variables, from the new values of the states.
+  if (mlir::failed(createUpdateNonStateVariablesFunction(rewriter, moduleOp,
+                                                         modelOp, SCCs))) {
     return mlir::failure();
-  }
-
-  // Erase the SCCs that have been handed over.
-  for (SCCOp scc : derMatchedSCCs) {
-    rewriter.eraseOp(scc);
   }
 
   cleanOnFailure.release();
@@ -772,307 +717,197 @@ mlir::LogicalResult RungeKuttaPass::solveMainModel(
 }
 
 namespace {
-VariableOp declareFutureVariable(mlir::OpBuilder &builder,
-                                 VariableOp variableOp) {
+VariableOp declareVariable(mlir::OpBuilder &builder, VariableOp variableOp,
+                           llvm::StringRef prefix, mlir::Type elementType) {
   std::string name =
-      getReservedVariableName("rk_" + variableOp.getSymName().str());
+      getReservedVariableName(prefix.str() + variableOp.getSymName().str());
 
-  auto variableType = VariableType::get(
-      variableOp.getType().getShape(), RealType::get(builder.getContext()),
-      VariabilityProperty::none, IOProperty::none);
+  auto variableType =
+      VariableType::get(variableOp.getType().getShape(), elementType,
+                        VariabilityProperty::none, IOProperty::none);
 
   return builder.create<VariableOp>(variableOp.getLoc(), name, variableType);
 }
 
-VariableOp declareSlopeVariable(mlir::OpBuilder &builder, VariableOp variableOp,
-                                int order) {
-  std::string name = getReservedVariableName(
-      "rk_k" + std::to_string(order) + "_" + variableOp.getSymName().str());
-
-  auto variableType = VariableType::get(
-      variableOp.getType().getShape(), RealType::get(builder.getContext()),
-      VariabilityProperty::none, IOProperty::none);
-
-  return builder.create<VariableOp>(variableOp.getLoc(), name, variableType);
+VariableOp declareRealVariable(mlir::OpBuilder &builder, VariableOp variableOp,
+                               llvm::StringRef prefix) {
+  return declareVariable(builder, variableOp, prefix,
+                         RealType::get(builder.getContext()));
 }
 
-VariableOp declareErrorVariable(mlir::OpBuilder &builder,
-                                VariableOp variableOp) {
-  std::string name =
-      getReservedVariableName("rk_e_" + variableOp.getSymName().str());
+/// Get the indices of a state variable that are derived.
+IndexSet getStateIndices(ModelOp modelOp, VariableOp stateVariableOp) {
+  if (stateVariableOp.getType().getRank() == 0) {
+    return {};
+  }
 
-  auto variableType = VariableType::get(
-      variableOp.getType().getShape(), RealType::get(builder.getContext()),
-      VariabilityProperty::none, IOProperty::none);
+  const DerivativesMap &derivativesMap = modelOp.getProperties().derivativesMap;
 
-  return builder.create<VariableOp>(variableOp.getLoc(), name, variableType);
+  if (auto indices = derivativesMap.getDerivedIndices(
+          mlir::SymbolRefAttr::get(stateVariableOp.getSymNameAttr()))) {
+    return indices->get();
+  }
+
+  return stateVariableOp.getIndices();
 }
 } // namespace
+
+mlir::LogicalResult RungeKuttaPass::collectStageSCCs(
+    mlir::SymbolTableCollection &symbolTableCollection, ModelOp modelOp,
+    llvm::ArrayRef<SCCOp> SCCs, llvm::SmallVectorImpl<SCCOp> &stageSCCs) {
+  const DerivativesMap &derivativesMap = modelOp.getProperties().derivativesMap;
+
+  // The variables written and read by each SCC.
+  llvm::DenseMap<SCCOp, llvm::SmallVector<mlir::SymbolRefAttr>> readVariables;
+  llvm::DenseMap<mlir::SymbolRefAttr, llvm::SmallVector<SCCOp>> writingSCCs;
+  llvm::SmallVector<SCCOp> worklist;
+
+  for (SCCOp scc : SCCs) {
+    llvm::SmallVector<EquationInstanceOp> equationOps;
+    scc.collectEquations(equationOps);
+    bool computesDerivative = false;
+
+    for (EquationInstanceOp equationOp : equationOps) {
+      mlir::SymbolRefAttr matchedVariable =
+          equationOp.getProperties().match.name;
+
+      writingSCCs[matchedVariable].push_back(scc);
+
+      if (derivativesMap.getDerivedVariable(matchedVariable)) {
+        computesDerivative = true;
+      }
+
+      llvm::SmallVector<VariableAccess> accesses;
+
+      if (mlir::failed(
+              equationOp.getAccesses(accesses, symbolTableCollection))) {
+        return mlir::failure();
+      }
+
+      for (const VariableAccess &access : accesses) {
+        readVariables[scc].push_back(access.getVariable());
+      }
+    }
+
+    if (computesDerivative) {
+      worklist.push_back(scc);
+    }
+  }
+
+  llvm::DenseSet<SCCOp> collected;
+
+  while (!worklist.empty()) {
+    SCCOp scc = worklist.pop_back_val();
+
+    if (!collected.insert(scc).second) {
+      continue;
+    }
+
+    for (mlir::SymbolRefAttr variable : readVariables[scc]) {
+      for (SCCOp writingSCC : writingSCCs[variable]) {
+        if (!collected.contains(writingSCC)) {
+          worklist.push_back(writingSCC);
+        }
+      }
+    }
+  }
+
+  // Keep the original order.
+  for (SCCOp scc : SCCs) {
+    if (collected.contains(scc)) {
+      stageSCCs.push_back(scc);
+    }
+  }
+
+  return mlir::success();
+}
 
 mlir::LogicalResult RungeKuttaPass::declareSupportVariables(
     mlir::IRRewriter &rewriter,
     mlir::SymbolTableCollection &symbolTableCollection, ModelOp modelOp,
-    const ButcherTableau &tableau, FutureVariablesMap &futureVars,
-    SlopeVariablesMap &slopeVars, ErrorVariablesMap &errorVars) {
+    const ButcherTableau &tableau, llvm::ArrayRef<VariableOp> stateVariableOps,
+    llvm::ArrayRef<SCCOp> stageSCCs, FutureVariablesMap &futureVars,
+    SlopeVariablesMap &slopeVars, ErrorVariablesMap &errorVars,
+    StageVariablesMap &stageVars) {
   mlir::OpBuilder::InsertionGuard guard(rewriter);
   rewriter.setInsertionPointToEnd(modelOp.getBody());
 
   const DerivativesMap &derivativesMap = modelOp.getProperties().derivativesMap;
+  int stages = tableau.getRows();
+  stageVars.resize(stages);
 
-  for (VariableOp variableOp : modelOp.getVariables()) {
-    if (auto derVar = derivativesMap.getDerivative(mlir::SymbolRefAttr::get(
-            rewriter.getContext(), variableOp.getSymNameAttr()))) {
-      // Declare the variable holding the next state value.
-      VariableOp nextStateVar = declareFutureVariable(rewriter, variableOp);
-      symbolTableCollection.getSymbolTable(modelOp).insert(nextStateVar);
-      futureVars[variableOp] = nextStateVar;
+  auto insert = [&](VariableOp variableOp) {
+    symbolTableCollection.getSymbolTable(modelOp).insert(variableOp);
+    return variableOp;
+  };
 
-      // Declare the variable holding the next derivative value.
-      VariableOp derVariableOp =
-          symbolTableCollection.lookupSymbolIn<VariableOp>(modelOp, *derVar);
+  for (VariableOp variableOp : stateVariableOps) {
+    // Declare the variable holding the next state value.
+    futureVars[variableOp] =
+        insert(declareRealVariable(rewriter, variableOp, "rk_"));
 
-      VariableOp nextDerVar = declareFutureVariable(rewriter, derVariableOp);
-      symbolTableCollection.getSymbolTable(modelOp).insert(nextDerVar);
-      futureVars[derVariableOp] = nextDerVar;
+    // Declare the slope variables, which are the values of the derivative at
+    // each stage.
+    auto derivative = derivativesMap.getDerivative(
+        mlir::SymbolRefAttr::get(variableOp.getSymNameAttr()));
 
-      // Declare the slope variables.
-      for (int i = 1, rows = tableau.getRows(); i <= rows; ++i) {
-        VariableOp slopeVar = declareSlopeVariable(rewriter, variableOp, i);
-        symbolTableCollection.getSymbolTable(modelOp).insert(slopeVar);
-        slopeVars[variableOp].push_back(slopeVar);
-      }
+    if (!derivative) {
+      return mlir::failure();
+    }
 
-      // Declare the error variables.
-      if (tableau.isAdaptive()) {
-        VariableOp errorVar = declareErrorVariable(rewriter, variableOp);
-        symbolTableCollection.getSymbolTable(modelOp).insert(errorVar);
-        errorVars[variableOp] = errorVar;
-      }
+    auto derVariableOp =
+        symbolTableCollection.lookupSymbolIn<VariableOp>(modelOp, *derivative);
+
+    if (!derVariableOp) {
+      return mlir::failure();
+    }
+
+    for (int i = 1; i <= stages; ++i) {
+      VariableOp slopeVar = insert(declareRealVariable(
+          rewriter, variableOp, "rk_k" + std::to_string(i) + "_"));
+
+      slopeVars[variableOp].push_back(slopeVar);
+      stageVars[i - 1][derVariableOp] = slopeVar;
+
+      // Declare the variable holding the value of the state at the stage.
+      stageVars[i - 1][variableOp] = insert(declareRealVariable(
+          rewriter, variableOp, "rk_s" + std::to_string(i) + "_"));
+    }
+
+    // Declare the error variables.
+    if (tableau.isAdaptive()) {
+      errorVars[variableOp] =
+          insert(declareRealVariable(rewriter, variableOp, "rk_e_"));
     }
   }
 
-  return mlir::success();
-}
-
-mlir::LogicalResult RungeKuttaPass::createEquationFunctions(
-    mlir::IRRewriter &rewriter,
-    mlir::SymbolTableCollection &symbolTableCollection, mlir::ModuleOp moduleOp,
-    ModelOp modelOp, const llvm::DenseSet<SCCOp> &derMatchedSCCs,
-    const FutureVariablesMap &futureVariables,
-    EquationFunctionsMap &eqRhsFuncs) {
-  const DerivativesMap &derivativesMap = modelOp.getProperties().derivativesMap;
-
-  for (SCCOp scc : derMatchedSCCs) {
+  // Declare the variables holding the values, at each stage, of the other
+  // variables the derivatives depend on.
+  for (SCCOp scc : stageSCCs) {
     llvm::SmallVector<EquationInstanceOp> equationOps;
     scc.collectEquations(equationOps);
-    assert(equationOps.size() == 1);
 
     for (EquationInstanceOp equationOp : equationOps) {
-      auto stateVariable = derivativesMap.getDerivedVariable(
-          equationOp.getProperties().match.name);
+      auto variableOp = symbolTableCollection.lookupSymbolIn<VariableOp>(
+          modelOp, equationOp.getProperties().match.name);
 
-      if (!stateVariable) {
+      if (!variableOp) {
         return mlir::failure();
       }
 
-      VariableOp stateVariableOp =
-          symbolTableCollection.lookupSymbolIn<VariableOp>(modelOp,
-                                                           *stateVariable);
-
-      auto equationFunction = createEquationFunction(
-          rewriter, symbolTableCollection, moduleOp, modelOp, futureVariables,
-          stateVariableOp, equationOp);
-
-      if (!equationFunction.first || !equationFunction.second) {
-        return mlir::failure();
+      if (stageVars[0].contains(variableOp)) {
+        continue;
       }
 
-      eqRhsFuncs[stateVariableOp].push_back({equationOp.getIterationSpace(),
-                                             std::move(equationFunction.second),
-                                             equationFunction.first});
+      for (int i = 1; i <= stages; ++i) {
+        stageVars[i - 1][variableOp] = insert(declareVariable(
+            rewriter, variableOp, "rk_a" + std::to_string(i) + "_",
+            variableOp.getType().getElementType()));
+      }
     }
   }
 
   return mlir::success();
-}
-
-std::pair<FunctionOp, std::unique_ptr<AccessFunction>>
-RungeKuttaPass::createEquationFunction(
-    mlir::IRRewriter &rewriter,
-    mlir::SymbolTableCollection &symbolTableCollection, mlir::ModuleOp moduleOp,
-    ModelOp modelOp, const FutureVariablesMap &futureVariables,
-    VariableOp stateVariableOp, EquationInstanceOp equationOp) {
-  mlir::OpBuilder::InsertionGuard guard(rewriter);
-
-  EquationInstanceOp explicitEquationOp =
-      equationOp.cloneAndExplicitate(rewriter, symbolTableCollection);
-
-  if (!explicitEquationOp) {
-    return {nullptr, nullptr};
-  }
-
-  auto eraseExplicitEquation = llvm::make_scope_exit([&]() {
-    EquationTemplateOp templateOp = explicitEquationOp.getTemplate();
-    rewriter.eraseOp(explicitEquationOp);
-    rewriter.eraseOp(templateOp);
-  });
-
-  rewriter.setInsertionPointToEnd(moduleOp.getBody());
-
-  auto functionOp =
-      rewriter.create<FunctionOp>(explicitEquationOp.getLoc(), "rk_eq");
-
-  symbolTableCollection.getSymbolTable(moduleOp).insert(functionOp);
-  rewriter.createBlock(&functionOp.getBodyRegion());
-
-  // Declare the variables.
-  rewriter.setInsertionPointToStart(functionOp.getBody());
-
-  auto mappedTimeVariableOp = rewriter.create<VariableOp>(
-      functionOp.getLoc(), "time",
-      VariableType::get({}, RealType::get(rewriter.getContext()),
-                        VariabilityProperty::none, IOProperty::input));
-
-  auto mappedStateVariableOp = rewriter.create<VariableOp>(
-      functionOp.getLoc(), stateVariableOp.getSymName(),
-      stateVariableOp.getType().withIOProperty(IOProperty::input));
-
-  llvm::SmallVector<VariableOp, 3> inductionVariablesOps;
-  size_t numOfInductions = explicitEquationOp.getInductionVariables().size();
-
-  for (size_t i = 0; i < numOfInductions; ++i) {
-    std::string variableName = "ind" + std::to_string(i);
-
-    auto variableType = VariableType::wrap(
-        rewriter.getIndexType(), VariabilityProperty::none, IOProperty::input);
-
-    auto variableOp = rewriter.create<VariableOp>(functionOp.getLoc(),
-                                                  variableName, variableType);
-
-    inductionVariablesOps.push_back(variableOp);
-  }
-
-  auto resultVariableOp = rewriter.create<VariableOp>(
-      functionOp.getLoc(), "result",
-      VariableType::get({}, RealType::get(rewriter.getContext()),
-                        VariabilityProperty::none, IOProperty::output));
-
-  // Create the algorithm.
-  auto algorithmOp = rewriter.create<AlgorithmOp>(functionOp.getLoc());
-  rewriter.createBlock(&algorithmOp.getBodyRegion());
-  rewriter.setInsertionPointToStart(algorithmOp.getBody());
-
-  mlir::IRMapping mapping;
-  llvm::DenseSet<VariableGetOp> mappedInductions;
-
-  // Get the values of the induction variables.
-  auto originalInductions = explicitEquationOp.getInductionVariables();
-
-  for (size_t i = 0, e = originalInductions.size(); i < e; ++i) {
-    auto mappedInduction = rewriter.create<VariableGetOp>(
-        inductionVariablesOps[i].getLoc(),
-        inductionVariablesOps[i].getType().unwrap(),
-        inductionVariablesOps[i].getSymName());
-
-    mappedInductions.insert(mappedInduction);
-    mapping.map(originalInductions[i], mappedInduction);
-  }
-
-  // Determine the operations to be cloned by starting from the terminator and
-  // walking through the dependencies.
-  llvm::DenseSet<mlir::Operation *> toBeCloned;
-  llvm::SmallVector<mlir::Operation *> toBeClonedVisitStack;
-
-  auto equationSidesOp = mlir::cast<EquationSidesOp>(
-      explicitEquationOp.getTemplate().getBody()->getTerminator());
-
-  mlir::Value rhs = equationSidesOp.getRhsValues()[0];
-
-  if (mlir::Operation *rhsOp = rhs.getDefiningOp()) {
-    toBeClonedVisitStack.push_back(rhsOp);
-  }
-
-  while (!toBeClonedVisitStack.empty()) {
-    mlir::Operation *op = toBeClonedVisitStack.pop_back_val();
-    toBeCloned.insert(op);
-
-    for (mlir::Value operand : op->getOperands()) {
-      if (auto *operandOp = operand.getDefiningOp()) {
-        toBeClonedVisitStack.push_back(operandOp);
-      }
-    }
-
-    op->walk([&](mlir::Operation *nestedOp) { toBeCloned.insert(nestedOp); });
-  }
-
-  // Clone the original operations and compute the residual value.
-  for (auto &op : explicitEquationOp.getTemplate().getOps()) {
-    if (!toBeCloned.contains(&op)) {
-      continue;
-    }
-
-    if (mlir::isa<EquationSideOp, EquationSidesOp>(op)) {
-      continue;
-    }
-
-    rewriter.clone(op, mapping);
-  }
-
-  rewriter.create<VariableSetOp>(explicitEquationOp.getLoc(), resultVariableOp,
-                                 mapping.lookup(rhs));
-
-  // Replace the access to the time and variables.
-  llvm::SmallVector<TimeOp> timeOps;
-  llvm::SmallVector<VariableGetOp> variableGetOps;
-
-  algorithmOp->walk([&](mlir::Operation *nestedOp) {
-    if (auto timeOp = mlir::dyn_cast<TimeOp>(nestedOp)) {
-      timeOps.push_back(timeOp);
-    }
-
-    if (auto variableGetOp = mlir::dyn_cast<VariableGetOp>(nestedOp)) {
-      variableGetOps.push_back(variableGetOp);
-    }
-  });
-
-  for (TimeOp timeOp : timeOps) {
-    rewriter.setInsertionPoint(timeOp);
-    rewriter.replaceOpWithNewOp<VariableGetOp>(timeOp, mappedTimeVariableOp);
-  }
-
-  for (VariableGetOp variableGetOp : variableGetOps) {
-    if (mappedInductions.contains(variableGetOp)) {
-      // Skip the variables that have been introduced to map the original
-      // inductions.
-      continue;
-    }
-
-    rewriter.setInsertionPoint(variableGetOp);
-
-    if (variableGetOp.getVariable() == mappedStateVariableOp.getSymName()) {
-      rewriter.replaceOpWithNewOp<VariableGetOp>(variableGetOp,
-                                                 mappedStateVariableOp);
-    } else {
-      VariableOp variableOp = symbolTableCollection.lookupSymbolIn<VariableOp>(
-          modelOp, variableGetOp.getVariableAttr());
-
-      assert(variableOp && "Variable not found");
-      auto futureVariableIt = futureVariables.find(variableOp);
-
-      if (futureVariableIt == futureVariables.end()) {
-        rewriter.replaceOpWithNewOp<QualifiedVariableGetOp>(variableGetOp,
-                                                            variableOp);
-      } else {
-        rewriter.replaceOpWithNewOp<QualifiedVariableGetOp>(
-            variableGetOp, futureVariableIt->getSecond());
-      }
-    }
-  }
-
-  auto lhsAccess = explicitEquationOp.getAccessAtPath(
-      symbolTableCollection, EquationPath(EquationPath::LEFT, 0));
-
-  return {functionOp, lhsAccess->getAccessFunction().clone()};
 }
 
 namespace {
@@ -1109,472 +944,178 @@ createEquationInstances(llvm::SmallVectorImpl<EquationInstanceOp> &newEquations,
   return mlir::success();
 }
 
-/// Create the sum_(j = 1 to stages)(a_ij * k_j), with i = current order.
-mlir::Value createSlopeSum(mlir::OpBuilder &builder, mlir::Location loc,
-                           mlir::ValueRange variableIndices,
-                           llvm::ArrayRef<VariableOp> slopeVars,
-                           const ButcherTableau &tableau, int currentOrder) {
+mlir::Value getTimeStep(mlir::OpBuilder &builder, mlir::Location loc,
+                        GlobalVariableOp timeStepVariableOp) {
+  mlir::Value timeStep =
+      builder.create<GlobalVariableGetOp>(loc, timeStepVariableOp);
+
+  return builder.create<LoadOp>(loc, timeStep);
+}
+
+mlir::Value getElement(mlir::OpBuilder &builder, mlir::Location loc,
+                       VariableOp variableOp, mlir::ValueRange indices) {
+  mlir::Value value = builder.create<VariableGetOp>(loc, variableOp);
+
+  if (!indices.empty()) {
+    value = builder.create<TensorExtractOp>(loc, value, indices);
+  }
+
+  return value;
+}
+
+/// Create the sum of the slopes multiplied by the given coefficients.
+mlir::Value createWeightedSum(mlir::OpBuilder &builder, mlir::Location loc,
+                              mlir::ValueRange indices,
+                              llvm::ArrayRef<VariableOp> slopeVars,
+                              llvm::ArrayRef<double> coefficients) {
+  auto realType = RealType::get(builder.getContext());
+
   mlir::Value sum =
       builder.create<ConstantOp>(loc, RealAttr::get(builder.getContext(), 0));
 
-  for (int i = 1, columns = tableau.getColumns(); i <= columns; ++i) {
-    double tableauCoefficientValue = tableau.getCoefficient(currentOrder, i);
-
-    if (tableauCoefficientValue == 0) {
+  for (const auto &[slopeVar, coefficient] :
+       llvm::zip(slopeVars, coefficients)) {
+    if (coefficient == 0) {
       continue;
     }
 
-    mlir::Value tableauCoefficient = builder.create<ConstantOp>(
-        loc, RealAttr::get(builder.getContext(), tableauCoefficientValue));
+    mlir::Value coefficientValue = builder.create<ConstantOp>(
+        loc, RealAttr::get(builder.getContext(), coefficient));
 
-    mlir::Value otherStageCoefficient =
-        builder.create<VariableGetOp>(loc, slopeVars[i - 1]);
+    mlir::Value slope = getElement(builder, loc, slopeVar, indices);
+    mlir::Value product =
+        builder.create<MulOp>(loc, realType, coefficientValue, slope);
 
-    if (!variableIndices.empty()) {
-      otherStageCoefficient = builder.create<TensorExtractOp>(
-          loc, otherStageCoefficient, variableIndices);
-    }
-
-    mlir::Value sumElement =
-        builder.create<MulOp>(loc, RealType::get(builder.getContext()),
-                              tableauCoefficient, otherStageCoefficient);
-
-    sum = builder.create<AddOp>(loc, RealType::get(builder.getContext()), sum,
-                                sumElement);
+    sum = builder.create<AddOp>(loc, realType, sum, product);
   }
 
   return sum;
 }
 
-mlir::LogicalResult
-createSlopeEquation(llvm::SmallVectorImpl<EquationInstanceOp> &newEquations,
-                    mlir::RewriterBase &rewriter, mlir::Location loc,
-                    mlir::SymbolTableCollection &symbolTableCollection,
-                    ModelOp modelOp, DynamicOp dynamicOp,
-                    GlobalVariableOp timeStepVariable, VariableOp stateVariable,
-                    const EquationRhsFunction &eqRhsFunc,
-                    llvm::ArrayRef<VariableOp> slopeVars,
-                    const ButcherTableau &tableau, int currentOrder) {
+/// Create the equation 'lhs[i] = rhs(i)', with 'i' spanning the given indices
+/// of the variable.
+mlir::LogicalResult createVariableEquation(
+    llvm::SmallVectorImpl<EquationInstanceOp> &newEquations,
+    mlir::RewriterBase &rewriter, mlir::Location loc,
+    mlir::SymbolTableCollection &symbolTableCollection, ModelOp modelOp,
+    DynamicOp dynamicOp, VariableOp lhsVariableOp, const IndexSet &indices,
+    llvm::function_ref<mlir::Value(mlir::OpBuilder &, mlir::ValueRange)>
+        rhsBuilder,
+    bool wrapWithSCC) {
   mlir::OpBuilder::InsertionGuard guard(rewriter);
-
-  // Create the equation template.
   rewriter.setInsertionPointToEnd(modelOp.getBody());
 
   auto templateOp = rewriter.create<EquationTemplateOp>(loc);
-  templateOp.createBody(eqRhsFunc.equationIndices.rank());
+  templateOp.createBody(lhsVariableOp.getType().getRank());
   rewriter.setInsertionPointToStart(templateOp.getBody());
 
-  // Map the equation indices to the variable indices.
-  llvm::SmallVector<mlir::Value> variableIndices;
+  mlir::ValueRange inductions = templateOp.getInductionVariables();
+  mlir::Value lhs = getElement(rewriter, loc, lhsVariableOp, inductions);
+  mlir::Value rhs = rhsBuilder(rewriter, inductions);
 
-  assert(eqRhsFunc.equationAccessFunction->isAffine() &&
-         "Non-affine access detected");
-
-  if (mlir::failed(materializeAffineMap(
-          rewriter, templateOp.getLoc(),
-          eqRhsFunc.equationAccessFunction->getAffineMap(),
-          templateOp.getInductionVariables(), variableIndices))) {
-    return mlir::failure();
-  }
-
-  // Get the value of the current order slope.
-  mlir::Value lhs =
-      rewriter.create<VariableGetOp>(loc, slopeVars[currentOrder - 1]);
-
-  if (!variableIndices.empty()) {
-    lhs = rewriter.create<TensorExtractOp>(loc, lhs, variableIndices);
-  }
-
-  // Compute the arguments to the call to the right-hand side equation function.
-  llvm::SmallVector<mlir::Value, 2> callArgs;
-
-  mlir::Value timeStep =
-      rewriter.create<GlobalVariableGetOp>(loc, timeStepVariable);
-
-  timeStep = rewriter.create<LoadOp>(timeStep.getLoc(), timeStep);
-
-  // Compute the first argument of the function call.
-  // t + c_i * h, with i = current order
-  mlir::Value timeOp = rewriter.create<TimeOp>(loc);
-  mlir::Value firstArg = timeOp;
-
-  if (auto nodeValue = tableau.getNode(currentOrder); nodeValue != 0) {
-    mlir::Value node = rewriter.create<ConstantOp>(
-        loc, RealAttr::get(rewriter.getContext(), nodeValue));
-
-    mlir::Value mulNodeTimeStep = rewriter.create<MulOp>(
-        loc, RealType::get(rewriter.getContext()), node, timeStep);
-
-    firstArg = rewriter.create<AddOp>(loc, RealType::get(rewriter.getContext()),
-                                      timeOp, mulNodeTimeStep);
-  }
-
-  callArgs.push_back(firstArg);
-
-  // Compute the second argument of the function call.
-  // state + h * sum_(i = 1 to stages)(a_ij * k_i), with i = current order
-  mlir::Value var = rewriter.create<VariableGetOp>(loc, stateVariable);
-  mlir::Value secondArg = var;
-
-  if (tableau.hasNonZeroOrderCoefficients(currentOrder)) {
-    mlir::Value scalarVar = var;
-
-    if (!variableIndices.empty()) {
-      scalarVar = rewriter.create<TensorExtractOp>(loc, var, variableIndices);
-    }
-
-    mlir::Value sum = createSlopeSum(rewriter, loc, variableIndices, slopeVars,
-                                     tableau, currentOrder);
-
-    mlir::Value mulTimeStepSum = rewriter.create<MulOp>(
-        loc, RealType::get(rewriter.getContext()), timeStep, sum);
-
-    mlir::Value increasedScalarVar = rewriter.create<AddOp>(
-        loc, RealType::get(rewriter.getContext()), scalarVar, mulTimeStepSum);
-
-    if (!variableIndices.empty()) {
-      secondArg = rewriter.create<TensorInsertOp>(loc, increasedScalarVar,
-                                                  secondArg, variableIndices);
-    } else {
-      secondArg = increasedScalarVar;
-    }
-  }
-
-  callArgs.push_back(secondArg);
-  llvm::append_range(callArgs, templateOp.getInductionVariables());
-
-  auto callOp = rewriter.create<CallOp>(loc, eqRhsFunc.functionOp, callArgs);
-  mlir::Value rhs = callOp.getResult(0);
-
-  // Create the equation sides.
   lhs = rewriter.create<EquationSideOp>(loc, lhs);
   rhs = rewriter.create<EquationSideOp>(loc, rhs);
   rewriter.create<EquationSidesOp>(loc, lhs, rhs);
 
-  // Create the equation instances.
-  if (mlir::failed(createEquationInstances(
-          newEquations, rewriter, loc, symbolTableCollection, dynamicOp,
-          templateOp, eqRhsFunc.equationIndices))) {
-    return mlir::failure();
-  }
-
-  return mlir::success();
+  return createEquationInstances(newEquations, rewriter, loc,
+                                 symbolTableCollection, dynamicOp, templateOp,
+                                 indices, wrapWithSCC);
 }
 
-mlir::LogicalResult createSlopeEquations(
+/// Clone an equation so that it computes the values at a stage. The time is
+/// moved to the time of the stage, and the variables are replaced by their
+/// values at the stage.
+mlir::LogicalResult cloneEquationForStage(
     llvm::SmallVectorImpl<EquationInstanceOp> &newEquations,
-    mlir::RewriterBase &rewriter, mlir::Location loc,
-    mlir::SymbolTableCollection &symbolTableCollection, ModelOp modelOp,
-    DynamicOp dynamicOp, GlobalVariableOp timeStepVariable,
-    VariableOp stateVariableOp, llvm::ArrayRef<EquationRhsFunction> eqRhsFuncs,
-    llvm::ArrayRef<VariableOp> slopeVars, const ButcherTableau &tableau) {
-  for (int i = 1, rows = tableau.getRows(); i <= rows; ++i) {
-    for (const auto &eqRhsFunc : eqRhsFuncs) {
-      if (mlir::failed(createSlopeEquation(
-              newEquations, rewriter, loc, symbolTableCollection, modelOp,
-              dynamicOp, timeStepVariable, stateVariableOp, eqRhsFunc,
-              slopeVars, tableau, i))) {
-        return mlir::failure();
+    mlir::RewriterBase &rewriter, ModelOp modelOp, DynamicOp dynamicOp,
+    EquationInstanceOp equationOp,
+    const llvm::DenseMap<VariableOp, VariableOp> &stageVars,
+    llvm::DenseMap<EquationTemplateOp, EquationTemplateOp> &clonedTemplates,
+    mlir::SymbolTableCollection &symbolTableCollection,
+    GlobalVariableOp timeStepVariableOp, double node) {
+  mlir::OpBuilder::InsertionGuard guard(rewriter);
+  EquationTemplateOp templateOp = equationOp.getTemplate();
+  EquationTemplateOp &clonedTemplateOp = clonedTemplates[templateOp];
+
+  auto getStageVariable = [&](mlir::SymbolRefAttr name) -> VariableOp {
+    auto variableOp =
+        symbolTableCollection.lookupSymbolIn<VariableOp>(modelOp, name);
+
+    if (auto it = stageVars.find(variableOp); it != stageVars.end()) {
+      return it->getSecond();
+    }
+
+    return nullptr;
+  };
+
+  if (!clonedTemplateOp) {
+    rewriter.setInsertionPointToEnd(modelOp.getBody());
+
+    clonedTemplateOp =
+        mlir::cast<EquationTemplateOp>(rewriter.clone(*templateOp));
+
+    llvm::SmallVector<TimeOp> timeOps;
+    llvm::SmallVector<VariableGetOp> variableGetOps;
+
+    clonedTemplateOp.walk([&](mlir::Operation *nestedOp) {
+      if (auto timeOp = mlir::dyn_cast<TimeOp>(nestedOp)) {
+        timeOps.push_back(timeOp);
+      }
+
+      if (auto variableGetOp = mlir::dyn_cast<VariableGetOp>(nestedOp)) {
+        variableGetOps.push_back(variableGetOp);
+      }
+    });
+
+    // t + c_i * h
+    if (node != 0) {
+      for (TimeOp timeOp : timeOps) {
+        rewriter.setInsertionPointAfter(timeOp);
+        mlir::Location loc = timeOp.getLoc();
+        auto realType = RealType::get(rewriter.getContext());
+
+        mlir::Value nodeValue = rewriter.create<ConstantOp>(
+            loc, RealAttr::get(rewriter.getContext(), node));
+
+        mlir::Value increment = rewriter.create<MulOp>(
+            loc, realType, nodeValue,
+            getTimeStep(rewriter, loc, timeStepVariableOp));
+
+        auto stageTime =
+            rewriter.create<AddOp>(loc, realType, timeOp, increment);
+
+        rewriter.replaceAllUsesExcept(timeOp, stageTime, stageTime);
+      }
+    }
+
+    for (VariableGetOp variableGetOp : variableGetOps) {
+      if (VariableOp stageVariableOp = getStageVariable(
+              mlir::FlatSymbolRefAttr::get(variableGetOp.getVariableAttr()))) {
+        rewriter.setInsertionPoint(variableGetOp);
+
+        rewriter.replaceOpWithNewOp<VariableGetOp>(variableGetOp,
+                                                   stageVariableOp);
       }
     }
   }
 
-  return mlir::success();
-}
+  rewriter.setInsertionPointToEnd(dynamicOp.getBody());
 
-/// Create the sum_(i = 1 to stages)(b_i * k_i)
-mlir::Value createFutureValueSum(mlir::OpBuilder &builder, mlir::Location loc,
-                                 mlir::ValueRange variableIndices,
-                                 llvm::ArrayRef<VariableOp> slopeVars,
-                                 const ButcherTableau &tableau) {
-  mlir::Value sum =
-      builder.create<ConstantOp>(loc, RealAttr::get(builder.getContext(), 0));
+  auto clonedEquationOp = rewriter.create<EquationInstanceOp>(
+      equationOp.getLoc(), clonedTemplateOp);
 
-  for (int i = 1, columns = tableau.getColumns(); i <= columns; ++i) {
-    double tableauWeightValue = tableau.getWeight(i);
+  clonedEquationOp.getProperties() = equationOp.getProperties();
+  newEquations.push_back(clonedEquationOp);
 
-    if (tableauWeightValue == 0) {
-      continue;
-    }
+  VariableOp matchedVariableOp =
+      getStageVariable(equationOp.getProperties().match.name);
 
-    mlir::Value tableauWeight = builder.create<ConstantOp>(
-        loc, RealAttr::get(builder.getContext(), tableauWeightValue));
-
-    mlir::Value slope = builder.create<VariableGetOp>(loc, slopeVars[i - 1]);
-
-    if (!variableIndices.empty()) {
-      slope = builder.create<TensorExtractOp>(loc, slope, variableIndices);
-    }
-
-    mlir::Value sumElement = builder.create<MulOp>(
-        loc, RealType::get(builder.getContext()), tableauWeight, slope);
-
-    sum = builder.create<AddOp>(loc, RealType::get(builder.getContext()), sum,
-                                sumElement);
-  }
-
-  return sum;
-}
-
-mlir::LogicalResult createFutureStateValueEquation(
-    llvm::SmallVectorImpl<EquationInstanceOp> &newEquations,
-    mlir::RewriterBase &rewriter, mlir::Location loc,
-    mlir::SymbolTableCollection &symbolTableCollection, ModelOp modelOp,
-    DynamicOp dynamicOp, GlobalVariableOp timeStepVariable,
-    VariableOp currentStateVariableOp, VariableOp futureStateVariableOp,
-    const EquationRhsFunction &eqRhsFunc, llvm::ArrayRef<VariableOp> slopeVars,
-    const ButcherTableau &tableau) {
-  mlir::OpBuilder::InsertionGuard guard(rewriter);
-
-  // Create the equation template.
-  rewriter.setInsertionPointToEnd(modelOp.getBody());
-
-  auto templateOp = rewriter.create<EquationTemplateOp>(loc);
-  templateOp.createBody(eqRhsFunc.equationIndices.rank());
-  rewriter.setInsertionPointToStart(templateOp.getBody());
-
-  // Map the equation indices to the variable indices.
-  llvm::SmallVector<mlir::Value> variableIndices;
-
-  assert(eqRhsFunc.equationAccessFunction->isAffine() &&
-         "Non-affine access detected");
-
-  if (mlir::failed(materializeAffineMap(
-          rewriter, templateOp.getLoc(),
-          eqRhsFunc.equationAccessFunction->getAffineMap(),
-          templateOp.getInductionVariables(), variableIndices))) {
+  if (!matchedVariableOp) {
     return mlir::failure();
   }
 
-  // Get the future value of the state variable.
-  mlir::Value lhs = rewriter.create<VariableGetOp>(loc, futureStateVariableOp);
-
-  if (!variableIndices.empty()) {
-    lhs = rewriter.create<TensorExtractOp>(loc, lhs, variableIndices);
-  }
-
-  // Compute the future value of the state variable.
-  mlir::Value currentState =
-      rewriter.create<VariableGetOp>(loc, currentStateVariableOp);
-
-  if (!variableIndices.empty()) {
-    currentState =
-        rewriter.create<TensorExtractOp>(loc, currentState, variableIndices);
-  }
-
-  mlir::Value timeStep =
-      rewriter.create<GlobalVariableGetOp>(loc, timeStepVariable);
-
-  timeStep = rewriter.create<LoadOp>(timeStep.getLoc(), timeStep);
-
-  mlir::Value sum =
-      createFutureValueSum(rewriter, loc, variableIndices, slopeVars, tableau);
-
-  mlir::Value mul = rewriter.create<MulOp>(
-      loc, RealType::get(rewriter.getContext()), timeStep, sum);
-
-  mlir::Value rhs = rewriter.create<AddOp>(
-      loc, RealType::get(rewriter.getContext()), currentState, mul);
-
-  // Create the equation sides.
-  lhs = rewriter.create<EquationSideOp>(loc, lhs);
-  rhs = rewriter.create<EquationSideOp>(loc, rhs);
-  rewriter.create<EquationSidesOp>(loc, lhs, rhs);
-
-  // Create the equation instances.
-  if (mlir::failed(createEquationInstances(
-          newEquations, rewriter, loc, symbolTableCollection, dynamicOp,
-          templateOp, eqRhsFunc.equationIndices))) {
-    return mlir::failure();
-  }
-
-  return mlir::success();
-}
-
-mlir::LogicalResult createFutureStateValueEquations(
-    llvm::SmallVectorImpl<EquationInstanceOp> &newEquations,
-    mlir::RewriterBase &rewriter, mlir::Location loc,
-    mlir::SymbolTableCollection &symbolTableCollection, ModelOp modelOp,
-    DynamicOp dynamicOp, GlobalVariableOp timeStepVariable,
-    VariableOp currentStateVariableOp, VariableOp futureStateVariableOp,
-    llvm::ArrayRef<EquationRhsFunction> eqRhsFuncs,
-    llvm::ArrayRef<VariableOp> slopeVars, const ButcherTableau &tableau) {
-  for (const auto &eqRhsFunc : eqRhsFuncs) {
-    if (mlir::failed(createFutureStateValueEquation(
-            newEquations, rewriter, loc, symbolTableCollection, modelOp,
-            dynamicOp, timeStepVariable, currentStateVariableOp,
-            futureStateVariableOp, eqRhsFunc, slopeVars, tableau))) {
-      return mlir::failure();
-    }
-  }
-
-  return mlir::success();
-}
-
-/// Create the sum_(i = 1 to stages)(b_i - (b*)_i * k_i)
-mlir::Value createErrorSum(mlir::OpBuilder &builder, mlir::Location loc,
-                           mlir::ValueRange variableIndices,
-                           llvm::ArrayRef<VariableOp> slopeVars,
-                           const ButcherTableau &tableau) {
-  mlir::Value sum =
-      builder.create<ConstantOp>(loc, RealAttr::get(builder.getContext(), 0));
-
-  for (int i = 1, columns = tableau.getColumns(); i <= columns; ++i) {
-    double tableauWeightValue = tableau.getWeight(i);
-    double tableauAdaptiveWeightValue = tableau.getAdaptiveWeight(i);
-    double tableauWeightDiffValue =
-        tableauWeightValue - tableauAdaptiveWeightValue;
-
-    if (tableauWeightDiffValue == 0) {
-      continue;
-    }
-
-    mlir::Value tableauWeightDiff = builder.create<ConstantOp>(
-        loc, RealAttr::get(builder.getContext(), tableauWeightDiffValue));
-
-    mlir::Value slope = builder.create<VariableGetOp>(loc, slopeVars[i - 1]);
-
-    if (!variableIndices.empty()) {
-      slope = builder.create<TensorExtractOp>(loc, slope, variableIndices);
-    }
-
-    mlir::Value sumElement = builder.create<MulOp>(
-        loc, RealType::get(builder.getContext()), tableauWeightDiff, slope);
-
-    sum = builder.create<AddOp>(loc, RealType::get(builder.getContext()), sum,
-                                sumElement);
-  }
-
-  return sum;
-}
-
-mlir::LogicalResult createErrorEquation(
-    llvm::SmallVectorImpl<EquationInstanceOp> &newEquations,
-    mlir::RewriterBase &rewriter, mlir::Location loc,
-    mlir::SymbolTableCollection &symbolTableCollection, ModelOp modelOp,
-    DynamicOp dynamicOp, GlobalVariableOp timeStepVariableOp,
-    VariableOp errorVariableOp, const EquationRhsFunction &eqRhsFunc,
-    llvm::ArrayRef<VariableOp> slopeVars, const ButcherTableau &tableau) {
-  mlir::OpBuilder::InsertionGuard guard(rewriter);
-
-  // Create the equation template.
-  rewriter.setInsertionPointToEnd(modelOp.getBody());
-
-  auto templateOp = rewriter.create<EquationTemplateOp>(loc);
-  templateOp.createBody(eqRhsFunc.equationIndices.rank());
-  rewriter.setInsertionPointToStart(templateOp.getBody());
-
-  // Map the equation indices to the variable indices.
-  llvm::SmallVector<mlir::Value> variableIndices;
-
-  assert(eqRhsFunc.equationAccessFunction->isAffine() &&
-         "Non-affine access detected");
-
-  if (mlir::failed(materializeAffineMap(
-          rewriter, templateOp.getLoc(),
-          eqRhsFunc.equationAccessFunction->getAffineMap(),
-          templateOp.getInductionVariables(), variableIndices))) {
-    return mlir::failure();
-  }
-
-  // Get the error variable.
-  mlir::Value lhs = rewriter.create<VariableGetOp>(loc, errorVariableOp);
-
-  if (!variableIndices.empty()) {
-    lhs = rewriter.create<TensorExtractOp>(loc, lhs, variableIndices);
-  }
-
-  // Compute the error.
-  mlir::Value timeStep =
-      rewriter.create<GlobalVariableGetOp>(loc, timeStepVariableOp);
-
-  timeStep = rewriter.create<LoadOp>(timeStep.getLoc(), timeStep);
-
-  mlir::Value sum =
-      createErrorSum(rewriter, loc, variableIndices, slopeVars, tableau);
-
-  mlir::Value rhs = rewriter.create<MulOp>(
-      loc, RealType::get(rewriter.getContext()), timeStep, sum);
-
-  // Create the equation sides.
-  lhs = rewriter.create<EquationSideOp>(loc, lhs);
-  rhs = rewriter.create<EquationSideOp>(loc, rhs);
-  rewriter.create<EquationSidesOp>(loc, lhs, rhs);
-
-  // Create the equation instances.
-  if (mlir::failed(createEquationInstances(
-          newEquations, rewriter, loc, symbolTableCollection, dynamicOp,
-          templateOp, eqRhsFunc.equationIndices, true))) {
-    return mlir::failure();
-  }
-
-  return mlir::success();
-}
-
-mlir::LogicalResult createErrorEquations(
-    llvm::SmallVectorImpl<EquationInstanceOp> &newEquations,
-    mlir::RewriterBase &rewriter, mlir::Location loc,
-    mlir::SymbolTableCollection &symbolTableCollection, ModelOp modelOp,
-    DynamicOp dynamicOp, GlobalVariableOp timeStepVariable,
-    VariableOp errorVariableOp, llvm::ArrayRef<EquationRhsFunction> eqRhsFuncs,
-    llvm::ArrayRef<VariableOp> slopeVars, const ButcherTableau &tableau) {
-  for (const auto &eqRhsFunc : eqRhsFuncs) {
-    if (mlir::failed(createErrorEquation(
-            newEquations, rewriter, loc, symbolTableCollection, modelOp,
-            dynamicOp, timeStepVariable, errorVariableOp, eqRhsFunc, slopeVars,
-            tableau))) {
-      return mlir::failure();
-    }
-  }
-
-  return mlir::success();
-}
-
-mlir::LogicalResult
-createAcceptEquation(llvm::SmallVectorImpl<EquationInstanceOp> &newEquations,
-                     mlir::RewriterBase &rewriter, mlir::Location loc,
-                     mlir::SymbolTableCollection &symbolTableCollection,
-                     ModelOp modelOp, DynamicOp dynamicOp,
-                     VariableOp currentVariableOp,
-                     VariableOp futureVariableOp) {
-  mlir::OpBuilder::InsertionGuard guard(rewriter);
-
-  // Create the equation template.
-  rewriter.setInsertionPointToEnd(modelOp.getBody());
-
-  auto templateOp = rewriter.create<EquationTemplateOp>(loc);
-  templateOp.createBody(currentVariableOp.getType().getRank());
-  rewriter.setInsertionPointToStart(templateOp.getBody());
-
-  // Get the current variable.
-  mlir::Value lhs = rewriter.create<VariableGetOp>(loc, currentVariableOp);
-
-  if (auto inductions = templateOp.getInductionVariables();
-      !inductions.empty()) {
-    lhs = rewriter.create<TensorExtractOp>(loc, lhs, inductions);
-  }
-
-  // Get the future variable.
-  mlir::Value rhs = rewriter.create<VariableGetOp>(loc, futureVariableOp);
-
-  if (auto inductions = templateOp.getInductionVariables();
-      !inductions.empty()) {
-    rhs = rewriter.create<TensorExtractOp>(loc, rhs, inductions);
-  }
-
-  // Create the equation sides.
-  lhs = rewriter.create<EquationSideOp>(loc, lhs);
-  rhs = rewriter.create<EquationSideOp>(loc, rhs);
-  rewriter.create<EquationSidesOp>(loc, lhs, rhs);
-
-  // Create the equation instances.
-  IndexSet variableIndices = currentVariableOp.getIndices();
-
-  if (mlir::failed(createEquationInstances(
-          newEquations, rewriter, loc, symbolTableCollection, dynamicOp,
-          templateOp, variableIndices, true))) {
-    return mlir::failure();
-  }
+  clonedEquationOp.getProperties().match.name =
+      mlir::SymbolRefAttr::get(matchedVariableOp.getSymNameAttr());
 
   return mlir::success();
 }
@@ -1584,9 +1125,9 @@ mlir::LogicalResult RungeKuttaPass::createTryStepFunction(
     mlir::IRRewriter &rewriter,
     mlir::SymbolTableCollection &symbolTableCollection, mlir::ModuleOp moduleOp,
     ModelOp modelOp, llvm::ArrayRef<VariableOp> stateVariableOps,
-    llvm::ArrayRef<SCCOp> derMatchedSCCs, GlobalVariableOp timeStepVariableOp,
+    llvm::ArrayRef<SCCOp> stageSCCs, GlobalVariableOp timeStepVariableOp,
     const FutureVariablesMap &futureVars, const SlopeVariablesMap &slopeVars,
-    const EquationFunctionsMap &eqRhsFuncs, const ButcherTableau &tableau) {
+    const StageVariablesMap &stageVars, const ButcherTableau &tableau) {
   mlir::OpBuilder::InsertionGuard guard(rewriter);
 
   // Create the function running the schedule.
@@ -1634,126 +1175,108 @@ mlir::LogicalResult RungeKuttaPass::createTryStepFunction(
     }
   });
 
-  const DerivativesMap &derivativesMap = modelOp.getProperties().derivativesMap;
+  mlir::Location loc = functionOp.getLoc();
+  auto realType = RealType::get(rewriter.getContext());
+  int stages = tableau.getRows();
 
-  for (VariableOp variableOp : stateVariableOps) {
-    auto eqRhsFuncsIt = eqRhsFuncs.find(variableOp);
-    auto slopeVarsIt = slopeVars.find(variableOp);
-    auto futureVarsIt = futureVars.find(variableOp);
+  for (int i = 1; i <= stages; ++i) {
+    const auto &currentStageVars = stageVars[i - 1];
 
-    if (eqRhsFuncsIt == eqRhsFuncs.end() || slopeVarsIt == slopeVars.end() ||
-        futureVarsIt == futureVars.end()) {
-      return mlir::failure();
+    // The values of the states at the stage:
+    // x + h * sum_(j = 1 to stages)(a_ij * k_j)
+    llvm::SmallVector<double, 4> coefficients;
+
+    for (int j = 1, columns = tableau.getColumns(); j <= columns; ++j) {
+      coefficients.push_back(tableau.getCoefficient(i, j));
     }
 
-    if (mlir::failed(createSlopeEquations(
-            newEquations, rewriter, functionOp.getLoc(), symbolTableCollection,
-            modelOp, dynamicOp, timeStepVariableOp, variableOp,
-            eqRhsFuncsIt->getSecond(), slopeVarsIt->getSecond(), tableau))) {
-      return mlir::failure();
+    for (VariableOp stateVariableOp : stateVariableOps) {
+      auto stageVarIt = currentStageVars.find(stateVariableOp);
+      auto slopeVarsIt = slopeVars.find(stateVariableOp);
+
+      if (stageVarIt == currentStageVars.end() ||
+          slopeVarsIt == slopeVars.end()) {
+        return mlir::failure();
+      }
+
+      auto rhsBuilder = [&](mlir::OpBuilder &builder,
+                            mlir::ValueRange indices) -> mlir::Value {
+        mlir::Value state = getElement(builder, loc, stateVariableOp, indices);
+
+        if (!tableau.hasNonZeroOrderCoefficients(i)) {
+          return state;
+        }
+
+        mlir::Value sum = createWeightedSum(
+            builder, loc, indices, slopeVarsIt->getSecond(), coefficients);
+
+        mlir::Value increment = builder.create<MulOp>(
+            loc, realType, getTimeStep(builder, loc, timeStepVariableOp), sum);
+
+        return builder.create<AddOp>(loc, realType, state, increment);
+      };
+
+      if (mlir::failed(createVariableEquation(
+              newEquations, rewriter, loc, symbolTableCollection, modelOp,
+              dynamicOp, stageVarIt->getSecond(),
+              getStateIndices(modelOp, stateVariableOp), rhsBuilder, false))) {
+        return mlir::failure();
+      }
     }
 
-    if (mlir::failed(createFutureStateValueEquations(
-            newEquations, rewriter, functionOp.getLoc(), symbolTableCollection,
-            modelOp, dynamicOp, timeStepVariableOp, variableOp,
-            futureVarsIt->getSecond(), eqRhsFuncsIt->getSecond(),
-            slopeVarsIt->getSecond(), tableau))) {
-      return mlir::failure();
-    }
+    // The derivatives at the stage, together with the variables they depend
+    // on.
+    llvm::DenseMap<EquationTemplateOp, EquationTemplateOp> clonedTemplates;
 
-    auto derivative = derivativesMap.getDerivative(
-        mlir::SymbolRefAttr::get(variableOp.getSymNameAttr()));
-
-    if (!derivative) {
-      return mlir::failure();
-    }
-
-    auto derivedIndices = derivativesMap.getDerivedIndices(
-        mlir::SymbolRefAttr::get(variableOp.getSymNameAttr()));
-
-    if (!derivedIndices) {
-      return mlir::failure();
-    }
-
-    VariableOp derVariableOp =
-        symbolTableCollection.lookupSymbolIn<VariableOp>(modelOp, *derivative);
-
-    auto futureDerVarsIt = futureVars.find(derVariableOp);
-
-    if (futureDerVarsIt == futureVars.end()) {
-      return mlir::failure();
-    }
-
-    for (SCCOp scc : derMatchedSCCs) {
+    for (SCCOp scc : stageSCCs) {
       llvm::SmallVector<EquationInstanceOp> equationOps;
       scc.collectEquations(equationOps);
 
       for (EquationInstanceOp equationOp : equationOps) {
-        mlir::OpBuilder::InsertionGuard equationGuard(rewriter);
-        rewriter.setInsertionPointToEnd(dynamicOp.getBody());
-
-        auto clonedEquationOp =
-            equationOp.cloneAndExplicitate(rewriter, symbolTableCollection);
-
-        rewriter.moveOpBefore(clonedEquationOp.getOperation(),
-                              dynamicOp.getBody(), dynamicOp.getBody()->end());
-
-        newEquations.push_back(clonedEquationOp);
-
-        llvm::SmallVector<TimeOp> timeOps;
-        llvm::SmallVector<VariableGetOp> variableGetOps;
-
-        clonedEquationOp.getTemplate()->walk([&](mlir::Operation *nestedOp) {
-          if (auto timeOp = mlir::dyn_cast<TimeOp>(nestedOp)) {
-            timeOps.push_back(timeOp);
-          }
-
-          if (auto variableGetOp = mlir::dyn_cast<VariableGetOp>(nestedOp)) {
-            variableGetOps.push_back(variableGetOp);
-          }
-        });
-
-        for (TimeOp timeOp : timeOps) {
-          rewriter.setInsertionPoint(timeOp);
-
-          mlir::Value timeStep = rewriter.create<GlobalVariableGetOp>(
-              timeOp.getLoc(), timeStepVariableOp);
-
-          timeStep = rewriter.create<LoadOp>(timeStep.getLoc(), timeStep);
-
-          mlir::Value increasedTime = rewriter.create<AddOp>(
-              timeOp.getLoc(), RealType::get(rewriter.getContext()), timeOp,
-              timeStep);
-
-          rewriter.replaceAllUsesWith(timeOp, increasedTime);
-        }
-
-        for (VariableGetOp variableGetOp : variableGetOps) {
-          rewriter.setInsertionPoint(variableGetOp);
-
-          VariableOp accessedVariableOp =
-              symbolTableCollection.lookupSymbolIn<VariableOp>(
-                  modelOp, variableGetOp.getVariableAttr());
-
-          auto futureVariableIt = futureVars.find(accessedVariableOp);
-
-          if (futureVariableIt != futureVars.end()) {
-            rewriter.replaceOpWithNewOp<VariableGetOp>(
-                variableGetOp, futureVariableIt->getSecond());
-          }
-        }
-
-        VariableOp matchedVariableOp =
-            symbolTableCollection.lookupSymbolIn<VariableOp>(
-                modelOp, clonedEquationOp.getProperties().match.name);
-
-        if (auto futureVarIt = futureVars.find(matchedVariableOp);
-            futureVarIt != futureVars.end()) {
-          VariableOp futureVarOp = futureVarIt->getSecond();
-          clonedEquationOp.getProperties().match.name =
-              mlir::SymbolRefAttr::get(futureVarOp.getSymNameAttr());
+        if (mlir::failed(cloneEquationForStage(
+                newEquations, rewriter, modelOp, dynamicOp, equationOp,
+                currentStageVars, clonedTemplates, symbolTableCollection,
+                timeStepVariableOp, tableau.getNode(i)))) {
+          return mlir::failure();
         }
       }
+    }
+  }
+
+  // The next values of the states:
+  // x + h * sum_(i = 1 to stages)(b_i * k_i)
+  llvm::SmallVector<double, 4> weights;
+
+  for (int i = 1, columns = tableau.getColumns(); i <= columns; ++i) {
+    weights.push_back(tableau.getWeight(i));
+  }
+
+  for (VariableOp stateVariableOp : stateVariableOps) {
+    auto futureVarIt = futureVars.find(stateVariableOp);
+    auto slopeVarsIt = slopeVars.find(stateVariableOp);
+
+    if (futureVarIt == futureVars.end() || slopeVarsIt == slopeVars.end()) {
+      return mlir::failure();
+    }
+
+    auto rhsBuilder = [&](mlir::OpBuilder &builder,
+                          mlir::ValueRange indices) -> mlir::Value {
+      mlir::Value state = getElement(builder, loc, stateVariableOp, indices);
+
+      mlir::Value sum = createWeightedSum(builder, loc, indices,
+                                          slopeVarsIt->getSecond(), weights);
+
+      mlir::Value increment = builder.create<MulOp>(
+          loc, realType, getTimeStep(builder, loc, timeStepVariableOp), sum);
+
+      return builder.create<AddOp>(loc, realType, state, increment);
+    };
+
+    if (mlir::failed(createVariableEquation(
+            newEquations, rewriter, loc, symbolTableCollection, modelOp,
+            dynamicOp, futureVarIt->getSecond(),
+            getStateIndices(modelOp, stateVariableOp), rhsBuilder, false))) {
+      return mlir::failure();
     }
   }
 
@@ -1775,9 +1298,8 @@ mlir::LogicalResult RungeKuttaPass::createEstimateErrorFunction(
     mlir::IRRewriter &rewriter,
     mlir::SymbolTableCollection &symbolTableCollection, mlir::ModuleOp moduleOp,
     ModelOp modelOp, llvm::ArrayRef<VariableOp> stateVariableOps,
-    GlobalVariableOp timeStepVariableOp, const EquationFunctionsMap &eqRhsFuncs,
-    const SlopeVariablesMap &slopeVars, const ErrorVariablesMap &errorVars,
-    const ButcherTableau &tableau) {
+    GlobalVariableOp timeStepVariableOp, const SlopeVariablesMap &slopeVars,
+    const ErrorVariablesMap &errorVars, const ButcherTableau &tableau) {
   mlir::OpBuilder::InsertionGuard guard(rewriter);
 
   // Create the function running the schedule.
@@ -1825,24 +1347,40 @@ mlir::LogicalResult RungeKuttaPass::createEstimateErrorFunction(
       }
     });
 
+    mlir::Location loc = functionOp.getLoc();
+    auto realType = RealType::get(rewriter.getContext());
+
+    // |h * sum_(i = 1 to stages)((b_i - (b*)_i) * k_i)|
+    llvm::SmallVector<double, 4> weights;
+
+    for (int i = 1, columns = tableau.getColumns(); i <= columns; ++i) {
+      weights.push_back(tableau.getWeight(i) - tableau.getAdaptiveWeight(i));
+    }
+
     for (VariableOp variableOp : stateVariableOps) {
-      if (tableau.isAdaptive()) {
-        auto errorVarsIt = errorVars.find(variableOp);
-        auto eqRhsFuncIt = eqRhsFuncs.find(variableOp);
-        auto slopeVarsIt = slopeVars.find(variableOp);
+      auto errorVarsIt = errorVars.find(variableOp);
+      auto slopeVarsIt = slopeVars.find(variableOp);
 
-        if (errorVarsIt == errorVars.end() || eqRhsFuncIt == eqRhsFuncs.end() ||
-            slopeVarsIt == slopeVars.end()) {
-          return mlir::failure();
-        }
+      if (errorVarsIt == errorVars.end() || slopeVarsIt == slopeVars.end()) {
+        return mlir::failure();
+      }
 
-        if (mlir::failed(createErrorEquations(
-                newEquations, rewriter, functionOp.getLoc(),
-                symbolTableCollection, modelOp, dynamicOp, timeStepVariableOp,
-                errorVarsIt->getSecond(), eqRhsFuncIt->getSecond(),
-                slopeVarsIt->getSecond(), tableau))) {
-          return mlir::failure();
-        }
+      auto rhsBuilder = [&](mlir::OpBuilder &builder,
+                            mlir::ValueRange indices) -> mlir::Value {
+        mlir::Value sum = createWeightedSum(builder, loc, indices,
+                                            slopeVarsIt->getSecond(), weights);
+
+        mlir::Value error = builder.create<MulOp>(
+            loc, realType, getTimeStep(builder, loc, timeStepVariableOp), sum);
+
+        return builder.create<AbsOp>(loc, realType, error);
+      };
+
+      if (mlir::failed(createVariableEquation(
+              newEquations, rewriter, loc, symbolTableCollection, modelOp,
+              dynamicOp, errorVarsIt->getSecond(),
+              getStateIndices(modelOp, variableOp), rhsBuilder, true))) {
+        return mlir::failure();
       }
     }
 
@@ -1886,7 +1424,8 @@ mlir::LogicalResult RungeKuttaPass::createEstimateErrorFunction(
 mlir::LogicalResult RungeKuttaPass::createAcceptStepFunction(
     mlir::IRRewriter &rewriter,
     mlir::SymbolTableCollection &symbolTableCollection, mlir::ModuleOp moduleOp,
-    ModelOp modelOp, const FutureVariablesMap &futureVars) {
+    ModelOp modelOp, llvm::ArrayRef<VariableOp> stateVariableOps,
+    const FutureVariablesMap &futureVars) {
   mlir::OpBuilder::InsertionGuard guard(rewriter);
 
   // Create the function running the schedule.
@@ -1925,19 +1464,24 @@ mlir::LogicalResult RungeKuttaPass::createAcceptStepFunction(
     }
   });
 
-  llvm::SmallVector<VariableOp> variableOps;
-  modelOp.collectVariables(variableOps);
+  mlir::Location loc = functionOp.getLoc();
 
-  for (VariableOp variableOp : variableOps) {
+  for (VariableOp variableOp : stateVariableOps) {
     auto futureVarsIt = futureVars.find(variableOp);
 
     if (futureVarsIt == futureVars.end()) {
-      continue;
+      return mlir::failure();
     }
 
-    if (mlir::failed(createAcceptEquation(
-            newEquations, rewriter, functionOp.getLoc(), symbolTableCollection,
-            modelOp, dynamicOp, variableOp, futureVarsIt->getSecond()))) {
+    auto rhsBuilder = [&](mlir::OpBuilder &builder,
+                          mlir::ValueRange indices) -> mlir::Value {
+      return getElement(builder, loc, futureVarsIt->getSecond(), indices);
+    };
+
+    if (mlir::failed(createVariableEquation(
+            newEquations, rewriter, loc, symbolTableCollection, modelOp,
+            dynamicOp, variableOp, getStateIndices(modelOp, variableOp),
+            rhsBuilder, true))) {
       return mlir::failure();
     }
   }
@@ -1953,7 +1497,7 @@ mlir::LogicalResult RungeKuttaPass::createAcceptStepFunction(
 
 mlir::LogicalResult RungeKuttaPass::createUpdateNonStateVariablesFunction(
     mlir::RewriterBase &rewriter, mlir::ModuleOp moduleOp, ModelOp modelOp,
-    llvm::ArrayRef<SCCOp> SCCs, const llvm::DenseSet<SCCOp> &derMatchedSCCs) {
+    llvm::ArrayRef<SCCOp> SCCs) {
   mlir::OpBuilder::InsertionGuard guard(rewriter);
 
   // Create the function running the schedule.
@@ -1966,15 +1510,7 @@ mlir::LogicalResult RungeKuttaPass::createUpdateNonStateVariablesFunction(
   mlir::Block *entryBlock = functionOp.addEntryBlock();
   rewriter.setInsertionPointToStart(entryBlock);
 
-  llvm::SmallVector<SCCOp> nonDerMatchedSCCs;
-
-  for (SCCOp scc : SCCs) {
-    if (!derMatchedSCCs.contains(scc)) {
-      nonDerMatchedSCCs.push_back(scc);
-    }
-  }
-
-  if (!derMatchedSCCs.empty()) {
+  if (!SCCs.empty()) {
     rewriter.setInsertionPointToEnd(modelOp.getBody());
 
     // Create the schedule operation.

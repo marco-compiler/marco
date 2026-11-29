@@ -1,0 +1,309 @@
+#include "marco/Codegen/Lowering/Modelica/ClassLowerer.h"
+#include "llvm/ADT/ScopeExit.h"
+
+using namespace ::marco;
+using namespace ::marco::ast::modelica;
+using namespace ::marco::codegen::lowering::modelica;
+using namespace ::mlir::modelica;
+
+namespace marco::codegen::lowering::modelica {
+ClassLowerer::ClassLowerer(BridgeInterface *bridge) : Lowerer(bridge) {}
+
+template <typename Op>
+void ClassLowerer::setElementPrefixes(Op op, const ElementPrefixes &prefixes,
+                                      bool isEach) {
+  op.setAccess(prefixes.isProtected ? Access::Protected : Access::Public);
+  op.setRedeclare(prefixes.isRedeclare);
+  op.setEach(isEach);
+  op.setFinal(prefixes.isFinal);
+  op.setInner(prefixes.isInner);
+  op.setOuter(prefixes.isOuter);
+  op.setReplaceable(prefixes.isReplaceable);
+}
+
+template <typename Op>
+Op ClassLowerer::createRestrictedClassOp(mlir::Location location,
+                                         const ClassDefinition &definition,
+                                         const ElementPrefixes &prefixes,
+                                         bool isEach) {
+  auto op = builder().create<Op>(location, definition.getName());
+  setElementPrefixes(op, prefixes, isEach);
+  op.setEncapsulated(definition.isEncapsulated());
+  op.setPartial(definition.isPartial());
+  return op;
+}
+
+ClassInterface ClassLowerer::createClassOp(mlir::Location location,
+                                           const ClassDefinition &definition,
+                                           const ElementPrefixes &prefixes,
+                                           bool isEach) {
+  ClassRestriction restriction = definition.getRestriction();
+
+  switch (restriction) {
+  case ClassRestriction::Class:
+    return createRestrictedClassOp<ClassOp>(location, definition, prefixes,
+                                            isEach);
+
+  case ClassRestriction::Model:
+    return createRestrictedClassOp<ModelOp>(location, definition, prefixes,
+                                            isEach);
+
+  case ClassRestriction::Block:
+    return createRestrictedClassOp<BlockOp>(location, definition, prefixes,
+                                            isEach);
+
+  case ClassRestriction::Record:
+  case ClassRestriction::OperatorRecord: {
+    auto op = createRestrictedClassOp<RecordOp>(location, definition, prefixes,
+                                                isEach);
+
+    op.setIsOperator(restriction == ClassRestriction::OperatorRecord);
+    return op;
+  }
+
+  case ClassRestriction::Connector:
+  case ClassRestriction::ExpandableConnector: {
+    auto op = createRestrictedClassOp<ConnectorOp>(location, definition,
+                                                   prefixes, isEach);
+
+    op.setExpandable(restriction == ClassRestriction::ExpandableConnector);
+    return op;
+  }
+
+  case ClassRestriction::Type:
+    return createRestrictedClassOp<TypeOp>(location, definition, prefixes,
+                                           isEach);
+
+  case ClassRestriction::Package:
+    return createRestrictedClassOp<PackageOp>(location, definition, prefixes,
+                                              isEach);
+
+  case ClassRestriction::Function:
+  case ClassRestriction::OperatorFunction: {
+    auto op = createRestrictedClassOp<FunctionOp>(location, definition,
+                                                  prefixes, isEach);
+
+    op.setIsOperator(restriction == ClassRestriction::OperatorFunction);
+    op.setImpure(definition.getPurity() == Purity::Impure);
+    return op;
+  }
+
+  case ClassRestriction::Operator:
+    return createRestrictedClassOp<OperatorOp>(location, definition, prefixes,
+                                               isEach);
+  }
+
+  llvm_unreachable("Unknown class restriction");
+  return nullptr;
+}
+
+void ClassLowerer::lowerClass(ClassNode *classNode) {
+  const ClassDefinition *definition = classNode->getDefinition();
+  mlir::OpBuilder::InsertionGuard guard(builder());
+  ClassNode *previousScope = getScope();
+  setScope(classNode);
+
+  // Errors are reported by the lowering of the class, which is omitted from
+  // the output.
+  (void)lowerClassDefinition(*definition, classNode, classNode,
+                             definition->getPrefixes(), false,
+                             definition->getConstrainingClause());
+
+  setScope(previousScope);
+}
+
+mlir::LogicalResult
+ClassLowerer::lowerClassDefinition(const ClassDefinition &definition,
+                                   ClassNode *classNode, ClassNode *classScope,
+                                   const ElementPrefixes &prefixes, bool isEach,
+                                   const ConstrainingClause *constraint) {
+  mlir::Location location = loc(definition);
+  mlir::OpBuilder::InsertionGuard guard(builder());
+  ClassNode *previousScope = getScope();
+  setScope(classScope);
+
+  auto restoreScope = llvm::make_scope_exit([&]() { setScope(previousScope); });
+
+  auto setDocumentation = [&](auto op) {
+    if (!definition.getDescription().text.empty()) {
+      op.setDescriptionAttr(
+          builder().getStringAttr(definition.getDescription().text));
+    }
+
+    if (auto annotation =
+            getAnnotation(definition.getDescription().annotation.get())) {
+      op.setAnnotationAttr(annotation);
+    }
+  };
+
+  // Enumerations.
+  if (definition.getForm() == ClassDefinition::Form::Enumeration) {
+    auto enumerationOp = createOp<EnumerationOp>(location, 1);
+    enumerationOp.setSymNameAttr(builder().getStringAttr(definition.getName()));
+    setElementPrefixes(enumerationOp, prefixes, isEach);
+    enumerationOp.setUnspecified(definition.isUnspecifiedEnumeration());
+    setDocumentation(enumerationOp);
+
+    builder().setInsertionPointToStart(
+        &enumerationOp.getBodyRegion().emplaceBlock());
+
+    for (const Child<EnumerationLiteral> &literal :
+         definition.getEnumerationLiterals()) {
+      auto literalOp = createOp<EnumLiteralOp>(loc(*literal));
+      literalOp.setSymNameAttr(builder().getStringAttr(literal->getName()));
+
+      if (!literal->getDescription().text.empty()) {
+        literalOp.setDescriptionAttr(
+            builder().getStringAttr(literal->getDescription().text));
+      }
+    }
+
+    if (mlir::failed(lowerConstrainingClause(constraint))) {
+      enumerationOp.erase();
+      return mlir::failure();
+    }
+
+    return mlir::success();
+  }
+
+  ClassInterface classOp =
+      createClassOp(location, definition, prefixes, isEach);
+
+  // The class is erased if the lowering of its body fails.
+  auto eraseClass = llvm::make_scope_exit([&]() { classOp->erase(); });
+
+  setDocumentation(classOp);
+
+  builder().setInsertionPointToStart(classOp.getBody());
+
+  switch (definition.getForm()) {
+  case ClassDefinition::Form::Short: {
+    classOp.setShortDefinition(true);
+
+    auto extendsOp = createOp<ExtendsOp>(location, 2);
+    extendsOp.setBaseClassAttr(getSymbolRef(definition.getBaseClass()));
+
+    if (definition.getBasePrefix() == ast::modelica::Causality::Input) {
+      extendsOp.setCausality(mlir::modelica::Causality::input);
+    } else if (definition.getBasePrefix() == ast::modelica::Causality::Output) {
+      extendsOp.setCausality(mlir::modelica::Causality::output);
+    }
+
+    if (const ClassModification *modification =
+            definition.getClassModification()) {
+      if (mlir::failed(lowerClassModification(
+              *modification, extendsOp.getModificationRegion()))) {
+        return mlir::failure();
+      }
+    }
+
+    if (!definition.getSubscripts().empty()) {
+      llvm::SmallVector<const Expression *> subscripts;
+
+      for (const Child<Expression> &subscript : definition.getSubscripts()) {
+        subscripts.push_back(subscript.get());
+      }
+
+      llvm::SmallVector<mlir::Attribute> dimensions;
+
+      if (mlir::failed(lowerDimensions(subscripts, dimensions,
+                                       extendsOp.getDimensionsRegion(),
+                                       location))) {
+        return mlir::failure();
+      }
+
+      extendsOp.setDimensionsAttr(builder().getArrayAttr(dimensions));
+    }
+
+    break;
+  }
+
+  case ClassDefinition::Form::Derivative: {
+    auto functionOp = mlir::dyn_cast<FunctionOp>(classOp.getOperation());
+
+    if (!functionOp) {
+      return emitError(location, "derivative definitions must be functions");
+    }
+
+    functionOp.setDerivativeOfAttr(
+        getSymbolRef(definition.getDerivedFunction()));
+
+    llvm::SmallVector<llvm::StringRef> args;
+
+    for (const std::string &arg : definition.getDerivativeArguments()) {
+      args.push_back(arg);
+    }
+
+    functionOp.setDerivativeArgsAttr(builder().getStrArrayAttr(args));
+    break;
+  }
+
+  case ClassDefinition::Form::Enumeration:
+    llvm_unreachable("Enumerations are handled separately");
+
+  case ClassDefinition::Form::ClassExtends: {
+    classOp.setClassExtends(true);
+    auto extendsOp = createOp<ExtendsOp>(location, 2);
+
+    if (const ClassModification *modification =
+            definition.getClassModification()) {
+      if (mlir::failed(lowerClassModification(
+              *modification, extendsOp.getModificationRegion()))) {
+        return mlir::failure();
+      }
+    }
+
+    [[fallthrough]];
+  }
+
+  case ClassDefinition::Form::Long:
+    // The elements whose lowering fails are reported and omitted, so that
+    // the failure doesn't affect the other elements and the nested classes.
+    for (const Child<Node> &element : definition.getElements()) {
+      (void)lowerElement(*element, classNode);
+    }
+
+    // Classes defined in other files through within-clauses
+    // are not elements of the definition.
+    if (classNode) {
+      for (const std::unique_ptr<ClassNode> &child : classNode->getChildren()) {
+        if (child->getDefinition()->getParent() != &definition) {
+          lowerClass(child.get());
+        }
+      }
+    }
+
+    if (const ExternalClause *externalClause = definition.getExternalClause()) {
+      (void)lower(*externalClause);
+    }
+
+    break;
+  }
+
+  if (mlir::failed(lowerConstrainingClause(constraint))) {
+    return mlir::failure();
+  }
+
+  eraseClass.release();
+  return mlir::success();
+}
+
+mlir::LogicalResult
+ClassLowerer::lowerConstrainingClause(const ConstrainingClause *constraint) {
+  if (!constraint) {
+    return mlir::success();
+  }
+
+  auto constrainedBy = createOp<ConstrainedByOp>(loc(*constraint), 1);
+  constrainedBy.setConstrainingClassAttr(
+      getSymbolRef(constraint->getTypeSpecifier()));
+
+  if (const ClassModification *modification =
+          constraint->getClassModification()) {
+    return lowerClassModification(*modification,
+                                  constrainedBy.getModificationRegion());
+  }
+
+  return mlir::success();
+}
+} // namespace marco::codegen::lowering::modelica

@@ -1,0 +1,12 @@
+// RUN: not marco -mc1 -emit-llvm --model=A -o - %s 2>&1 | FileCheck %s
+
+// CHECK: :[[@LINE+8]]:{{[0-9]+}}: error: only one model can be compiled, but both 'A' and 'B' have been found
+
+model A
+    Real x;
+equation
+    x = 1;
+end A;
+
+model B
+end B;

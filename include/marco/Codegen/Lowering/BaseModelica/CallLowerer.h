@@ -27,6 +27,25 @@ private:
   std::optional<mlir::Value>
   lowerArg(const ast::bmodelica::Expression &expression);
 
+  /// Check that the arguments of a call are all positional, emitting an error
+  /// otherwise. The named ones (`f(a = x)`) are not supported yet, and the
+  /// reduction ones (`f(e for i in r)`) are accepted only by the reduction
+  /// functions, which handle them before.
+  [[nodiscard]] bool verifyOnlyPositionalArgs(const ast::bmodelica::Call &call);
+
+  /// Check that an argument of a call is an array, with the given rank if
+  /// specified, emitting an error mentioning the called function otherwise.
+  [[nodiscard]] bool
+  verifyArgIsArray(const ast::bmodelica::Call &call, mlir::Value arg,
+                   std::optional<int64_t> rank = std::nullopt);
+
+  /// Get the function which is derived, possibly multiple times, by a partial
+  /// derivative. Returns null if it doesn't exist.
+  mlir::bmodelica::FunctionOp
+  getDerivedFunction(mlir::bmodelica::DerFunctionOp derFunctionOp);
+
+  void emitVectorizationError(const ast::bmodelica::Call &call);
+
   void getCustomFunctionInputVariables(
       llvm::SmallVectorImpl<mlir::bmodelica::VariableOp> &inputVariables,
       mlir::bmodelica::FunctionOp functionOp);

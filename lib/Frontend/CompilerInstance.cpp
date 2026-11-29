@@ -162,6 +162,12 @@ bool CompilerInstance::executeAction(FrontendAction &act) {
     }
 
     act.endSourceFiles();
+  } else if (!getDiagnostics().hasErrorOccurred()) {
+    // The exit code depends on the number of errors, so also the failures that
+    // didn't report any, such as the ones of some passes, must result in one.
+    getDiagnostics().Report(getDiagnostics().getCustomDiagID(
+        clang::DiagnosticsEngine::Error,
+        "Compilation failed without further information"));
   }
 
   return getDiagnostics().getNumErrors() == 0;

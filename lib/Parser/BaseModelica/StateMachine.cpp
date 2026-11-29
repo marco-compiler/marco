@@ -1,4 +1,5 @@
 #include "marco/Parser/BaseModelica/StateMachine.h"
+#include <cmath>
 
 using namespace ::marco;
 using namespace ::marco::parser::bmodelica;
@@ -125,6 +126,26 @@ double StateMachine::getFloat() const { return numberLexer.get(); }
 
 llvm::StringRef StateMachine::getError() const { return error; }
 
+Token StateMachine::makeIntegerToken() {
+  if (numberLexer.hasUpperPartOverflowed()) {
+    error = "Integer literal is too large";
+    return makeToken(TokenKind::Error, getError());
+  }
+
+  return makeToken(TokenKind::Integer, getInt());
+}
+
+Token StateMachine::makeFloatToken() {
+  double value = getFloat();
+
+  if (std::isinf(value)) {
+    error = "Real literal is too large";
+    return makeToken(TokenKind::Error, getError());
+  }
+
+  return makeToken(TokenKind::FloatingPoint, value);
+}
+
 SourcePosition StateMachine::getCurrentPosition() const {
   return currentPosition;
 }
@@ -214,7 +235,7 @@ std::optional<Token> StateMachine::scan<StateMachine::State::ParsingNumber>() {
 
   if (!isAcceptable(next)) {
     state = State::Normal;
-    return makeToken(TokenKind::Integer, getInt());
+    return makeIntegerToken();
   }
 
   return std::nullopt;
@@ -224,7 +245,7 @@ template <>
 std::optional<Token> StateMachine::scan<StateMachine::State::ParsingFloat>() {
   if (std::isspace(current) || current == '\0') {
     state = State::Normal;
-    return makeToken(TokenKind::FloatingPoint, getFloat());
+    return makeFloatToken();
   }
 
   if (isDigit(current)) {
@@ -250,7 +271,7 @@ std::optional<Token> StateMachine::scan<StateMachine::State::ParsingFloat>() {
 
   state = State::Normal;
   setTokenEndPosition();
-  return makeToken(TokenKind::FloatingPoint, getFloat());
+  return makeFloatToken();
 }
 
 template <>
@@ -288,7 +309,7 @@ StateMachine::scan<StateMachine::State::ParsingFloatExponent>() {
   if (std::isspace(current) || current == '\0') {
     state = State::Normal;
     // error = "unexpected termination of the floating point number";
-    return makeToken(TokenKind::FloatingPoint, getFloat());
+    return makeFloatToken();
   }
 
   setTokenEndPosition();
@@ -302,7 +323,7 @@ StateMachine::scan<StateMachine::State::ParsingFloatExponent>() {
   }
 
   state = State::Normal;
-  return makeToken(TokenKind::FloatingPoint, getFloat());
+  return makeFloatToken();
 }
 
 template <>

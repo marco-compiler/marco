@@ -1,9 +1,9 @@
 #include "marco/Dialect/BaseModelica/Transforms/PureFunctionInlining.h"
+#include "marco/Dialect/BaseModelica/IR/DefaultValuesDependencyGraph.h"
 #include "marco/Dialect/BaseModelica/IR/Dialect.h"
 #include "mlir/IR/BuiltinOps.h"
 #include "mlir/Transforms/GreedyPatternRewriteDriver.h"
 #include "llvm/ADT/GraphTraits.h"
-#include "llvm/ADT/PostOrderIterator.h"
 #include "llvm/ADT/SCCIterator.h"
 #include <set>
 
@@ -270,286 +270,6 @@ static bool canBeInlined(FunctionOp functionOp) {
 }
 
 namespace {
-class VariablesDependencyGraph {
-public:
-  /// A node of the graph.
-  struct Node {
-    Node() : graph(nullptr), variable(nullptr) {}
-
-    Node(const VariablesDependencyGraph *graph, mlir::Operation *variable)
-        : graph(graph), variable(variable) {}
-
-    bool operator==(const Node &other) const {
-      return graph == other.graph && variable == other.variable;
-    }
-
-    bool operator!=(const Node &other) const {
-      return graph != other.graph || variable != other.variable;
-    }
-
-    bool operator<(const Node &other) const {
-      if (variable == nullptr) {
-        return true;
-      }
-
-      if (other.variable == nullptr) {
-        return false;
-      }
-
-      return variable < other.variable;
-    }
-
-    const VariablesDependencyGraph *graph;
-    mlir::Operation *variable;
-  };
-
-  VariablesDependencyGraph() {
-    // Entry node, which is connected to every other node.
-    nodes.emplace_back(this, nullptr);
-
-    // Ensure that the set of children for the entry node exists, even in
-    // case of no other nodes.
-    arcs[getEntryNode().variable] = {};
-  }
-
-  virtual ~VariablesDependencyGraph() = default;
-
-  /// Add a group of variables to the graph and optionally enforce their
-  /// relative order to be preserved.
-  void addVariables(llvm::ArrayRef<VariableOp> variables) {
-    for (VariableOp variable : variables) {
-      assert(variable != nullptr);
-
-      Node node(this, variable.getOperation());
-      nodes.push_back(node);
-      nodesByName[variable.getSymName()] = node;
-      arcs[node.variable] = {};
-    }
-  }
-
-  /// Discover the dependencies of the variables that have been added to
-  /// the graph.
-  void discoverDependencies() {
-    for (const Node &node : nodes) {
-      if (node == getEntryNode()) {
-        continue;
-      }
-
-      // Connect the entry node to the current one.
-      arcs[getEntryNode().variable].insert(node);
-
-      // Connect the current node to the other nodes to which it depends.
-      mlir::Operation *variable = node.variable;
-      auto variableOp = mlir::cast<VariableOp>(variable);
-
-      for (llvm::StringRef dependency : getDependencies(variableOp)) {
-        auto &children = arcs[nodesByName[dependency].variable];
-        children.insert(node);
-      }
-    }
-  }
-
-  /// Get the number of nodes.
-  /// Note that nodes consists in the inserted variables together with the
-  /// entry node.
-  size_t getNumOfNodes() const { return nodes.size(); }
-
-  /// Get the entry node of the graph.
-  const Node &getEntryNode() const { return nodes[0]; }
-
-  /// @name Iterators for the children of a node
-  /// {
-
-  std::set<Node>::const_iterator childrenBegin(Node node) const {
-    auto it = arcs.find(node.variable);
-    assert(it != arcs.end());
-    const auto &children = it->second;
-    return children.begin();
-  }
-
-  std::set<Node>::const_iterator childrenEnd(Node node) const {
-    auto it = arcs.find(node.variable);
-    assert(it != arcs.end());
-    const auto &children = it->second;
-    return children.end();
-  }
-
-  /// }
-  /// @name Iterators for the nodes
-  /// {
-
-  llvm::SmallVector<Node>::const_iterator nodesBegin() const {
-    return nodes.begin();
-  }
-
-  llvm::SmallVector<Node>::const_iterator nodesEnd() const {
-    return nodes.end();
-  }
-
-  /// }
-
-  /// Check if the graph contains cycles.
-  bool hasCycles() const;
-
-  /// Perform a post-order visit of the graph and get the ordered
-  /// variables.
-  llvm::SmallVector<VariableOp> postOrder() const;
-
-  /// Perform a reverse post-order visit of the graph and get the ordered
-  /// variables.
-  llvm::SmallVector<VariableOp> reversePostOrder() const;
-
-protected:
-  virtual std::set<llvm::StringRef> getDependencies(VariableOp variable) = 0;
-
-private:
-  llvm::DenseMap<mlir::Operation *, std::set<Node>> arcs;
-  llvm::SmallVector<Node> nodes;
-  llvm::DenseMap<llvm::StringRef, Node> nodesByName;
-};
-
-/// Directed graph representing the dependencies among the variables with
-/// respect to the usage of variables for the computation of the default
-/// value.
-class DefaultValuesGraph : public VariablesDependencyGraph {
-public:
-  explicit DefaultValuesGraph(const llvm::StringMap<DefaultOp> &defaultOps)
-      : defaultOps(&defaultOps) {}
-
-protected:
-  std::set<llvm::StringRef> getDependencies(VariableOp variable) override;
-
-private:
-  const llvm::StringMap<DefaultOp> *defaultOps;
-};
-} // namespace
-
-namespace llvm {
-template <>
-struct DenseMapInfo<::VariablesDependencyGraph::Node> {
-  static inline ::VariablesDependencyGraph::Node getEmptyKey() {
-    return {nullptr, nullptr};
-  }
-
-  static inline ::VariablesDependencyGraph::Node getTombstoneKey() {
-    return {nullptr, nullptr};
-  }
-
-  static unsigned getHashValue(const ::VariablesDependencyGraph::Node &val) {
-    return std::hash<mlir::Operation *>{}(val.variable);
-  }
-
-  static bool isEqual(const ::VariablesDependencyGraph::Node &lhs,
-                      const ::VariablesDependencyGraph::Node &rhs) {
-    return lhs.graph == rhs.graph && lhs.variable == rhs.variable;
-  }
-};
-
-template <>
-struct GraphTraits<const ::VariablesDependencyGraph *> {
-  using GraphType = const ::VariablesDependencyGraph *;
-  using NodeRef = ::VariablesDependencyGraph::Node;
-
-  using ChildIteratorType =
-      std::set<::VariablesDependencyGraph::Node>::const_iterator;
-
-  static NodeRef getEntryNode(const GraphType &graph) {
-    return graph->getEntryNode();
-  }
-
-  static ChildIteratorType child_begin(NodeRef node) {
-    return node.graph->childrenBegin(node);
-  }
-
-  static ChildIteratorType child_end(NodeRef node) {
-    return node.graph->childrenEnd(node);
-  }
-
-  using nodes_iterator = llvm::SmallVector<NodeRef>::const_iterator;
-
-  static nodes_iterator nodes_begin(GraphType *graph) {
-    return (*graph)->nodesBegin();
-  }
-
-  static nodes_iterator nodes_end(GraphType *graph) {
-    return (*graph)->nodesEnd();
-  }
-
-  // There is no need for a dedicated class for the arcs.
-  using EdgeRef = ::VariablesDependencyGraph::Node;
-
-  using ChildEdgeIteratorType =
-      std::set<::VariablesDependencyGraph::Node>::const_iterator;
-
-  static ChildEdgeIteratorType child_edge_begin(NodeRef node) {
-    return node.graph->childrenBegin(node);
-  }
-
-  static ChildEdgeIteratorType child_edge_end(NodeRef node) {
-    return node.graph->childrenEnd(node);
-  }
-
-  static NodeRef edge_dest(EdgeRef edge) { return edge; }
-
-  static unsigned int size(GraphType *graph) {
-    return (*graph)->getNumOfNodes();
-  }
-};
-} // namespace llvm
-
-namespace {
-[[maybe_unused]] bool VariablesDependencyGraph::hasCycles() const {
-  auto beginIt = llvm::scc_begin(this);
-  auto endIt = llvm::scc_end(this);
-
-  for (auto it = beginIt; it != endIt; ++it) {
-    if (it.hasCycle()) {
-      return true;
-    }
-  }
-
-  return false;
-}
-
-llvm::SmallVector<VariableOp> VariablesDependencyGraph::postOrder() const {
-  assert(!hasCycles());
-
-  llvm::SmallVector<VariableOp> result;
-  std::set<Node> set;
-
-  for (const auto &node : llvm::post_order_ext(this, set)) {
-    if (node != getEntryNode()) {
-      result.push_back(mlir::cast<VariableOp>(node.variable));
-    }
-  }
-
-  return result;
-}
-
-llvm::SmallVector<VariableOp>
-VariablesDependencyGraph::reversePostOrder() const {
-  auto result = postOrder();
-  std::reverse(result.begin(), result.end());
-  return result;
-}
-
-std::set<llvm::StringRef>
-DefaultValuesGraph::getDependencies(VariableOp variable) {
-  std::set<llvm::StringRef> dependencies;
-  auto defaultOpIt = defaultOps->find(variable.getSymName());
-
-  if (defaultOpIt != defaultOps->end()) {
-    DefaultOp defaultOp = defaultOpIt->getValue();
-
-    defaultOp->walk(
-        [&](VariableGetOp getOp) { dependencies.insert(getOp.getVariable()); });
-  }
-
-  return dependencies;
-}
-} // namespace
-
-namespace {
 class DefaultOpComputationOrderings {
 public:
   llvm::ArrayRef<VariableOp> get(FunctionOp functionOp) const {
@@ -642,19 +362,16 @@ void PureFunctionInliningPass::collectGraphNodes(
         defaultOps[defaultOp.getVariable()] = defaultOp;
       }
 
-      llvm::SmallVector<VariableOp, 3> inputVariables;
+      // All the variables, as also the default values of the non-input ones
+      // may depend on the other variables.
+      auto variables = llvm::to_vector<3>(functionOp.getVariables());
 
-      for (VariableOp variableOp : functionOp.getVariables()) {
-        if (variableOp.isInput()) {
-          inputVariables.push_back(variableOp);
-        }
-      }
-
-      DefaultValuesGraph defaultValuesGraph(defaultOps);
-      defaultValuesGraph.addVariables(inputVariables);
+      DefaultValuesDependencyGraph defaultValuesGraph(defaultOps);
+      defaultValuesGraph.addVariables(variables);
       defaultValuesGraph.discoverDependencies();
 
-      orderings.set(functionOp, defaultValuesGraph.reversePostOrder());
+      // The dependencies come first in the post-order visit.
+      orderings.set(functionOp, defaultValuesGraph.postOrder());
     }
   }
 
@@ -732,28 +449,6 @@ void PureFunctionInliningPass::inlineFunction(
     defaultOps[variableOp] = defaultOp;
   }
 
-  // Set the default values for variables.
-  for (VariableOp variableOp : orderings.get(callee)) {
-    auto defaultOpIt = defaultOps.find(variableOp);
-
-    if (defaultOpIt == defaultOps.end()) {
-      continue;
-    }
-
-    DefaultOp defaultOp = defaultOpIt->getSecond();
-
-    for (auto &nestedOp : defaultOp.getOps()) {
-      if (auto yieldOp = mlir::dyn_cast<YieldOp>(nestedOp)) {
-        assert(yieldOp.getValues().size() == 1);
-
-        varMapping[variableOp.getSymName()] =
-            mapping.lookup(yieldOp.getValues()[0]);
-      } else {
-        rewriter.clone(nestedOp, mapping);
-      }
-    }
-  }
-
   // Map the call arguments to the function input variables.
   llvm::SmallVector<VariableOp, 3> inputVariables;
 
@@ -768,6 +463,35 @@ void PureFunctionInliningPass::inlineFunction(
   for (const auto &callArg : llvm::enumerate(callOp.getArgs())) {
     VariableOp variableOp = inputVariables[callArg.index()];
     varMapping[variableOp.getSymName()] = callArg.value();
+  }
+
+  // Compute the default values, which may depend on the other variables.
+  auto applyDefault = [&](VariableOp variableOp) {
+    auto defaultOpIt = defaultOps.find(variableOp);
+
+    if (defaultOpIt == defaultOps.end()) {
+      return;
+    }
+
+    DefaultOp defaultOp = defaultOpIt->getSecond();
+
+    for (auto &nestedOp : defaultOp.getOps()) {
+      if (auto yieldOp = mlir::dyn_cast<YieldOp>(nestedOp)) {
+        assert(yieldOp.getValues().size() == 1);
+
+        varMapping[variableOp.getSymName()] =
+            mapping.lookup(yieldOp.getValues()[0]);
+      } else {
+        cloneBodyOp(rewriter, mapping, varMapping, &nestedOp);
+      }
+    }
+  };
+
+  // The variables without arguments, in the order of their dependencies.
+  for (VariableOp variableOp : orderings.get(callee)) {
+    if (!varMapping.contains(variableOp.getSymName())) {
+      applyDefault(variableOp);
+    }
   }
 
   // Check that all the input variables have a value.

@@ -4,6 +4,7 @@
 #include "marco/Modeling/Dependency.h"
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SetVector.h"
 
 namespace mlir::bmodelica {
 #define GEN_PASS_DEF_VARIABLESPROMOTIONPASS
@@ -543,6 +544,10 @@ mlir::LogicalResult VariablesPromotionPass::processModelOp(ModelOp modelOp) {
     return initialOp;
   };
 
+  // The equations of a cycle must remain in the same SCC once converted.
+  llvm::DenseMap<SCCOp, SCCOp> initialSCCs;
+  llvm::SetVector<SCCOp> modifiedSCCs;
+
   for (VariableOp variableOp : promotableVariables) {
     // Change the variable type.
     auto newVariableType = variableOp.getType().asParameter();
@@ -551,9 +556,11 @@ mlir::LogicalResult VariablesPromotionPass::processModelOp(ModelOp modelOp) {
     // Determine the indices of the variable that are currently handled only by
     // equations that are not initial equations.
     IndexSet variableIndices;
+    IndexSet mainWrittenIndices;
 
     // Initially, consider all the variable indices.
     if (auto writtenIndices = mainWritesMap.getWrittenIndices(variableOp)) {
+      mainWrittenIndices += *writtenIndices;
       variableIndices += *writtenIndices;
     }
 
@@ -564,9 +571,11 @@ mlir::LogicalResult VariablesPromotionPass::processModelOp(ModelOp modelOp) {
       variableIndices -= *writtenIndices;
     }
 
-    // Convert the writing non-initial equations into initial equations.
+    // Convert the writing non-initial equations into initial equations. All
+    // of them must be removed, as parameters can't be written, also if their
+    // indices are already handled by initial equations.
     auto writingEquations =
-        mainWritesMap.getWrites(variableOp, variableIndices);
+        mainWritesMap.getWrites(variableOp, mainWrittenIndices);
 
     for (const auto &entry : writingEquations) {
       EquationInstanceOp equationOp = entry.writingEntity;
@@ -627,6 +636,18 @@ mlir::LogicalResult VariablesPromotionPass::processModelOp(ModelOp modelOp) {
 
         rewriter.setInsertionPointToEnd(getOrCreateInitialOp().getBody());
 
+        // Once the SCCs have been detected, only their equations are solved.
+        if (auto sccOp = mlir::dyn_cast<SCCOp>(equationOp->getParentOp())) {
+          SCCOp &initialSCC = initialSCCs[sccOp];
+
+          if (!initialSCC) {
+            initialSCC = rewriter.create<SCCOp>(sccOp.getLoc());
+            rewriter.createBlock(&initialSCC.getBodyRegion());
+          }
+
+          rewriter.setInsertionPointToEnd(initialSCC.getBody());
+        }
+
         auto clonedEquationOp = mlir::cast<EquationInstanceOp>(
             rewriter.clone(*equationOp.getOperation()));
 
@@ -636,12 +657,22 @@ mlir::LogicalResult VariablesPromotionPass::processModelOp(ModelOp modelOp) {
         }
       }
 
+      if (auto sccOp = mlir::dyn_cast<SCCOp>(equationOp->getParentOp())) {
+        modifiedSCCs.insert(sccOp);
+      }
+
       EquationTemplateOp templateOp = equationOp.getTemplate();
       rewriter.eraseOp(equationOp);
 
       if (templateOp.use_empty()) {
         rewriter.eraseOp(templateOp);
       }
+    }
+  }
+
+  for (SCCOp sccOp : modifiedSCCs) {
+    if (sccOp.getOps<EquationInstanceOp>().empty()) {
+      rewriter.eraseOp(sccOp);
     }
   }
 

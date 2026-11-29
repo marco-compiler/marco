@@ -51,6 +51,7 @@ add_mlir_dialect_library(MLIRBaseModelicaTransforms
     RangeBoundariesInference.cpp
     ReadOnlyVariablesPropagation.cpp
     RecordInlining.cpp
+    ReductionOpInterfaceImpl.cpp
     RungeKutta.cpp
     RuntimeVerifiableOpInterfaceImpl.cpp
     ScalarRangesEquationSplit.cpp

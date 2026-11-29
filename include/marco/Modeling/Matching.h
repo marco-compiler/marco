@@ -606,12 +606,8 @@ public:
         IndexSet accessedIndices =
             originalAccess.getAccessFunction().map(equationIndices);
 
-        // If an equation accesses to a scalarized variable, then either the
-        // access is constant (e.g., x[0]), or the equation had to be scalarized
-        // too. In both cases, the accessed variable indices consist of only one
-        // point by construction.
-        assert(accessedIndices.size() == 1);
-
+        // The access is linked to each accessed point. More than one point
+        // is accessed by accesses to multiple elements, as in 'sum(x)'.
         for (Point point : accessedIndices) {
           const auto &pointsMap = scalarVariablesIt->second;
           auto pointVariableIt = pointsMap.find(point);

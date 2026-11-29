@@ -15,6 +15,18 @@ public:
 
 protected:
   using Lowerer::lower;
+
+private:
+  /// Lower the loops of the iterators starting from the given one, each nested
+  /// within the previous one. The innermost loop contains the statements.
+  [[nodiscard]] bool lowerLoop(const ast::bmodelica::ForStatement &statement,
+                               size_t position,
+                               llvm::ArrayRef<mlir::Value> inductionVars);
+
+  /// Lower a bound or the step of a range, which must be an Integer, as an
+  /// index.
+  std::optional<mlir::Value>
+  lowerRangeValue(const ast::bmodelica::Expression &expression);
 };
 } // namespace marco::codegen::lowering::bmodelica
 

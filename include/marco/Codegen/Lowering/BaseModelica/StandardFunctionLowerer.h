@@ -29,6 +29,12 @@ private:
 
   bool isRecordConstructor(const ast::bmodelica::StandardFunction &function);
 
+  /// Check the annotations of a function, whose accessors require them to be
+  /// well formed. The names are the ones of the inputs and outputs.
+  [[nodiscard]] bool
+  validateAnnotation(const ast::bmodelica::Annotation &annotation,
+                     const llvm::StringSet<> &names);
+
   [[nodiscard]] bool lowerExternalFunctionCall(
       llvm::StringRef language,
       const ast::bmodelica::ExternalFunctionCall &externalFunctionCall,

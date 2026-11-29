@@ -44,6 +44,9 @@ public:
 
   mlir::Value get(mlir::Location loc) const;
 
+  /// Get whether a value can be assigned through the reference.
+  bool isAssignable() const;
+
   void set(mlir::Location loc, mlir::ValueRange indices, mlir::Value value);
 
 private:

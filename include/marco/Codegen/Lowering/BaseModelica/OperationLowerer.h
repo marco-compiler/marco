@@ -49,6 +49,11 @@ private:
   std::optional<Results> range(const ast::bmodelica::Operation &operation);
 
 private:
+  /// Lower an operation on two or more operands, associating to the left.
+  template <typename OpTy>
+  std::optional<Results> foldLeft(const ast::bmodelica::Operation &operation,
+                                  llvm::StringRef name);
+
   std::optional<mlir::Value>
   lowerArg(const ast::bmodelica::Expression &expression);
 

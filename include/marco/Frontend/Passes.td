@@ -9,10 +9,14 @@ def AggressiveLICMPass : Pass<"aggressive-licm">
 
     let description = [{
         Perform LICM in a more aggressive way if compared to the upstream pass.
-        In particular, it allows hoisting operations that may have side-effects
-        (e.g., memory writes) as long as it can prove that such side-effects do
-        not go beyond the scope of the module (i.e., there are not write
-        effects on MLIR's DefaultResource resource).
+        In addition to the operations without effects, it hoists:
+
+        - Reads of memory that is not written or freed within the loop.
+        - Allocations that are not freed within the loop and don't outlive
+          their iteration, so that all the iterations share the same buffer.
+
+        Operations that are not speculatable are hoisted only out of loops
+        known to run at least once, except for allocations of static size.
     }];
 
     let constructor = "marco::frontend::createAggressiveLICMPass()";
