@@ -60,3 +60,22 @@ TEST(FloatLexerTest, smallPositiveNumber) {
   lex.addLower(8);
   EXPECT_NEAR(lex.get(), 0.000571428557, 0.000000001);
 }
+
+TEST(FloatLexerTest, moreDigitsThanAnInteger) {
+  FloatLexer<10> lex;
+
+  for (char c : std::string("99999999999999999999999")) {
+    lex.addUpper(c - '0');
+  }
+
+  EXPECT_DOUBLE_EQ(lex.get(), 99999999999999999999999.0);
+
+  lex.reset();
+  lex.addUpper(1);
+
+  for (char c : std::string("234567890123456789012345")) {
+    lex.addLower(c - '0');
+  }
+
+  EXPECT_DOUBLE_EQ(lex.get(), 1.234567890123456789012345);
+}

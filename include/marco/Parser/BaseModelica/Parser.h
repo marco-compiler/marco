@@ -93,13 +93,6 @@ public:
   ParseResult<std::unique_ptr<ast::ASTNode>>
   parseElementModification(bool each, bool final);
 
-  /// Parse the 'element-redeclaration' symbol.
-  ParseResult<std::unique_ptr<ast::ASTNode>> parseElementRedeclaration();
-
-  /// Parse the 'element-replaceable' symbol.
-  ParseResult<std::unique_ptr<ast::ASTNode>>
-  parseElementReplaceable(bool each, bool final);
-
   /// Parse the 'algorithm-section' symbol.
   ParseResult<std::unique_ptr<ast::ASTNode>> parseAlgorithmSection();
 
@@ -280,6 +273,10 @@ private:
   clang::SourceLocation convertLocation(const SourceRange &location) const;
 
   void emitUnexpectedTokenError(const Token &found, TokenKind expected);
+
+  void emitExpectedExpressionError(const Token &found);
+
+  void emitLexerError(const Token &found);
 
   void emitUnexpectedIdentifierError(const SourceRange &location,
                                      llvm::StringRef found,

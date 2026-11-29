@@ -11,6 +11,19 @@
 using namespace ::marco;
 using namespace ::marco::ast::bmodelica;
 
+namespace {
+/// Get the value of a Boolean literal, which can also be given as an Integer.
+std::optional<bool> getBooleanLiteral(const Expression *expression) {
+  const auto *constant = expression->dyn_cast<Constant>();
+
+  if (!constant || (!constant->holds<bool>() && !constant->holds<int64_t>())) {
+    return std::nullopt;
+  }
+
+  return constant->as<bool>();
+}
+} // namespace
+
 namespace marco::ast::bmodelica {
 Modification::Modification(SourceRange location)
     : ASTNode(ASTNodeKind::Modification, std::move(location)) {}
@@ -243,8 +256,8 @@ ClassModification::isArrayUniformConstBool(const ArrayConstant *array) {
       }
 
       value = tmp.value();
-    } else if (exp->isa<Constant>()) {
-      value = exp->cast<Constant>()->as<bool>();
+    } else if (auto literal = getBooleanLiteral(exp)) {
+      value = *literal;
     } else {
       return std::nullopt;
     }
@@ -269,36 +282,38 @@ std::optional<bool> ClassModification::getFixedProperty() const {
       continue;
     }
 
-    assert(elementModification->hasModification());
+    if (!elementModification->hasModification()) {
+      return std::nullopt;
+    }
+
     const auto *modification = elementModification->getModification();
-    assert(modification->hasExpression());
+
+    if (!modification->hasExpression()) {
+      return std::nullopt;
+    }
+
     const auto *modificationExpression = modification->getExpression();
 
     if (modificationExpression->isa<Constant>()) {
-      return modificationExpression->cast<Constant>()->as<bool>();
+      return getBooleanLiteral(modificationExpression);
     }
 
     if (modificationExpression->isa<ArrayConstant>()) {
       // FIXME: Handle this case without special casing
       // fixed = {{{{true, true}, {true, true}}, {{true, true}, {true, ...
       const auto *array = modificationExpression->cast<ArrayConstant>();
-      auto val = isArrayUniformConstBool(array);
-      assert(val);
-      return val;
+      return isArrayUniformConstBool(array);
     }
 
     if (const auto *call = modificationExpression->dyn_cast<Call>()) {
       // FIXME: Handle this case without special casing
       if (const auto *callee =
               call->getCallee()->dyn_cast<ComponentReference>()) {
-        if (callee->getName() == "fill") {
+        if (callee->getName() == "fill" && call->getNumOfArguments() != 0) {
           if (const auto *expressionArg =
                   call->getArgument(0)
                       ->dyn_cast<ExpressionFunctionArgument>()) {
-            if (const auto *constantArg =
-                    expressionArg->getExpression()->dyn_cast<Constant>()) {
-              return constantArg->as<bool>();
-            }
+            return getBooleanLiteral(expressionArg->getExpression());
           }
         }
       }
@@ -386,42 +401,5 @@ void ElementModification::setModification(std::unique_ptr<ASTNode> node) {
   assert(node->isa<Modification>());
   modification = std::move(node);
   modification->setParent(this);
-}
-
-ElementReplaceable::ElementReplaceable(SourceRange location)
-    : Argument(ASTNodeKind::Argument_ElementReplaceable, std::move(location)) {}
-
-ElementReplaceable::ElementReplaceable(const ElementReplaceable &other) =
-    default;
-
-ElementReplaceable::~ElementReplaceable() = default;
-
-std::unique_ptr<ASTNode> ElementReplaceable::clone() const {
-  return std::make_unique<ElementReplaceable>(*this);
-}
-
-llvm::json::Value ElementReplaceable::toJSON() const {
-  llvm::json::Object result;
-  addNodeKindToJSON(*this, result);
-  return result;
-}
-
-ElementRedeclaration::ElementRedeclaration(SourceRange location)
-    : Argument(ASTNodeKind::Argument_ElementRedeclaration,
-               std::move(location)) {}
-
-ElementRedeclaration::ElementRedeclaration(const ElementRedeclaration &other) =
-    default;
-
-ElementRedeclaration::~ElementRedeclaration() = default;
-
-std::unique_ptr<ASTNode> ElementRedeclaration::clone() const {
-  return std::make_unique<ElementRedeclaration>(*this);
-}
-
-llvm::json::Value ElementRedeclaration::toJSON() const {
-  llvm::json::Object result;
-  addNodeKindToJSON(*this, result);
-  return result;
 }
 } // namespace marco::ast::bmodelica

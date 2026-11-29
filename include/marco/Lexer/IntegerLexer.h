@@ -2,6 +2,7 @@
 #define MARCO_LEXER_INTEGERLEXER_H
 
 #include <cstdint>
+#include <limits>
 
 namespace marco::lexer {
 /// An integer lexer is a object that can be feed with
@@ -17,18 +18,32 @@ public:
 
   /// Adds the next element to the integer.
   IntegerLexer operator+=(int i) {
-    value = value * Base;
-    value = value + i;
+    constexpr int64_t max = std::numeric_limits<int64_t>::max();
+
+    if (overflowed || value > (max - i) / static_cast<int64_t>(Base)) {
+      overflowed = true;
+      value = max;
+    } else {
+      value = value * Base + i;
+    }
+
     return *this;
   }
 
-  /// Returns the currently built value.
+  /// Returns the currently built value, which is saturated in case of overflow.
   int64_t get() const { return value; }
 
-  void reset() { value = 0; }
+  /// Returns whether the integer is too large to be represented.
+  bool hasOverflowed() const { return overflowed; }
+
+  void reset() {
+    value = 0;
+    overflowed = false;
+  }
 
 private:
   int64_t value;
+  bool overflowed = false;
 };
 } // namespace marco::lexer
 
