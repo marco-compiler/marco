@@ -34,3 +34,31 @@ bmodelica.function @if {
         }
     }
 }
+
+// -----
+
+// The operations of the "then" branch are converted also if there is an "else"
+// one.
+
+// CHECK-LABEL: @loopInThenBranch
+// CHECK-NOT:   bmodelica.while
+// CHECK-NOT:   bmodelica.condition
+// CHECK:       bmodelica.raw_return
+
+bmodelica.function @loopInThenBranch {
+    bmodelica.variable @x : !bmodelica.variable<i1, input>
+
+    bmodelica.algorithm {
+        %0 = bmodelica.variable.get @x : i1
+
+        bmodelica.if (%0 : i1) {
+            bmodelica.while {
+                bmodelica.condition (%0 : i1)
+            } do {
+                bmodelica.print %0 : i1
+            }
+        } else {
+            bmodelica.print %0 : i1
+        }
+    }
+}
