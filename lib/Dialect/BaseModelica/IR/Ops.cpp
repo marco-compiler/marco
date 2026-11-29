@@ -1,6 +1,6 @@
 #include "marco/Dialect/BaseModelica/IR/Ops.h"
-#include "marco/Dialect/BaseModelica/IR/Dialect.h"
 #include "marco/Dialect/BaseModelica/IR/DefaultValuesDependencyGraph.h"
+#include "marco/Dialect/BaseModelica/IR/Dialect.h"
 #include "mlir/IR/Builders.h"
 #include "mlir/IR/BuiltinOps.h"
 #include "mlir/IR/OpImplementation.h"

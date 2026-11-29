@@ -19,7 +19,7 @@ class ReadOnlyVariablesPropagationPass
     : public mlir::bmodelica::impl::ReadOnlyVariablesPropagationPassBase<
           ReadOnlyVariablesPropagationPass> {
 public:
-  using ReadOnlyVariablesPropagationPassBase ::
+  using ReadOnlyVariablesPropagationPassBase::
       ReadOnlyVariablesPropagationPassBase;
 
   void runOnOperation() override {
