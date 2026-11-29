@@ -397,6 +397,28 @@ int64_t getIntegerFromAttribute(mlir::Attribute attribute) {
   return 0;
 }
 
+IndexSet getRangeIndices(IntegerRangeAttr range) {
+  auto first = static_cast<Range::data_type>(range.getLowerBound());
+  auto last = static_cast<Range::data_type>(range.getUpperBound());
+  auto step = static_cast<Range::data_type>(range.getStep());
+
+  if (step == 0 || (step > 0 ? last < first : last > first)) {
+    return {};
+  }
+
+  if (step == 1) {
+    return IndexSet(MultidimensionalRange(Range(first, last + 1)));
+  }
+
+  IndexSet result;
+
+  for (auto i = first; step > 0 ? i <= last : i >= last; i += step) {
+    result += Point(i);
+  }
+
+  return result;
+}
+
 std::unique_ptr<DimensionAccess>
 getDimensionAccess(const llvm::DenseMap<mlir::Value, unsigned int>
                        &explicitInductionsPositionMap,
@@ -407,16 +429,21 @@ getDimensionAccess(const llvm::DenseMap<mlir::Value, unsigned int>
       auto attr = mlir::cast<mlir::Attribute>(op.getValue());
 
       if (auto rangeAttr = mlir::dyn_cast<IntegerRangeAttr>(attr)) {
-        assert(rangeAttr.getStep() == 1);
+        IndexSet indices = getRangeIndices(rangeAttr);
 
-        auto lowerBound =
-            static_cast<Range::data_type>(rangeAttr.getLowerBound());
+        if (indices.empty()) {
+          return nullptr;
+        }
 
-        auto upperBound =
-            static_cast<Range::data_type>(rangeAttr.getUpperBound());
+        if (rangeAttr.getStep() == 1) {
+          return std::make_unique<DimensionAccessRange>(
+              value.getContext(), (*indices.rangesBegin())[0]);
+        }
 
-        return std::make_unique<DimensionAccessRange>(
-            value.getContext(), Range(lowerBound, upperBound));
+        // The elements of a range with a step are not contiguous.
+        return std::make_unique<DimensionAccessIndices>(
+            value.getContext(), std::make_shared<IndexSet>(std::move(indices)),
+            0, llvm::SetVector<uint64_t>());
       }
 
       if (auto rangeAttr = mlir::dyn_cast<RealRangeAttr>(attr)) {
@@ -429,7 +456,7 @@ getDimensionAccess(const llvm::DenseMap<mlir::Value, unsigned int>
             rangeAttr.getUpperBound().convertToDouble());
 
         return std::make_unique<DimensionAccessRange>(
-            value.getContext(), Range(lowerBound, upperBound));
+            value.getContext(), Range(lowerBound, upperBound + 1));
       }
 
       return std::make_unique<DimensionAccessConstant>(
@@ -504,6 +531,20 @@ getDimensionAccess(const llvm::DenseMap<mlir::Value, unsigned int>
       }
 
       return *lhs / *rhs;
+    }
+
+    if (auto op = mlir::dyn_cast<CastOp>(definingOp)) {
+      // Only the casts among integer types preserve the value.
+      auto isInteger = [](mlir::Type type) {
+        return mlir::isa<IntegerType, mlir::IndexType>(type) ||
+               (type.isSignlessInteger() && !type.isInteger(1));
+      };
+
+      if (isInteger(op.getValue().getType()) &&
+          isInteger(op.getResult().getType())) {
+        return getDimensionAccess(explicitInductionsPositionMap,
+                                  additionalInductions, op.getValue());
+      }
     }
   }
 

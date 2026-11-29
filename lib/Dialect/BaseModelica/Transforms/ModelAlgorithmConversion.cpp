@@ -13,10 +13,10 @@ namespace {
 class AlgorithmOpPattern : public mlir::OpRewritePattern<AlgorithmOp> {
 public:
   AlgorithmOpPattern(mlir::MLIRContext *context,
-                     mlir::SymbolTableCollection &symbolTable,
+                     mlir::SymbolTableCollection &symbolTables,
                      size_t &algorithmsCounter)
-      : mlir::OpRewritePattern<AlgorithmOp>(context), symbolTable(&symbolTable),
-        algorithmsCounter(&algorithmsCounter) {}
+      : mlir::OpRewritePattern<AlgorithmOp>(context),
+        symbolTables(&symbolTables), algorithmsCounter(&algorithmsCounter) {}
 
   mlir::LogicalResult
   matchAndRewrite(AlgorithmOp op,
@@ -29,18 +29,23 @@ public:
     llvm::DenseSet<VariableOp> writtenVariables;
 
     op.walk([&](VariableGetOp getOp) {
-      auto variableOp = symbolTable->lookupSymbolIn<VariableOp>(
+      auto variableOp = symbolTables->lookupSymbolIn<VariableOp>(
           modelOp, getOp.getVariableAttr());
 
       readVariables.insert(variableOp);
     });
 
     op.walk([&](VariableSetOp setOp) {
-      auto variableOp = symbolTable->lookupSymbolIn<VariableOp>(
+      auto variableOp = symbolTables->lookupSymbolIn<VariableOp>(
           modelOp, setOp.getVariableAttr());
 
       writtenVariables.insert(variableOp);
     });
+
+    // The time is an argument of the function, or the equations calling it
+    // would seem not to depend on it.
+    llvm::SmallVector<TimeOp> timeOps;
+    op.walk([&](TimeOp timeOp) { timeOps.push_back(timeOp); });
 
     // Determine the input and output variables of the function.
     // If a variable is read, but not written, then it will be an argument
@@ -93,6 +98,24 @@ public:
                             VariabilityProperty::none, IOProperty::output));
     }
 
+    // The variables of the function have the names of the ones of the model,
+    // so the symbol table renames the time if one of them is named the same.
+    VariableOp timeVariableOp = nullptr;
+
+    if (!timeOps.empty()) {
+      // The table must be built before the time variable exists.
+      mlir::SymbolTable &functionSymbolTable =
+          symbolTables->getSymbolTable(functionOp);
+
+      timeVariableOp = rewriter.create<VariableOp>(
+          loc, "time",
+          VariableType::get({}, RealType::get(getContext()),
+                            VariabilityProperty::none, IOProperty::input));
+
+      rewriter.modifyOpInPlace(
+          timeVariableOp, [&] { functionSymbolTable.insert(timeVariableOp); });
+    }
+
     // Set the default value of the output variables.
     for (VariableOp variableOp : outputVariables) {
       StartOp startOp = getStartOp(modelOp, variableOp.getSymName());
@@ -129,6 +152,11 @@ public:
     rewriter.inlineRegionBefore(op.getBodyRegion(), algorithmOp.getBodyRegion(),
                                 algorithmOp.getBodyRegion().end());
 
+    for (TimeOp timeOp : timeOps) {
+      rewriter.setInsertionPoint(timeOp);
+      rewriter.replaceOpWithNewOp<VariableGetOp>(timeOp, timeVariableOp);
+    }
+
     // Create the equation templates.
     llvm::SmallVector<EquationTemplateOp> templateOps;
 
@@ -155,6 +183,10 @@ public:
       for (VariableOp variable : inputVariables) {
         inputVariableGetOps.push_back(
             rewriter.create<VariableGetOp>(loc, variable));
+      }
+
+      if (timeVariableOp) {
+        inputVariableGetOps.push_back(rewriter.create<TimeOp>(loc));
       }
 
       auto callOp =
@@ -188,7 +220,7 @@ public:
           rewriter.create<EquationInstanceOp>(templateOp.getLoc(), templateOp);
 
       if (mlir::failed(instanceOp.setIndices(outputVariables[i].getIndices(),
-                                             *symbolTable))) {
+                                             *symbolTables))) {
         return mlir::failure();
       }
     }
@@ -219,7 +251,7 @@ private:
   }
 
 private:
-  mlir::SymbolTableCollection *symbolTable;
+  mlir::SymbolTableCollection *symbolTables;
   size_t *algorithmsCounter;
 };
 } // namespace

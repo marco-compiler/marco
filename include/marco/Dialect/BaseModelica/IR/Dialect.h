@@ -68,6 +68,9 @@ double getScalarFloatLikeValue(mlir::Attribute attribute);
 
 int64_t getIntegerFromAttribute(mlir::Attribute attribute);
 
+/// Get the values of a range, whose bounds are both included.
+IndexSet getRangeIndices(IntegerRangeAttr range);
+
 std::unique_ptr<DimensionAccess>
 getDimensionAccess(const llvm::DenseMap<mlir::Value, unsigned int>
                        &explicitInductionsPositionMap,

@@ -88,3 +88,49 @@ bmodelica.model @unusedDefaultValue {
         }
     }
 }
+
+// -----
+
+// COM: Default value depending on another input.
+
+bmodelica.function @Foo attributes {inline = true} {
+    bmodelica.variable @x : !bmodelica.variable<!bmodelica.real, input>
+    bmodelica.variable @y : !bmodelica.variable<!bmodelica.real, input>
+    bmodelica.variable @z : !bmodelica.variable<!bmodelica.real, output>
+
+    bmodelica.default @y {
+        %0 = bmodelica.variable.get @x : !bmodelica.real
+        %1 = bmodelica.constant #bmodelica<real 2.0>
+        %2 = bmodelica.mul %0, %1 : !bmodelica.real, !bmodelica.real -> !bmodelica.real
+        bmodelica.yield %2 : !bmodelica.real
+    }
+
+    bmodelica.algorithm {
+        %0 = bmodelica.variable.get @y : !bmodelica.real
+        bmodelica.variable.set @z, %0 : !bmodelica.real
+    }
+}
+
+// CHECK-LABEL: @dependentDefaultValue
+
+bmodelica.model @dependentDefaultValue {
+    bmodelica.variable @a : !bmodelica.variable<!bmodelica.real>
+    bmodelica.variable @b : !bmodelica.variable<!bmodelica.real>
+
+    bmodelica.dynamic {
+        bmodelica.equation {
+            %0 = bmodelica.variable.get @a : !bmodelica.real
+            %1 = bmodelica.call @Foo(%0) : (!bmodelica.real) -> !bmodelica.real
+            %2 = bmodelica.variable.get @b : !bmodelica.real
+            %3 = bmodelica.equation_side %1 : tuple<!bmodelica.real>
+            %4 = bmodelica.equation_side %2 : tuple<!bmodelica.real>
+            bmodelica.equation_sides %3, %4 : tuple<!bmodelica.real>, tuple<!bmodelica.real>
+
+            // CHECK-DAG:   %[[a:.*]] = bmodelica.variable.get @a
+            // CHECK-DAG:   %[[two:.*]] = bmodelica.constant #bmodelica<real 2.000000e+00>
+            // CHECK-DAG:   %[[y:.*]] = bmodelica.mul %[[a]], %[[two]]
+            // CHECK-DAG:   %[[lhs:.*]] = bmodelica.equation_side %[[y]]
+            // CHECK:       bmodelica.equation_sides %[[lhs]]
+        }
+    }
+}

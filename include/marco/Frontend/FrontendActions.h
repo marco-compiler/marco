@@ -171,8 +171,6 @@ protected:
   std::unique_ptr<mlir::Pass> createMLIRMatchingPass();
 
   std::unique_ptr<mlir::Pass> createMLIRFunctionScalarizationPass();
-  std::unique_ptr<mlir::Pass> createMLIRReadOnlyVariablesPropagationPass();
-
   std::unique_ptr<mlir::Pass> createMLIRRungeKuttaPass(llvm::StringRef variant);
   std::unique_ptr<mlir::Pass> createMLIREulerForwardPass();
   std::unique_ptr<mlir::Pass> createMLIRIDAPass();
