@@ -23,7 +23,7 @@ build(mlir::MLIRContext *context, unsigned int numOfDimensions,
         context, numOfDimensions, results);
   }
 
-  if (AccessFunctionConstant::canBeBuilt(results)) {
+  if (AccessFunctionConstant::canBeBuilt(numOfDimensions, results)) {
     return std::make_unique<AccessFunctionConstant>(context, numOfDimensions,
                                                     results);
   }

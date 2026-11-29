@@ -1,4 +1,7 @@
 #include "marco/Modeling/AccessFunctionGeneric.h"
+#include "marco/Modeling/DimensionAccessAdd.h"
+#include "marco/Modeling/DimensionAccessConstant.h"
+#include "marco/Modeling/DimensionAccessIndices.h"
 #include "mlir/IR/MLIRContext.h"
 #include "gtest/gtest.h"
 
@@ -128,4 +131,23 @@ TEST(AccessFunction, combine) {
   Point p({5, 9});
   IndexSet mapped = combinedAccessFunction->map(p);
   EXPECT_EQ(mapped, IndexSet(Point({6, 12})));
+}
+
+TEST(AccessFunction, mapIndices_constantExpressionWithoutInductions) {
+  mlir::MLIRContext ctx;
+
+  auto space = std::make_shared<IndexSet>(MultidimensionalRange(Range(1, 4)));
+
+  llvm::SmallVector<std::unique_ptr<DimensionAccess>> results;
+
+  results.push_back(std::make_unique<DimensionAccessAdd>(
+      &ctx,
+      std::make_unique<DimensionAccessIndices>(&ctx, space, 0,
+                                               llvm::SetVector<uint64_t>()),
+      std::make_unique<DimensionAccessConstant>(&ctx, -1)));
+
+  auto accessFunction = AccessFunction::build(&ctx, 0, results);
+
+  EXPECT_EQ(accessFunction->map(IndexSet()),
+            IndexSet(MultidimensionalRange(Range(0, 3))));
 }
