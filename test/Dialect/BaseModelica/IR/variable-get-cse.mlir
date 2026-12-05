@@ -1,6 +1,6 @@
 // RUN: marco-opt %s --split-input-file --cse | FileCheck %s
 
-// Reads can't be merged across assignments.
+// COM: Reads can't be merged across assignments.
 
 // CHECK-LABEL: @Assigned
 // CHECK:       bmodelica.variable.get @y

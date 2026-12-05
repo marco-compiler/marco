@@ -1,0 +1,20 @@
+// RUN: split-file %s %t
+// RUN: not marco -mc1 -emit-mlir-bmodelica -o - %t/zero.bmo 2>&1 | FileCheck %s --check-prefix=ZERO
+// RUN: not marco -mc1 -emit-mlir-bmodelica -o - %t/real.bmo 2>&1 | FileCheck %s --check-prefix=REAL
+
+// ZERO: error: the step of a range can't be zero
+// REAL: error: for-statements are supported only on Integer ranges
+
+//--- zero.bmo
+model M
+    Real x;
+algorithm
+    for i in 1:0:3 loop x := i; end for;
+end M;
+
+//--- real.bmo
+model M
+    Real x;
+algorithm
+    for i in 1.0:0.5:2.0 loop x := i; end for;
+end M;

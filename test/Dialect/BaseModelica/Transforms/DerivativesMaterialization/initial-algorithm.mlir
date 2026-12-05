@@ -25,8 +25,9 @@ bmodelica.model @arrayVariable {
 
 // -----
 
-// COM: Array variable with not all indices being derived.
-// COM: The remaining indices are intentionally considered as being derived, as per Modelica specification.
+// COM: Array variable with not all indices being derived. The remaining indices
+// COM: are intentionally considered as being derived, as per Modelica
+// COM: specification.
 
 // CHECK-LABEL: @partialArrayVariable
 

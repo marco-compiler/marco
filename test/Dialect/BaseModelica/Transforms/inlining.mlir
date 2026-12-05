@@ -1,6 +1,6 @@
 // RUN: marco-opt %s --split-input-file --inline | FileCheck %s
 
-// Inline attribute set to 'true'
+// COM: Inline attribute set to 'true'
 
 bmodelica.raw_function @foo(%arg0: !bmodelica.int, %arg1: !bmodelica.int) -> !bmodelica.int attributes {inline = true} {
     %0 = bmodelica.add %arg0, %arg1 : !bmodelica.int, !bmodelica.int -> !bmodelica.int
@@ -19,7 +19,7 @@ func.func @test(%arg0: !bmodelica.int, %arg1: !bmodelica.int) -> !bmodelica.int 
 
 // -----
 
-// Inline attribute set to 'false'
+// COM: Inline attribute set to 'false'
 
 bmodelica.raw_function @foo(%arg0: !bmodelica.int, %arg1: !bmodelica.int) -> !bmodelica.int attributes {inline = false} {
     %0 = bmodelica.add %arg0, %arg1 : !bmodelica.int, !bmodelica.int -> !bmodelica.int
@@ -38,7 +38,7 @@ func.func @test(%arg0: !bmodelica.int, %arg1: !bmodelica.int) -> !bmodelica.int 
 
 // -----
 
-// Missing inline attribute
+// COM: Missing inline attribute
 
 bmodelica.raw_function @foo(%arg0: !bmodelica.int, %arg1: !bmodelica.int) -> !bmodelica.int {
     %0 = bmodelica.add %arg0, %arg1 : !bmodelica.int, !bmodelica.int -> !bmodelica.int

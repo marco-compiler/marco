@@ -1,6 +1,6 @@
 // RUN: marco-opt %s --split-input-file --test-access-replacement --canonicalize | FileCheck %s
 
-// 1-d access.
+// COM: 1-d access.
 
 bmodelica.model @Test {
     bmodelica.variable @x : !bmodelica.variable<3x!bmodelica.real>
@@ -15,7 +15,7 @@ bmodelica.model @Test {
     // CHECK:           bmodelica.equation_sides %[[lhs]], %[[rhs]]
     // CHECK-NEXT:  }
 
-    // x[i] = y[i]
+    // COM: x[i] = y[i]
     %t0 = bmodelica.equation_template inductions = [%i0] attributes {id = "t0"} {
         %0 = bmodelica.variable.get @x : tensor<3x!bmodelica.real>
         %1 = bmodelica.variable.get @y : tensor<3x!bmodelica.real>
@@ -26,7 +26,7 @@ bmodelica.model @Test {
         bmodelica.equation_sides %4, %5 : tuple<!bmodelica.real>, tuple<!bmodelica.real>
     }
 
-    // y[i] = 0
+    // COM: y[i] = 0
     %t1 = bmodelica.equation_template inductions = [%i0] attributes {id = "t1"} {
         %0 = bmodelica.variable.get @y : tensor<3x!bmodelica.real>
         %1 = bmodelica.tensor.extract %0[%i0] : tensor<3x!bmodelica.real>
@@ -46,7 +46,7 @@ bmodelica.model @Test {
 
 // -----
 
-// 2-d access.
+// COM: 2-d access.
 
 bmodelica.model @Test {
     bmodelica.variable @x : !bmodelica.variable<3x4x!bmodelica.real>
@@ -61,7 +61,7 @@ bmodelica.model @Test {
     // CHECK:           bmodelica.equation_sides %[[lhs]], %[[rhs]]
     // CHECK-NEXT:  }
 
-    // x[i, j] = y[i, j]
+    // COM: x[i, j] = y[i, j]
     %t0 = bmodelica.equation_template inductions = [%i0, %i1] attributes {id = "t0"} {
         %0 = bmodelica.variable.get @x : tensor<3x4x!bmodelica.real>
         %1 = bmodelica.variable.get @y : tensor<3x4x!bmodelica.real>
@@ -72,7 +72,7 @@ bmodelica.model @Test {
         bmodelica.equation_sides %4, %5 : tuple<!bmodelica.real>, tuple<!bmodelica.real>
     }
 
-    // y[i, j] = 0
+    // COM: y[i, j] = 0
     %t1 = bmodelica.equation_template inductions = [%i0, %i1] attributes {id = "t1"} {
         %0 = bmodelica.variable.get @y : tensor<3x4x!bmodelica.real>
         %1 = bmodelica.tensor.extract %0[%i0, %i1] : tensor<3x4x!bmodelica.real>

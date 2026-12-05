@@ -20,7 +20,7 @@ bmodelica.model @Test {
     bmodelica.variable @x3 : !bmodelica.variable<!bmodelica.int>
     bmodelica.variable @x4 : !bmodelica.variable<!bmodelica.int>
 
-    // x1 = x2
+    // COM: x1 = x2
     %t0 = bmodelica.equation_template inductions = [] attributes {id = "t0"} {
         %0 = bmodelica.variable.get @x1 : !bmodelica.int
         %1 = bmodelica.variable.get @x2 : !bmodelica.int
@@ -29,7 +29,7 @@ bmodelica.model @Test {
         bmodelica.equation_sides %2, %3 : tuple<!bmodelica.int>, tuple<!bmodelica.int>
     }
 
-    // x2 = x3
+    // COM: x2 = x3
     %t1 = bmodelica.equation_template inductions = [] attributes {id = "t1"} {
         %0 = bmodelica.variable.get @x2 : !bmodelica.int
         %1 = bmodelica.variable.get @x3 : !bmodelica.int
@@ -38,7 +38,7 @@ bmodelica.model @Test {
         bmodelica.equation_sides %2, %3 : tuple<!bmodelica.int>, tuple<!bmodelica.int>
     }
 
-    // x3 = x4
+    // COM: x3 = x4
     %t2 = bmodelica.equation_template inductions = [] attributes {id = "t2"} {
         %0 = bmodelica.variable.get @x3 : !bmodelica.int
         %1 = bmodelica.variable.get @x4 : !bmodelica.int
@@ -47,7 +47,7 @@ bmodelica.model @Test {
         bmodelica.equation_sides %2, %3 : tuple<!bmodelica.int>, tuple<!bmodelica.int>
     }
 
-    // x4 = 1 - x1
+    // COM: x4 = 1 - x1
     %t3 = bmodelica.equation_template inductions = [] attributes {id = "t3"} {
         %0 = bmodelica.variable.get @x4 : !bmodelica.int
         %1 = bmodelica.variable.get @x1 : !bmodelica.int

@@ -3212,9 +3212,29 @@ struct CallOpInterface
       return mlir::failure();
     }
 
-    // Derive the function.
-    auto derivedFunctionOp = createFunctionPartialDerivative(
-        builder, symbolTableCollection, state, functionOp);
+    // The derivative provided by the user, whose inputs are the ones of the
+    // function followed by their derivatives, is used if available.
+    std::optional<FunctionOp> derivedFunctionOp;
+
+    if (auto derivativeAttr = functionOp.getDerivativeAttr();
+        derivativeAttr && derivativeAttr.getOrder() == 1) {
+      auto userDerivativeOp = resolveSymbol<FunctionOp>(
+          moduleOp, symbolTableCollection,
+          mlir::FlatSymbolRefAttr::get(op->getContext(),
+                                       derivativeAttr.getName()));
+
+      if (userDerivativeOp &&
+          userDerivativeOp.getFunctionType().getNumInputs() ==
+              2 * functionOp.getFunctionType().getNumInputs()) {
+        derivedFunctionOp = userDerivativeOp;
+      }
+    }
+
+    // Otherwise, the function is derived.
+    if (!derivedFunctionOp) {
+      derivedFunctionOp = createFunctionPartialDerivative(
+          builder, symbolTableCollection, state, functionOp);
+    }
 
     if (!derivedFunctionOp) {
       castedOp.emitOpError() << "Can't create callee derivative";
@@ -3251,11 +3271,18 @@ struct CallOpInterface
                        State &state, bool deriveDependencies) const {
     auto castedOp = mlir::cast<CallOp>(op);
 
-    mlir::OpBuilder::InsertionGuard guard(builder);
-    builder.setInsertionPointAfter(castedOp);
+    if (deriveDependencies) {
+      for (mlir::Value arg : castedOp.getArgs()) {
+        if (mlir::failed(createValueTimeDerivative(
+                builder, symbolTableCollection, state, arg))) {
+          return mlir::failure();
+        }
+      }
+    }
 
-    llvm_unreachable("CallOp time derivative is not implemented yet");
-    return mlir::failure();
+    // The derivative function receives the derivatives of the arguments,
+    // which are the time derivatives in this case.
+    return createPartialDerivative(op, builder, symbolTableCollection, state);
   }
 
   std::optional<FunctionOp> createFunctionPartialDerivative(

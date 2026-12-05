@@ -35,8 +35,35 @@ void FunctionManglingPass::runOnOperation() {
     }
 
     if (auto functionOp = mlir::dyn_cast<FunctionOp>(op)) {
-      functionOp.setSymNameAttr(mlir::StringAttr::get(
-          functionOp.getContext(), getMangled(functionOp.getSymName())));
+      mlir::MLIRContext *context = functionOp.getContext();
+
+      functionOp.setSymNameAttr(
+          mlir::StringAttr::get(context, getMangled(functionOp.getSymName())));
+
+      // The derivatives and the inverses are referenced by name.
+      if (auto derivative = functionOp.getDerivativeAttr()) {
+        functionOp.setDerivativeAttr(FunctionDerivativeAttr::get(
+            context, getMangled(derivative.getName()), derivative.getOrder()));
+      }
+
+      if (auto inverse =
+              functionOp->getAttrOfType<InverseFunctionsAttr>("inverse")) {
+        InverseFunctionsMap map;
+        llvm::SmallVector<std::string> names;
+
+        for (unsigned argument : inverse.getInverseFunctionsMap()) {
+          names.push_back(getMangled(inverse.getFunction(argument)));
+        }
+
+        size_t index = 0;
+
+        for (unsigned argument : inverse.getInverseFunctionsMap()) {
+          map[argument] = std::make_pair(llvm::StringRef(names[index++]),
+                                         inverse.getArgumentsIndexes(argument));
+        }
+
+        functionOp->setAttr("inverse", InverseFunctionsAttr::get(context, map));
+      }
     }
   });
 }

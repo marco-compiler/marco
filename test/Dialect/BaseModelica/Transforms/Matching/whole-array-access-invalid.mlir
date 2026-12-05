@@ -1,7 +1,7 @@
 // RUN: marco-opt %s --match --verify-diagnostics
 
-// Only the reductions implementing the tensor reduction interface are rewritten
-// to access the matched element on its own.
+// COM: Only the reductions implementing the tensor reduction interface are
+// COM: rewritten to access the matched element on its own.
 
 // COM: x[0] = 0
 // COM: x[1] = 0

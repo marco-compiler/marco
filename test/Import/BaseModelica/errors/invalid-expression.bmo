@@ -1,0 +1,112 @@
+// RUN: split-file %s %t
+// RUN: not marco -mc1 -emit-mlir-bmodelica -o - %t/values.bmo 2>&1 | FileCheck %s --check-prefix=VALUES
+// RUN: not marco -mc1 -emit-mlir-bmodelica -o - %t/operands.bmo 2>&1 | FileCheck %s --check-prefix=OPERANDS
+// RUN: not marco -mc1 -emit-mlir-bmodelica -o - %t/scalar.bmo 2>&1 | FileCheck %s --check-prefix=SCALAR
+// RUN: not marco -mc1 -emit-mlir-bmodelica -o - %t/subscripts.bmo 2>&1 | FileCheck %s --check-prefix=SUBSCRIPTS
+// RUN: not marco -mc1 -emit-mlir-bmodelica -o - %t/shape.bmo 2>&1 | FileCheck %s --check-prefix=SHAPE
+// RUN: not marco -mc1 -emit-mlir-bmodelica -o - %t/branches.bmo 2>&1 | FileCheck %s --check-prefix=BRANCHES
+// RUN: not marco -mc1 -emit-mlir-bmodelica -o - %t/named.bmo 2>&1 | FileCheck %s --check-prefix=NAMED
+// RUN: not marco -mc1 -emit-mlir-bmodelica -o - %t/argument.bmo 2>&1 | FileCheck %s --check-prefix=ARGUMENT
+// RUN: not marco -mc1 -emit-mlir-bmodelica -o - %t/derived.bmo 2>&1 | FileCheck %s --check-prefix=DERIVED
+
+// VALUES: error: {{.*}}expected an expression producing a single value, but it produces 2
+// OPERANDS: error: {{.*}}invalid operand types for '+'
+// SCALAR: error: {{.*}}only arrays can be subscripted
+// SUBSCRIPTS: error: {{.*}}too many subscripts
+// SHAPE: error: {{.*}}all the elements of an array must have the same shape
+// BRANCHES: error: {{.*}}the branches of an if-expression have different numbers of values
+// NAMED: error: {{.*}}named arguments are not supported yet
+// ARGUMENT: error: {{.*}}the argument of 'sum' must be an array
+// DERIVED: error: {{.*}}can't find the function derived by 'd'
+
+//--- values.bmo
+function g
+    input Real a;
+    output Real b;
+    output Real c;
+algorithm
+    b := a;
+    c := a;
+end g;
+
+model M
+    Real x;
+equation
+    x = g(1.0) + 1;
+end M;
+
+//--- operands.bmo
+model M
+    Real x; Real[3] v; Real[2] w;
+equation
+    x = v + w;
+end M;
+
+//--- scalar.bmo
+model M
+    Real x; Real y;
+equation
+    x = y[1];
+end M;
+
+//--- subscripts.bmo
+model M
+    Real x; Real[3] v;
+equation
+    x = v[1, 2];
+end M;
+
+//--- shape.bmo
+model M
+    Real[2,2] x;
+equation
+    x = {{1, 2}, {3}};
+end M;
+
+//--- branches.bmo
+function g
+    input Real a;
+    output Real b;
+    output Real c;
+algorithm
+    b := a;
+    c := a;
+end g;
+
+model M
+    Real x;
+equation
+    x = if true then g(1.0) else 1;
+end M;
+
+//--- named.bmo
+function f
+    input Real a;
+    output Real b;
+algorithm
+    b := a;
+end f;
+
+model M
+    Real x;
+equation
+    x = f(a = 1.0);
+end M;
+
+//--- argument.bmo
+model M
+    Real x;
+equation
+    x = sum(1.0);
+end M;
+
+//--- derived.bmo
+function d = der(h, a);
+
+function h = der(d, a);
+
+model M
+    Real x;
+equation
+    x = d(1.0);
+end M;

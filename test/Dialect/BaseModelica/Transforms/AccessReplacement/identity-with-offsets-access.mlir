@@ -1,6 +1,6 @@
 // RUN: marco-opt %s --split-input-file --test-access-replacement --canonicalize | FileCheck %s
 
-// 1-d access.
+// COM: 1-d access.
 
 bmodelica.model @Test {
     bmodelica.variable @x : !bmodelica.variable<50x!bmodelica.real>
@@ -19,7 +19,7 @@ bmodelica.model @Test {
     // CHECK:           bmodelica.equation_sides %[[lhs]], %[[rhs]]
     // CHECK-NEXT:  }
 
-    // x[i] = y[i + 2]
+    // COM: x[i] = y[i + 2]
     %t0 = bmodelica.equation_template inductions = [%i0] attributes {id = "t0"} {
         %0 = bmodelica.variable.get @x : tensor<50x!bmodelica.real>
         %1 = bmodelica.variable.get @y : tensor<50x!bmodelica.real>
@@ -32,7 +32,7 @@ bmodelica.model @Test {
         bmodelica.equation_sides %6, %7 : tuple<!bmodelica.real>, tuple<!bmodelica.real>
     }
 
-    // y[i - 1] = z[i]
+    // COM: y[i - 1] = z[i]
     %t1 = bmodelica.equation_template inductions = [%i0] attributes {id = "t1"} {
         %0 = bmodelica.variable.get @y : tensor<50x!bmodelica.real>
         %1 = bmodelica.constant 1 : index
@@ -55,7 +55,7 @@ bmodelica.model @Test {
 
 // -----
 
-// 2-d access.
+// COM: 2-d access.
 
 bmodelica.model @Test {
     bmodelica.variable @x : !bmodelica.variable<50x50x!bmodelica.real>
@@ -76,7 +76,7 @@ bmodelica.model @Test {
     // CHECK:           bmodelica.equation_sides %[[lhs]], %[[rhs]]
     // CHECK-NEXT:  }
 
-    // x[i][j] = y[i + 2][j - 6]
+    // COM: x[i][j] = y[i + 2][j - 6]
     %t0 = bmodelica.equation_template inductions = [%i0, %i1] attributes {id = "t0"} {
         %0 = bmodelica.variable.get @x : tensor<50x50x!bmodelica.real>
         %1 = bmodelica.variable.get @y : tensor<50x50x!bmodelica.real>
@@ -91,7 +91,7 @@ bmodelica.model @Test {
         bmodelica.equation_sides %8, %9 : tuple<!bmodelica.real>, tuple<!bmodelica.real>
     }
 
-    // y[i - 1][j + 4] = z[i][j]
+    // COM: y[i - 1][j + 4] = z[i][j]
     %t1 = bmodelica.equation_template inductions = [%i0, %i1] attributes {id = "t1"} {
         %0 = bmodelica.variable.get @y : tensor<50x50x!bmodelica.real>
         %1 = bmodelica.variable.get @z : tensor<50x50x!bmodelica.real>

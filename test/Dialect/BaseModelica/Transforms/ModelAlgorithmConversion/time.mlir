@@ -1,7 +1,7 @@
 // RUN: marco-opt %s --split-input-file --convert-model-algorithms | FileCheck %s
 
-// The equations must depend on the time used by the algorithm. The name of
-// the argument is changed if a variable of the function has the same one.
+// COM: The equations must depend on the time used by the algorithm. The name of
+// COM: the argument is changed if a variable of the function has the same one.
 
 // CHECK-LABEL: @Test
 // CHECK:       bmodelica.equation_template

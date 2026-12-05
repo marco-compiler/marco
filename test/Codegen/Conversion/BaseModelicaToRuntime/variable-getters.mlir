@@ -1,6 +1,6 @@
 // RUN: marco-opt %s --split-input-file --convert-bmodelica-to-runtime | FileCheck %s
 
-// Scalar variable.
+// COM: Scalar variable.
 
 // CHECK:       bmodelica.global_variable @[[var:.*]] : !bmodelica.array<!bmodelica.int>
 // CHECK:       runtime.variable_getter @[[getter:.*]]() -> f64 {
@@ -19,7 +19,7 @@ module {
 
 // -----
 
-// Array variable.
+// COM: Array variable.
 
 // CHECK:       bmodelica.global_variable @[[var:.*]] : !bmodelica.array<2x3x!bmodelica.int>
 // CHECK:       runtime.variable_getter @[[getter:.*]](%[[i0:.*]]: index, %[[i1:.*]]: index) -> f64 {

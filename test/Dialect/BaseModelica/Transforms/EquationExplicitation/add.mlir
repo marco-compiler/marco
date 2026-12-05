@@ -1,6 +1,6 @@
 // RUN: marco-opt %s --split-input-file --test-equation-explicitation --canonicalize | FileCheck %s
 
-// First operand.
+// COM: First operand.
 
 // CHECK:       %[[t0:.*]] = bmodelica.equation_template inductions = [] attributes {id = "t0"} {
 // CHECK-DAG:       %[[x:.*]] = bmodelica.variable.get @x
@@ -34,7 +34,7 @@ bmodelica.model @Test {
 
 // -----
 
-// Second operand.
+// COM: Second operand.
 
 // CHECK:       %[[t0:.*]] = bmodelica.equation_template inductions = [] attributes {id = "t0"} {
 // CHECK-DAG:       %[[x:.*]] = bmodelica.variable.get @x

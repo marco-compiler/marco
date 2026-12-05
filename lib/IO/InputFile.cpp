@@ -25,6 +25,10 @@ InputKind InputKind::getFromExtension(llvm::StringRef extension) {
     return {Language::Modelica, Format::Source};
   }
 
+  if (extension == "bmo") {
+    return {Language::BaseModelica, Format::Source};
+  }
+
   if (extension == "mlir") {
     return {Language::MLIR, Format::Source};
   }
@@ -33,11 +37,12 @@ InputKind InputKind::getFromExtension(llvm::StringRef extension) {
     return {Language::LLVM_IR, Format::Source};
   }
 
-  if (extension == ".o") {
+  if (extension == "o") {
     return {Language::Unknown, Format::Object};
   }
 
-  return {Language::Unknown, Format::Unknown};
+  // Modelica is the default, also for the standard input.
+  return {Language::Modelica, Format::Source};
 }
 
 InputFile::InputFile() = default;

@@ -37,7 +37,7 @@ bmodelica.function @while {
 
 // -----
 
-// The terminator of the body is replaced.
+// COM: The terminator of the body is replaced.
 
 // CHECK-LABEL: @whileWithYield
 // CHECK:       cf.cond_br

@@ -329,8 +329,8 @@ bmodelica.model @promotableSCCDependingOnPromotableVar {
 
 // -----
 
-// COM: Variable depending on a variable that is not written by any other equation
-// COM: (and, thus, potentially a state variable).
+// COM: Variable depending on a variable that is not written by any other
+// COM: equation (and, thus, potentially a state variable).
 
 // CHECK-LABEL: @varDependingOnUnwrittenVar
 

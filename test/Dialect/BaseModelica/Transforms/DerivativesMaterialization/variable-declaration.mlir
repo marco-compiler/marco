@@ -140,7 +140,7 @@ bmodelica.model @algorithm {
     }
 }
 
-// Check variable declaration and derivatives map.
+// COM: Check variable declaration and derivatives map.
 
 // CHECK-LABEL: @initialAlgorithm
 // CHECK-SAME: der = [<@x, @der_x, {[0,4]}>]

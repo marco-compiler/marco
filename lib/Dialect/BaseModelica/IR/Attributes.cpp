@@ -540,13 +540,45 @@ llvm::hash_code hash_value(const InverseFunctionsMap &map) {
 
 mlir::Attribute InverseFunctionsAttr::parse(mlir::AsmParser &parser,
                                             mlir::Type) {
-  // TODO parse InverseFunctionsAttr
-  llvm_unreachable("InverseFunctionsAttr parsing is not implemented");
-  return mlir::Attribute();
+  // <argument: function(argument, ...), ...>
+  InverseFunctionsMap map;
+  llvm::SmallVector<std::string> names;
+  llvm::SmallVector<std::pair<unsigned, llvm::SmallVector<unsigned>>> entries;
+
+  auto parseEntry = [&]() -> mlir::ParseResult {
+    unsigned argument;
+    std::string name;
+    llvm::SmallVector<unsigned> args;
+
+    if (parser.parseInteger(argument) || parser.parseColon() ||
+        parser.parseKeywordOrString(&name) ||
+        parser.parseCommaSeparatedList(
+            mlir::AsmParser::Delimiter::Paren, [&]() -> mlir::ParseResult {
+              return parser.parseInteger(args.emplace_back());
+            })) {
+      return mlir::failure();
+    }
+
+    names.push_back(std::move(name));
+    entries.emplace_back(argument, std::move(args));
+    return mlir::success();
+  };
+
+  if (parser.parseCommaSeparatedList(mlir::AsmParser::Delimiter::LessGreater,
+                                     parseEntry)) {
+    return {};
+  }
+
+  for (auto [name, entry] : llvm::zip(names, entries)) {
+    map[entry.first] = std::make_pair(llvm::StringRef(name),
+                                      llvm::ArrayRef<unsigned>(entry.second));
+  }
+
+  return InverseFunctionsAttr::get(parser.getContext(), map);
 }
 
 void InverseFunctionsAttr::print(mlir::AsmPrinter &printer) const {
-  printer << "inverse<";
+  printer << "<";
   auto inverseFunctionsMap = getInverseFunctionsMap();
   bool separator = false;
 
@@ -556,7 +588,9 @@ void InverseFunctionsAttr::print(mlir::AsmPrinter &printer) const {
     }
 
     printer << invertibleArg << ": ";
-    printer << inverseFunctionsMap.getFunction(invertibleArg) << "(";
+    printer.printKeywordOrString(
+        inverseFunctionsMap.getFunction(invertibleArg));
+    printer << "(";
     bool innerSeparator = false;
 
     for (const auto &arg :

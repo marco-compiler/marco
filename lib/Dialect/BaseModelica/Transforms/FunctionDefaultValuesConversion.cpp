@@ -87,7 +87,7 @@ bool hasMissingArgs(mlir::ModuleOp moduleOp,
   // Check if the call is legal.
   mlir::Operation *callee = callOp.getFunction(moduleOp, symbolTableCollection);
 
-  if (!mlir::isa<FunctionOp>(callee)) {
+  if (!mlir::isa_and_nonnull<FunctionOp>(callee)) {
     return false;
   }
 

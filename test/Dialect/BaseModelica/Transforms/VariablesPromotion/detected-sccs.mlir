@@ -1,7 +1,7 @@
 // RUN: marco-opt %s --split-input-file --promote-variables-to-parameters | FileCheck %s
 
-// Parameters can't be written, also if the initial equations already handle
-// all of their indices.
+// COM: Parameters can't be written, also if the initial equations already
+// COM: handle all of their indices.
 
 // CHECK-LABEL: @InitializedArray
 // CHECK:       bmodelica.variable @x : !bmodelica.variable<2x!bmodelica.real, parameter>
@@ -36,7 +36,7 @@ bmodelica.model @InitializedArray {
 
 // -----
 
-// The new initial equations are in SCCs, or they would not be solved.
+// COM: The new initial equations are in SCCs, or they would not be solved.
 
 // CHECK-LABEL: @UninitializedArray
 // CHECK:       bmodelica.initial

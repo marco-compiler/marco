@@ -106,7 +106,8 @@ module @ConflictingIndices {
         bmodelica.variable @a : !bmodelica.variable<4x5xi32>
         bmodelica.variable @b : !bmodelica.variable<4x5xi32>
 
-        // COM: This template is instantiated with different indices, so it should be kept as is.
+        // COM: This template is instantiated with different indices, so it
+        // COM: should be kept as is.
 
         // CHECK:      %[[T0:.*]] = bmodelica.equation_template inductions = [%[[IDX0:.*]], %[[IDX1:.*]]]
         // CHECK-NEXT:     %[[OFFSET:.*]] = bmodelica.constant -1
@@ -130,7 +131,8 @@ module @ConflictingIndices {
             bmodelica.equation_sides %9, %11 : tuple<i32>, tuple<i32>
         }
 
-        // COM: This template would trigger the CSE if the conflicting template were not ignored.
+        // COM: This template would trigger the CSE if the conflicting template
+        // COM: were not ignored.
         %1 = bmodelica.equation_template inductions = [%arg0, %arg1] {
             %4 = bmodelica.constant -1 : index
             %5 = bmodelica.add %arg0, %4 : index, index -> index

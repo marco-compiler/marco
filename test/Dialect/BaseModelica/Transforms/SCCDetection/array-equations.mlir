@@ -73,7 +73,7 @@ bmodelica.model @CycleAmongDifferentEquations {
 bmodelica.model @ArrayBackwardSelfDependency {
     bmodelica.variable @x : !bmodelica.variable<10x!bmodelica.real>
 
-    // x[i] = x[i - 1]
+    // COM: x[i] = x[i - 1]
     %t0 = bmodelica.equation_template inductions = [%i0] attributes {id = "t0"} {
         %0 = bmodelica.variable.get @x : tensor<10x!bmodelica.real>
         %1 = bmodelica.tensor.extract %0[%i0] : tensor<10x!bmodelica.real>
@@ -106,7 +106,7 @@ bmodelica.model @ArrayBackwardSelfDependency {
 bmodelica.model @ArrayForwardSelfDependency {
     bmodelica.variable @x : !bmodelica.variable<10x!bmodelica.real>
 
-    // x[i] = x[i + 1]
+    // COM: x[i] = x[i + 1]
     %t0 = bmodelica.equation_template inductions = [%i0] attributes {id = "t0"} {
         %0 = bmodelica.variable.get @x : tensor<10x!bmodelica.real>
         %1 = bmodelica.tensor.extract %0[%i0] : tensor<10x!bmodelica.real>

@@ -9,7 +9,7 @@
 bmodelica.model @Test {
     bmodelica.variable @x : !bmodelica.variable<20x20x!bmodelica.int>
 
-    // x[j + 1, i - 2] = x[j, i - 1]
+    // COM: x[j + 1, i - 2] = x[j, i - 1]
     %t0 = bmodelica.equation_template inductions = [%i0, %i1] attributes {id = "t0"} {
         %0 = bmodelica.variable.get @x : tensor<20x20x!bmodelica.int>
         %1 = bmodelica.constant 1 : index

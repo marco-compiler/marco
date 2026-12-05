@@ -1,0 +1,58 @@
+set(SOURCES
+    AlgorithmSectionLowerer.cpp
+    ArrayConcatenationLowerer.cpp
+    ArrayConstructorLowerer.cpp
+    AssignmentStatementLowerer.cpp
+    BinaryOperationLowerer.cpp
+    BreakStatementLowerer.cpp
+    Bridge.cpp
+    BuiltinCallLowerer.cpp
+    CallEquationLowerer.cpp
+    CallLowerer.cpp
+    CallStatementLowerer.cpp
+    ClassLowerer.cpp
+    ClassTree.cpp
+    ComponentLowerer.cpp
+    ComponentReferenceLowerer.cpp
+    ConnectEquationLowerer.cpp
+    ConstantLowerer.cpp
+    ElementLowerer.cpp
+    ElementModificationLowerer.cpp
+    ElementRedeclarationLowerer.cpp
+    EndLowerer.cpp
+    EqualityEquationLowerer.cpp
+    EquationLowerer.cpp
+    EquationSectionLowerer.cpp
+    ExpressionLowerer.cpp
+    ExtendsClauseLowerer.cpp
+    ExternalClauseLowerer.cpp
+    ForEquationLowerer.cpp
+    ForStatementLowerer.cpp
+    IfEquationLowerer.cpp
+    IfExpressionLowerer.cpp
+    IfStatementLowerer.cpp
+    ImportClauseLowerer.cpp
+    InheritanceModificationLowerer.cpp
+    Lowerer.cpp
+    LoweringContext.cpp
+    MemberAccessLowerer.cpp
+    ModificationLowerer.cpp
+    RangeLowerer.cpp
+    ReturnStatementLowerer.cpp
+    StatementLowerer.cpp
+    SubscriptedLowerer.cpp
+    TimeLowerer.cpp
+    TypeCache.cpp
+    Types.cpp
+    UnaryOperationLowerer.cpp
+    WhenEquationLowerer.cpp
+    WhenStatementLowerer.cpp
+    WhileStatementLowerer.cpp)
+
+marco_add_library(ImportModelica
+    ${SOURCES}
+
+    LINK_LIBS PUBLIC
+    marco::ASTModelica
+    marco::Lexer
+    MLIRModelica)

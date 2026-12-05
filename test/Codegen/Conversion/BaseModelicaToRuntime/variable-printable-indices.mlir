@@ -1,6 +1,6 @@
 // RUN: marco-opt %s --split-input-file --convert-bmodelica-to-runtime | FileCheck %s
 
-// Scalar variable.
+// COM: Scalar variable.
 
 // CHECK: runtime.printable_indices [true]
 
@@ -12,7 +12,7 @@ module {
 
 // -----
 
-// Array variable.
+// COM: Array variable.
 
 // CHECK: runtime.printable_indices [{[0,2][0,1]}]
 

@@ -1,8 +1,8 @@
 // RUN: marco-opt %s --function-default-values-conversion --explicit-cast-insertion | FileCheck %s
 
-// The casts are inserted once the calls have all their arguments, so that
-// both the given arguments and the default values get the types of the
-// inputs.
+// COM: The casts are inserted once the calls have all their arguments, so that
+// COM: both the given arguments and the default values get the types of the
+// COM: inputs.
 
 bmodelica.function @foo {
     bmodelica.variable @x : !bmodelica.variable<!bmodelica.real, input>

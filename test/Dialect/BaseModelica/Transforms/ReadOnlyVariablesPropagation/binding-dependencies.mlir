@@ -1,7 +1,7 @@
 // RUN: marco-opt %s --propagate-read-only-variables | FileCheck %s
 
-// The bindings read by other bindings are propagated first, whatever the order
-// of their declarations.
+// COM: The bindings read by other bindings are propagated first, whatever the
+// COM: order of their declarations.
 
 // CHECK-LABEL: @Test
 // CHECK:       bmodelica.binding_equation @r

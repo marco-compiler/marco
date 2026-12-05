@@ -1,0 +1,15 @@
+// RUN: not marco -mc1 -emit-ast -o - %s 2>&1 | FileCheck %s
+// RUN: echo "model M Real x; equation x = 1 + ; end M;" > %t.operand.bmo
+// RUN: not marco -mc1 -emit-ast -o - %t.operand.bmo 2>&1 | FileCheck %s --check-prefix=OPERAND
+// RUN: echo "model M Real x; equation x =" > %t.eof.bmo
+// RUN: not marco -mc1 -emit-ast -o - %t.eof.bmo 2>&1 | FileCheck %s --check-prefix=EOF
+
+// CHECK: :[[@LINE+7]]:9: error: Unexpected token: found ';' instead of an expression
+// OPERAND: :1:34: error: Unexpected token: found ';' instead of an expression
+// EOF: error: Unexpected token: found 'EOF' instead of an expression
+
+model M
+    Real x;
+equation
+    x = ;
+end M;

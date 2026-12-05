@@ -1,8 +1,8 @@
 // RUN: marco-opt %s --single-valued-induction-elimination | FileCheck %s
 
-// The written indices keep the rank of the variable, and are the ones of the
-// eliminated values of the inductions. The second value is outside the range
-// of the remaining induction, so that the two can't be confused.
+// COM: The written indices keep the rank of the variable, and are the ones of
+// COM: the eliminated values of the inductions. The second value is outside the
+// COM: range of the remaining induction, so that the two can't be confused.
 
 // CHECK-LABEL: @Test
 // CHECK-DAG:   bmodelica.equation_instance %{{.*}}, indices = {[0,2]}, match = <@x, {[0,0][0,2]}>
