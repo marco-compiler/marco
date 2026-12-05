@@ -1,16 +1,17 @@
 #include "marco/Codegen/Conversion/Passes.h"
-#include "marco/Codegen/Lowering/BaseModelica/Bridge.h"
 #include "marco/Dialect/BaseModelica/IR/Dialect.h"
 #include "marco/Dialect/BaseModelica/Transforms/AllInterfaces.h"
 #include "marco/Dialect/BaseModelica/Transforms/Passes.h"
 #include "marco/Dialect/IDA/IR/Dialect.h"
 #include "marco/Dialect/KINSOL/IR/Dialect.h"
+#include "marco/Dialect/Modelica/IR/Dialect.h"
 #include "marco/Dialect/Modelica/Transforms/Passes.h"
 #include "marco/Dialect/Runtime/IR/Dialect.h"
 #include "marco/Dialect/Runtime/Transforms/AllInterfaces.h"
 #include "marco/Dialect/Runtime/Transforms/Passes.h"
 #include "marco/Dialect/SUNDIALS/IR/Dialect.h"
 #include "marco/Frontend/Passes.h"
+#include "marco/Import/BaseModelica/Bridge.h"
 #include "mlir/InitAllDialects.h"
 #include "mlir/InitAllExtensions.h"
 #include "mlir/InitAllPasses.h"
@@ -24,6 +25,7 @@ int main(int argc, char *argv[]) {
 
   mlir::registerAllDialects(registry);
 
+  registry.insert<mlir::modelica::ModelicaDialect>();
   registry.insert<mlir::ida::IDADialect>();
   registry.insert<mlir::kinsol::KINSOLDialect>();
   registry.insert<mlir::bmodelica::BaseModelicaDialect>();
@@ -41,8 +43,8 @@ int main(int argc, char *argv[]) {
   // Register the passes defined by MARCO.
   marco::codegen::registerConversionPasses();
 
-  mlir::bmodelica::registerBaseModelicaPasses();
   mlir::modelica::registerModelicaPasses();
+  mlir::bmodelica::registerBaseModelicaPasses();
   mlir::runtime::registerRuntimePasses();
   marco::frontend::registerFrontendPasses();
 

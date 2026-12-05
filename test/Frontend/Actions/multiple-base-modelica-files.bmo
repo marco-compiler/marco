@@ -1,0 +1,6 @@
+// RUN: not marco -mc1 -emit-ast -o - %s %s 2>&1 | FileCheck %s
+
+// CHECK: at most one Base Modelica file is allowed
+
+model M
+end M;

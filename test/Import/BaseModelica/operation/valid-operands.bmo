@@ -1,0 +1,22 @@
+// RUN: marco -mc1 %s -emit-mlir-bmodelica -o - | FileCheck %s
+
+// COM: Logical operations can have more than two operands, and colons can be
+// COM: used as subscripts.
+
+// CHECK-LABEL: bmodelica.model @M
+// CHECK: bmodelica.range.unbounded
+// CHECK: bmodelica.and
+// CHECK: bmodelica.and
+// CHECK: bmodelica.or
+// CHECK: bmodelica.or
+
+model M
+    Real[3] x;
+    Real[3] v;
+    Boolean a;
+    Boolean b;
+equation
+    x = v[:];
+    a = true and false and true;
+    b = true or false or true;
+end M;

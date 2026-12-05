@@ -1,6 +1,6 @@
 // RUN: marco-opt %s --split-input-file --propagate-read-only-variables | FileCheck %s
 
-// The users of a scalar keep seeing the type of the variable.
+// COM: The users of a scalar keep seeing the type of the variable.
 
 // CHECK-LABEL: @Scalar
 // CHECK:       bmodelica.dynamic
@@ -31,7 +31,7 @@ bmodelica.model @Scalar {
 
 // -----
 
-// Arrays can't be converted, and thus are not propagated.
+// COM: Arrays can't be converted, and thus are not propagated.
 
 // CHECK-LABEL: @Array
 // CHECK:       bmodelica.dynamic

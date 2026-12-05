@@ -37,8 +37,8 @@ bmodelica.function @if {
 
 // -----
 
-// The operations of the "then" branch are converted also if there is an "else"
-// one.
+// COM: The operations of the "then" branch are converted also if there is an
+// COM: "else" one.
 
 // CHECK-LABEL: @loopInThenBranch
 // CHECK-NOT:   bmodelica.while

@@ -1,6 +1,6 @@
 // RUN: marco-opt %s --split-input-file --verify-diagnostics
 
-// The default values can't depend on each other.
+// COM: The default values can't depend on each other.
 
 bmodelica.function @inputs {
     bmodelica.variable @x : !bmodelica.variable<!bmodelica.real, input>

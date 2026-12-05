@@ -13,7 +13,7 @@ bmodelica.model @Test {
     // CHECK:           bmodelica.equation_sides %[[lhs]], %[[rhs]]
     // CHECK-NEXT:  }
 
-    // x[i, j] = y[i, j]
+    // COM: x[i, j] = y[i, j]
     %t0 = bmodelica.equation_template inductions = [%i0, %i1] attributes {id = "t0"} {
         %0 = bmodelica.variable.get @x : tensor<3x4x!bmodelica.real>
         %1 = bmodelica.variable.get @y : tensor<3x4x!bmodelica.real>
@@ -24,7 +24,7 @@ bmodelica.model @Test {
         bmodelica.equation_sides %4, %5 : tuple<!bmodelica.real>, tuple<!bmodelica.real>
     }
 
-    // y[2, 3] = 0
+    // COM: y[2, 3] = 0
     %t1 = bmodelica.equation_template inductions = [] attributes {id = "t1"} {
         %0 = bmodelica.variable.get @y : tensor<3x4x!bmodelica.real>
         %1 = bmodelica.constant 2 : index
@@ -58,7 +58,7 @@ bmodelica.model @Test {
     // CHECK:           bmodelica.equation_sides %[[lhs]], %[[rhs]]
     // CHECK-NEXT:  }
 
-    // x[i, j] = y[i, j]
+    // COM: x[i, j] = y[i, j]
     %t0 = bmodelica.equation_template inductions = [%i0, %i1] attributes {id = "t0"} {
         %0 = bmodelica.variable.get @x : tensor<3x4x!bmodelica.real>
         %1 = bmodelica.variable.get @y : tensor<3x4x!bmodelica.real>
@@ -69,7 +69,7 @@ bmodelica.model @Test {
         bmodelica.equation_sides %4, %5 : tuple<!bmodelica.real>, tuple<!bmodelica.real>
     }
 
-    // y[i, 3] = i
+    // COM: y[i, 3] = i
     %t1 = bmodelica.equation_template inductions = [%i0] attributes {id = "t1"} {
         %0 = bmodelica.variable.get @y : tensor<3x4x!bmodelica.real>
         %1 = bmodelica.constant 3 : index
@@ -101,7 +101,7 @@ bmodelica.model @Test {
     // CHECK:           bmodelica.equation_sides %[[lhs]], %[[rhs]]
     // CHECK-NEXT:  }
 
-    // x[i, j] = y[i, j]
+    // COM: x[i, j] = y[i, j]
     %t0 = bmodelica.equation_template inductions = [%i0, %i1] attributes {id = "t0"} {
         %0 = bmodelica.variable.get @x : tensor<3x4x!bmodelica.real>
         %1 = bmodelica.variable.get @y : tensor<3x4x!bmodelica.real>
@@ -112,7 +112,7 @@ bmodelica.model @Test {
         bmodelica.equation_sides %4, %5 : tuple<!bmodelica.real>, tuple<!bmodelica.real>
     }
 
-    // y[2, i] = i
+    // COM: y[2, i] = i
     %t1 = bmodelica.equation_template inductions = [%i0] attributes {id = "t1"} {
         %0 = bmodelica.variable.get @y : tensor<3x4x!bmodelica.real>
         %1 = bmodelica.constant 2 : index

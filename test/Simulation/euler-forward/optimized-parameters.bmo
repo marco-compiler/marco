@@ -1,0 +1,24 @@
+// RUN: marco %s -O2 --model=Test --solver=euler-forward -o %basename_t %link_flags -L %runtime_lib_dir -Wl,-rpath %runtime_lib_dir
+// RUN: timeout 10 ./%basename_t --end-time=1 --time-step=1 --precision=1 | FileCheck %s
+// RUN: marco %s -O3 --model=Test --solver=euler-forward -o %basename_t %link_flags -L %runtime_lib_dir -Wl,-rpath %runtime_lib_dir
+// RUN: timeout 10 ./%basename_t --end-time=1 --time-step=1 --precision=1 | FileCheck %s
+// RUN: marco %s -O2 --model=Test --solver=ida -o %basename_t %link_flags -L %runtime_lib_dir -Wl,-rpath %runtime_lib_dir
+// RUN: timeout 10 ./%basename_t --end-time=1 --time-step=1 --precision=1 | FileCheck %s
+// RUN: marco %s -O3 --model=Test --solver=ida -o %basename_t %link_flags -L %runtime_lib_dir -Wl,-rpath %runtime_lib_dir
+// RUN: timeout 10 ./%basename_t --end-time=1 --time-step=1 --precision=1 | FileCheck %s
+
+// COM: The propagation of parameters must not change their types: the square
+// COM: would overflow if computed on Integer values.
+
+// CHECK: "time","fromArray","p","square","v[1]","v[2]"
+// CHECK-NEXT: 0.0,16.0,4000000000.0,16000000000000000000.0,7.0,9.0
+
+model Test
+    parameter Real p = 4000000000;
+    parameter Real[2] v = {7, 9};
+    Real fromArray;
+    Real square;
+equation
+    fromArray = v[1] + v[2];
+    square = p * p;
+end Test;

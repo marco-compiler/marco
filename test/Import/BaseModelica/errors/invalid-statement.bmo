@@ -1,0 +1,47 @@
+// RUN: split-file %s %t
+// RUN: not marco -mc1 -emit-mlir-bmodelica -o - %t/count.bmo 2>&1 | FileCheck %s --check-prefix=COUNT
+// RUN: not marco -mc1 -emit-mlir-bmodelica -o - %t/time.bmo 2>&1 | FileCheck %s --check-prefix=TIME
+// RUN: not marco -mc1 -emit-mlir-bmodelica -o - %t/message.bmo 2>&1 | FileCheck %s --check-prefix=MESSAGE
+// RUN: not marco -mc1 -emit-mlir-bmodelica -o - %t/when.bmo 2>&1 | FileCheck %s --check-prefix=WHEN
+
+// COUNT: error: {{.*}}the assignment has 1 destination(s), but 2 value(s)
+// TIME: error: {{.*}}'time' can't be assigned
+// MESSAGE: error: {{.*}}the message of an assertion must be a literal
+// WHEN: error: {{.*}}when-statements are not supported yet
+
+//--- count.bmo
+function g
+    input Real a;
+    output Real b;
+    output Real c;
+algorithm
+    b := a;
+    c := a;
+end g;
+
+model M
+    Real x;
+algorithm
+    x := g(1.0);
+end M;
+
+//--- time.bmo
+model M
+    Real x;
+algorithm
+    time := 1;
+end M;
+
+//--- message.bmo
+model M
+    Real x;
+algorithm
+    assert(x > 0, x);
+end M;
+
+//--- when.bmo
+model M
+    Real x;
+algorithm
+    when time > 1 loop x := 1; end when;
+end M;

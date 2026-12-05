@@ -1,0 +1,20 @@
+// RUN: split-file %s %t
+// RUN: not marco -mc1 -emit-mlir-bmodelica -o - %t/if.bmo 2>&1 | FileCheck %s --check-prefix=IF
+// RUN: not marco -mc1 -emit-mlir-bmodelica -o - %t/when.bmo 2>&1 | FileCheck %s --check-prefix=WHEN
+
+// IF: error: {{.*}}if-equations are not supported yet
+// WHEN: error: {{.*}}when-equations are not supported yet
+
+//--- if.bmo
+model M
+    Real x;
+equation
+    if true then x = 1; elseif false then x = 2; end if;
+end M;
+
+//--- when.bmo
+model M
+    Real x;
+equation
+    when time > 1 then x = 1; end if;
+end M;

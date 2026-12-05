@@ -3,6 +3,7 @@
 
 #include "marco/Frontend/Passes/AggressiveLICM.h"
 #include "marco/Frontend/Passes/HeapFunctionsReplacement.h"
+#include "marco/Frontend/Passes/SingleModelVerifier.h"
 #include "marco/Frontend/Passes/Verifier.h"
 
 namespace marco::frontend {

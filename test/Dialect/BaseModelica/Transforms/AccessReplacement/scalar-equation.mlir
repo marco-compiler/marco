@@ -12,7 +12,7 @@ bmodelica.model @Test {
     // CHECK:           bmodelica.equation_sides %[[lhs]], %[[rhs]]
     // CHECK-NEXT:  }
 
-    // x = y
+    // COM: x = y
     %t0 = bmodelica.equation_template inductions = [] attributes {id = "t0"} {
         %0 = bmodelica.variable.get @x : !bmodelica.real
         %1 = bmodelica.variable.get @y : !bmodelica.real
@@ -21,7 +21,7 @@ bmodelica.model @Test {
         bmodelica.equation_sides %2, %3 : tuple<!bmodelica.real>, tuple<!bmodelica.real>
     }
 
-    // y = 0
+    // COM: y = 0
     %t1 = bmodelica.equation_template inductions = [] attributes {id = "t1"} {
         %0 = bmodelica.variable.get @y : !bmodelica.real
         %1 = bmodelica.constant #bmodelica<real 0.0>

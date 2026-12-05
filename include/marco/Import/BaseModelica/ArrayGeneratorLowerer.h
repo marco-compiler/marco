@@ -1,0 +1,37 @@
+#ifndef MARCO_IMPORT_BASEMODELICA_ARRAYGENERATORLOWERER_H
+#define MARCO_IMPORT_BASEMODELICA_ARRAYGENERATORLOWERER_H
+
+#include "marco/AST/BaseModelica/AST.h"
+#include "marco/Import/BaseModelica/BridgeInterface.h"
+#include "marco/Import/BaseModelica/Lowerer.h"
+
+namespace marco::import::bmodelica {
+class ArrayGeneratorLowerer : public Lowerer {
+public:
+  explicit ArrayGeneratorLowerer(BridgeInterface *bridge);
+
+  std::optional<Results>
+  lower(const ast::bmodelica::ArrayGenerator &array) override;
+
+protected:
+  using Lowerer::lower;
+
+private:
+  std::optional<Results> lower(const ast::bmodelica::ArrayConstant &array);
+
+  std::optional<Results> lower(const ast::bmodelica::ArrayForGenerator &array);
+
+  /// Append the shape of an array, checking that it's rectangular.
+  [[nodiscard]] bool computeShape(const ast::bmodelica::ArrayGenerator &array,
+                                  llvm::SmallVectorImpl<int64_t> &outShape);
+
+  /// Get the type of the elements of an array, checking that it's valid.
+  std::optional<mlir::Type> getElementType(mlir::Location location,
+                                           llvm::ArrayRef<mlir::Value> values);
+
+  [[nodiscard]] bool lowerValues(const ast::bmodelica::Expression &array,
+                                 llvm::SmallVectorImpl<mlir::Value> &outValues);
+};
+} // namespace marco::import::bmodelica
+
+#endif // MARCO_IMPORT_BASEMODELICA_ARRAYGENERATORLOWERER_H

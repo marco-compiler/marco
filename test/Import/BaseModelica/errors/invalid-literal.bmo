@@ -1,0 +1,36 @@
+// RUN: split-file %s %t
+// RUN: not marco -mc1 -emit-mlir-bmodelica -o - %t/integer.bmo 2>&1 | FileCheck %s --check-prefix=INTEGER
+// RUN: not marco -mc1 -emit-mlir-bmodelica -o - %t/dimension.bmo 2>&1 | FileCheck %s --check-prefix=DIMENSION
+// RUN: not marco -mc1 -emit-mlir-bmodelica -o - %t/real.bmo 2>&1 | FileCheck %s --check-prefix=REAL
+// RUN: not marco -mc1 -emit-mlir-bmodelica -o - %t/string.bmo 2>&1 | FileCheck %s --check-prefix=STRING
+
+// INTEGER: error: {{.*}}Integer literal is too large
+// DIMENSION: error: {{.*}}Integer literal is too large
+// REAL: error: {{.*}}Real literal is too large
+// STRING: error: {{.*}}String values are not supported
+
+//--- integer.bmo
+model M
+    Integer x;
+equation
+    x = 9223372036854775808;
+end M;
+
+//--- dimension.bmo
+model M
+    Real[99999999999999999999] x;
+end M;
+
+//--- real.bmo
+model M
+    Real x;
+equation
+    x = 1.0e400;
+end M;
+
+//--- string.bmo
+model M
+    Real x;
+equation
+    x = "a";
+end M;

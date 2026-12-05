@@ -5,7 +5,7 @@
 bmodelica.model @Backward {
     bmodelica.variable @x : !bmodelica.variable<10x!bmodelica.real>
 
-    // x[i] = x[i - 1]
+    // COM: x[i] = x[i - 1]
     %t0 = bmodelica.equation_template inductions = [%i0] attributes {id = "t0"} {
         %0 = bmodelica.variable.get @x : tensor<10x!bmodelica.real>
         %1 = bmodelica.tensor.extract %0[%i0] : tensor<10x!bmodelica.real>
@@ -19,7 +19,7 @@ bmodelica.model @Backward {
 
     // CHECK: %[[t0:.*]] = bmodelica.equation_template inductions = [%{{.*}}] attributes {id = "t0"}
 
-    // x[0] = 0
+    // COM: x[0] = 0
     %t1 = bmodelica.equation_template inductions = [] attributes {id = "t1"} {
         %0 = bmodelica.variable.get @x : tensor<10x!bmodelica.real>
         %1 = bmodelica.constant 0 : index
@@ -49,7 +49,7 @@ bmodelica.model @Backward {
 bmodelica.model @Forward {
     bmodelica.variable @x : !bmodelica.variable<10x!bmodelica.real>
 
-    // x[i] = x[i + 1]
+    // COM: x[i] = x[i + 1]
     %t0 = bmodelica.equation_template inductions = [%i0] attributes {id = "t0"} {
         %0 = bmodelica.variable.get @x : tensor<10x!bmodelica.real>
         %1 = bmodelica.tensor.extract %0[%i0] : tensor<10x!bmodelica.real>
@@ -63,7 +63,7 @@ bmodelica.model @Forward {
 
     // CHECK: %[[t0:.*]] = bmodelica.equation_template inductions = [%{{.*}}] attributes {id = "t0"}
 
-    // x[9] = 0
+    // COM: x[9] = 0
     %t1 = bmodelica.equation_template inductions = [] attributes {id = "t1"} {
         %0 = bmodelica.variable.get @x : tensor<10x!bmodelica.real>
         %1 = bmodelica.constant 9 : index

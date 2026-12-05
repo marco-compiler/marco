@@ -1,6 +1,6 @@
 // RUN: marco-opt %s --split-input-file --aggressive-licm | FileCheck %s
 
-// The memory read is written within the loop.
+// COM: The memory read is written within the loop.
 
 // CHECK-LABEL: @ReadOfWrittenMemory
 // CHECK:       scf.for
@@ -23,7 +23,7 @@ func.func @ReadOfWrittenMemory(%m: memref<f64>, %x: f64) {
 
 // -----
 
-// The condition of the loop depends on what the loop writes.
+// COM: The condition of the loop depends on what the loop writes.
 
 // CHECK-LABEL: @ConditionOnWrittenMemory
 // CHECK:       scf.while
@@ -50,7 +50,7 @@ func.func @ConditionOnWrittenMemory(%m: memref<index>) {
 
 // -----
 
-// The written memory may be the one that is read.
+// COM: The written memory may be the one that is read.
 
 // CHECK-LABEL: @ReadOfAliasedMemory
 // CHECK:       scf.for
@@ -72,7 +72,7 @@ func.func @ReadOfAliasedMemory(%a: memref<f64>, %b: memref<f64>, %x: f64) {
 
 // -----
 
-// The called function may write anywhere.
+// COM: The called function may write anywhere.
 
 // CHECK-LABEL: @ReadWithUnknownWrites
 // CHECK:       scf.for
@@ -98,7 +98,7 @@ func.func @ReadWithUnknownWrites(%m: memref<f64>) {
 
 // -----
 
-// The loop may have no iterations, and the index be out of bounds.
+// COM: The loop may have no iterations, and the index be out of bounds.
 
 // CHECK-LABEL: @ReadInLoopWithoutIterations
 // CHECK:       scf.for
@@ -141,7 +141,7 @@ func.func @FreedAllocation(%x: f64) {
 
 // -----
 
-// Each iteration needs its own buffer.
+// COM: Each iteration needs its own buffer.
 
 // CHECK-LABEL: @StoredAllocation
 // CHECK:       scf.for

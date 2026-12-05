@@ -1,7 +1,7 @@
 // RUN: marco-opt %s --split-input-file --match | FileCheck %s
 
-// An equation matched with an element within a reduction is rewritten to
-// access that element on its own, and the remaining elements as slices.
+// COM: An equation matched with an element within a reduction is rewritten to
+// COM: access that element on its own, and the remaining elements as slices.
 
 // COM: x[0] = 0
 // COM: x[1] = 0

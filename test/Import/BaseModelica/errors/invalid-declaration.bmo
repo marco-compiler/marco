@@ -1,0 +1,80 @@
+// RUN: split-file %s %t
+// RUN: not marco -mc1 -emit-mlir-bmodelica -o - %t/number.bmo 2>&1 | FileCheck %s --check-prefix=NUMBER
+// RUN: not marco -mc1 -emit-mlir-bmodelica -o - %t/redeclare.bmo 2>&1 | FileCheck %s --check-prefix=REDECLARE
+// RUN: not marco -mc1 -emit-mlir-bmodelica -o - %t/replaceable.bmo 2>&1 | FileCheck %s --check-prefix=REPLACEABLE
+// RUN: not marco -mc1 -emit-mlir-bmodelica -o - %t/variable.bmo 2>&1 | FileCheck %s --check-prefix=VARIABLE
+// RUN: not marco -mc1 -emit-mlir-bmodelica -o - %t/class.bmo 2>&1 | FileCheck %s --check-prefix=CLASS
+// RUN: not marco -mc1 -emit-mlir-bmodelica -o - %t/type.bmo 2>&1 | FileCheck %s --check-prefix=TYPE
+// RUN: not marco -mc1 -emit-mlir-bmodelica -o - %t/start.bmo 2>&1 | FileCheck %s --check-prefix=START
+// RUN: not marco -mc1 -emit-mlir-bmodelica -o - %t/fixed.bmo 2>&1 | FileCheck %s --check-prefix=FIXED
+
+// NUMBER: error: {{.*}}found 'integer' instead of 'identifier'
+// REDECLARE: error: {{.*}}found 'redeclare' instead of 'identifier'
+// REPLACEABLE: error: {{.*}}found 'replaceable' instead of 'identifier'
+// VARIABLE: error: {{.*}}'x' is already declared in this scope
+// CLASS: error: {{.*}}'f' is already declared in this scope
+// TYPE: error: {{.*}}'f' can't be the type of a variable, as it's not a record
+// START: error: {{.*}}the 'start' attribute must have a value
+// FIXED: error: {{.*}}Invalid fixed property for variable x.
+
+//--- number.bmo
+model M
+    Real x;
+    1 y;
+end M;
+
+//--- redeclare.bmo
+model M
+    Real x(redeclare Real y);
+end M;
+
+//--- replaceable.bmo
+model M
+    Real x(replaceable Real y);
+end M;
+
+//--- variable.bmo
+model M
+    Real x; Integer x;
+end M;
+
+//--- class.bmo
+function f
+    input Real a;
+    output Real b;
+algorithm
+    b := a;
+end f;
+
+function f
+    input Real a;
+    output Real b;
+algorithm
+    b := a;
+end f;
+
+model M
+    Real x;
+end M;
+
+//--- type.bmo
+function f
+    input Real a;
+    output Real b;
+algorithm
+    b := a;
+end f;
+
+model M
+    f x;
+end M;
+
+//--- start.bmo
+model M
+    Real x(start);
+end M;
+
+//--- fixed.bmo
+model M
+    Real x(start = 1, fixed = 1.5);
+end M;

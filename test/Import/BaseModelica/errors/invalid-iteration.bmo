@@ -1,0 +1,47 @@
+// RUN: split-file %s %t
+// RUN: not marco -mc1 -emit-mlir-bmodelica -o - %t/none.bmo 2>&1 | FileCheck %s --check-prefix=NONE
+// RUN: not marco -mc1 -emit-mlir-bmodelica -o - %t/variable.bmo 2>&1 | FileCheck %s --check-prefix=VARIABLE
+// RUN: not marco -mc1 -emit-mlir-bmodelica -o - %t/step.bmo 2>&1 | FileCheck %s --check-prefix=STEP
+// RUN: not marco -mc1 -emit-mlir-bmodelica -o - %t/array.bmo 2>&1 | FileCheck %s --check-prefix=ARRAY
+// RUN: not marco -mc1 -emit-mlir-bmodelica -o - %t/reduction.bmo 2>&1 | FileCheck %s --check-prefix=REDUCTION
+
+// NONE: error: {{.*}}the iterator 'i' must have a range
+// VARIABLE: error: {{.*}}must be Integer literals
+// STEP: error: {{.*}}the step of a range can't be zero
+// ARRAY: error: {{.*}}array constructors support only ranges starting from 1 with step 1
+// REDUCTION: error: {{.*}}can't iterate over a value of type
+
+//--- none.bmo
+model M
+    Real[3] v;
+equation
+    for i loop v[i] = 1; end for;
+end M;
+
+//--- variable.bmo
+model M
+    Real[3] v; Integer n;
+equation
+    for i in 1:n loop v[i] = 1; end for;
+end M;
+
+//--- step.bmo
+model M
+    Real[3] v;
+equation
+    for i in 1:0:3 loop v[i] = 1; end for;
+end M;
+
+//--- array.bmo
+model M
+    Real[3] v;
+equation
+    v = {1 for i in 2:4};
+end M;
+
+//--- reduction.bmo
+model M
+    Real x;
+equation
+    x = sum(i for i in 3);
+end M;

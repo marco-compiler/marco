@@ -2,6 +2,7 @@ set(SOURCES
     Instrumentation/VerificationModelEmitter.cpp
     Passes/AggressiveLICM.cpp
     Passes/HeapFunctionsReplacement.cpp
+    Passes/SingleModelVerifier.cpp
     Passes/Verifier.cpp
     CompilerInstance.cpp
     CompilerInvocation.cpp
@@ -32,9 +33,12 @@ marco_add_library(frontend
 
     LINK_LIBS
     marco::ASTBaseModelica
+    marco::ASTModelica
     marco::ParserBaseModelica
+    marco::ParserModelica
     marco::IO
-    marco::Lowering
+    marco::ImportBaseModelica
+    marco::ImportModelica
     marco::variableFilter
     ${MLIR_LIBS}
 

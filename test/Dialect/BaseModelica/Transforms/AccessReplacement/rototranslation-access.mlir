@@ -1,6 +1,6 @@
 // RUN: marco-opt %s --split-input-file --test-access-replacement --canonicalize | FileCheck %s
 
-// 3-d access.
+// COM: 3-d access.
 
 bmodelica.model @Test {
     bmodelica.variable @x : !bmodelica.variable<50x50x50x!bmodelica.real>
@@ -23,7 +23,7 @@ bmodelica.model @Test {
     // CHECK:           bmodelica.equation_sides %[[lhs]], %[[rhs]]
     // CHECK-NEXT:  }
 
-    // x[i][j][z] = y[j - 7][z + 5][i + 3]
+    // COM: x[i][j][z] = y[j - 7][z + 5][i + 3]
     %t0 = bmodelica.equation_template inductions = [%i0, %i1, %i2] attributes {id = "t0"} {
         %0 = bmodelica.variable.get @x : tensor<50x50x50x!bmodelica.real>
         %1 = bmodelica.variable.get @y : tensor<50x50x50x!bmodelica.real>
@@ -40,7 +40,7 @@ bmodelica.model @Test {
         bmodelica.equation_sides %10, %11 : tuple<!bmodelica.real>, tuple<!bmodelica.real>
     }
 
-    // y[z - 4][i + 1][j - 5] = z[i][j][z]
+    // COM: y[z - 4][i + 1][j - 5] = z[i][j][z]
     %t1 = bmodelica.equation_template inductions = [%i0, %i1, %i2] attributes {id = "t1"} {
         %0 = bmodelica.variable.get @y : tensor<50x50x50x!bmodelica.real>
         %1 = bmodelica.variable.get @z : tensor<50x50x50x!bmodelica.real>

@@ -5,7 +5,7 @@
 bmodelica.model @Test {
     bmodelica.variable @x : !bmodelica.variable<20x!bmodelica.real>
 
-    // x[i + 5] = x[14 - i]
+    // COM: x[i + 5] = x[14 - i]
     %t0 = bmodelica.equation_template inductions = [%i] attributes {id = "t0"} {
         %0 = bmodelica.variable.get @x : tensor<20x!bmodelica.real>
         %1 = bmodelica.constant 5 : index

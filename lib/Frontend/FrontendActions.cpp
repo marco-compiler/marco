@@ -1,12 +1,13 @@
 #include "marco/Frontend/FrontendActions.h"
 #include "marco/Codegen/Conversion/Passes.h"
-#include "marco/Codegen/Lowering/BaseModelica/Bridge.h"
 #include "marco/Dialect/BaseModelica/IR/Dialect.h"
 #include "marco/Dialect/BaseModelica/Transforms/AllInterfaces.h"
 #include "marco/Dialect/BaseModelica/Transforms/DerivativesMaterialization.h"
 #include "marco/Dialect/BaseModelica/Transforms/Passes.h"
 #include "marco/Dialect/IDA/IR/Dialect.h"
 #include "marco/Dialect/KINSOL/IR/Dialect.h"
+#include "marco/Dialect/Modelica/IR/Dialect.h"
+#include "marco/Dialect/Modelica/Transforms/Passes.h"
 #include "marco/Dialect/Modeling/IR/Dialect.h"
 #include "marco/Dialect/Runtime/IR/Dialect.h"
 #include "marco/Dialect/Runtime/Transforms/AllInterfaces.h"
@@ -14,8 +15,10 @@
 #include "marco/Frontend/CompilerInstance.h"
 #include "marco/Frontend/Instrumentation/VerificationModelEmitter.h"
 #include "marco/Frontend/Passes.h"
-#include "marco/IO/Command.h"
+#include "marco/Import/BaseModelica/Bridge.h"
+#include "marco/Import/Modelica/Bridge.h"
 #include "marco/Parser/BaseModelica/Parser.h"
+#include "marco/Parser/Modelica/Parser.h"
 #include "mlir/Conversion/Passes.h"
 #include "mlir/Dialect/Affine/Passes.h"
 #include "mlir/Dialect/Bufferization/Pipelines/Passes.h"
@@ -84,158 +87,125 @@ mapOptimizationLevelToCodeGenLevel(llvm::OptimizationLevel level, bool debug) {
 }
 
 namespace marco::frontend {
-bool PreprocessingAction::beginSourceFilesAction() {
-  CompilerInstance &ci = getInstance();
+ASTAction::ASTAction(ASTActionKind action) : action(action) {}
 
-  if (ci.getFrontendOptions().omcBypass) {
-    return true;
-  }
+bool ASTAction::beginSourceFilesAction() {
+  auto &diags = getInstance().getDiagnostics();
 
-  // Use OMC to generate the Base Modelica code.
-  auto omcPath = llvm::sys::findProgramByName("omc");
+  for (const InputFile &input : getCurrentInputs()) {
+    switch (input.getKind().getLanguage()) {
+    case Language::Modelica:
+      if (!parseModelica(input)) {
+        return false;
+      }
 
-  if (!omcPath) {
-    auto &diag = ci.getDiagnostics();
+      break;
 
-    diag.Report(diag.getCustomDiagID(clang::DiagnosticsEngine::Fatal,
-                                     "Can't obtain path to omc executable"));
+    case Language::BaseModelica:
+      if (!parseBaseModelica(input)) {
+        return false;
+      }
 
-    return false;
-  }
+      break;
 
-  Command cmd(*omcPath);
-
-  // Add the input files.
-  for (const InputFile &inputFile : ci.getFrontendOptions().inputs) {
-    if (inputFile.getKind().getLanguage() != Language::Modelica) {
-      auto &diag = ci.getDiagnostics();
-
-      diag.Report(diag.getCustomDiagID(clang::DiagnosticsEngine::Fatal,
-                                       "Invalid input type: flattening can be "
-                                       "performed only on Modelica files"));
+    default:
+      diags.Report(diags.getCustomDiagID(
+          clang::DiagnosticsEngine::Fatal,
+          "Invalid input type: '%0' is neither a Modelica nor a Base Modelica "
+          "file"))
+          << input.getFile();
 
       return false;
     }
-
-    cmd.appendArg(inputFile.getFile().str());
   }
 
-  // Set the model to be flattened.
-  if (const auto &modelName = ci.getSimulationOptions().modelName;
-      modelName.empty()) {
-    auto &diag = ci.getDiagnostics();
-
-    diag.Report(diag.getCustomDiagID(clang::DiagnosticsEngine::Fatal,
-                                     "Model name not specified"));
-  } else {
-    cmd.appendArg("+i=" + ci.getSimulationOptions().modelName);
-  }
-
-  // Enable the output of base Modelica.
-  cmd.appendArg("-f");
-
-  // Add the extra arguments to OMC.
-  for (const auto &arg : ci.getFrontendOptions().omcCustomArgs) {
-    cmd.appendArg(arg);
-  }
-
-  // Create the file in which OMC will write.
-  llvm::SmallVector<char, 128> tmpPath;
-  llvm::sys::path::system_temp_directory(true, tmpPath);
-  llvm::sys::path::append(tmpPath, "marco_omc_%%%%%%.bmo");
-
-  llvm::Expected<llvm::sys::fs::TempFile> tempFile =
-      llvm::sys::fs::TempFile::create(tmpPath);
-
-  if (!tempFile) {
-    auto &diag = ci.getDiagnostics();
-
-    diag.Report(diag.getCustomDiagID(clang::DiagnosticsEngine::Fatal,
-                                     "Can't create OMC output file"));
-
-    return false;
-  }
-
-  // Redirect stdout of omc.
-  cmd.setStdoutRedirect(tempFile->TmpName);
-
-  // Run the command.
-  int resultCode = cmd.exec();
-
-  if (resultCode == EXIT_SUCCESS) {
-    auto buffer = llvm::errorOrToExpected(
-        ci.getFileManager().getBufferForFile(tempFile->TmpName));
-
-    if (!buffer) {
-      auto &diag = ci.getDiagnostics();
-      auto errorCode = llvm::errorToErrorCode(buffer.takeError());
-
-      diag.Report(diag.getCustomDiagID(clang::DiagnosticsEngine::Fatal,
-                                       "Unable to open '%0'. %1"))
-          << tempFile->TmpName << errorCode.message();
-
-      return false;
-    }
-
-    flattened = buffer->get()->getBuffer().str();
-
-    // Overlay the current file system with an in-memory one containing the
-    // Base Modelica source file.
-    auto &fileManager = ci.getFileManager();
-
-    auto inMemoryFS =
-        llvm::makeIntrusiveRefCnt<llvm::vfs::InMemoryFileSystem>();
-
-    inMemoryFS->addFile(
-        tempFile->TmpName, 0,
-        llvm::MemoryBuffer::getMemBuffer(flattened, tempFile->TmpName, false));
-
-    auto overlayFS = llvm::makeIntrusiveRefCnt<llvm::vfs::OverlayFileSystem>(
-        fileManager.getVirtualFileSystemPtr());
-
-    overlayFS->pushOverlay(inMemoryFS);
-    fileManager.setVirtualFileSystem(overlayFS);
-  }
-
-  setCurrentInputs(
-      io::InputFile(tempFile->TmpName,
-                    InputKind(io::Language::BaseModelica, io::Format::Source)));
-
-  if (auto ec = tempFile->discard()) {
-    auto &diag = ci.getDiagnostics();
-
-    diag.Report(
-        diag.getCustomDiagID(clang::DiagnosticsEngine::Fatal,
-                             "Can't erase the temporary OMC output file"));
-
-    return false;
-  }
-
-  return resultCode == EXIT_SUCCESS;
+  return true;
 }
 
-void EmitBaseModelicaAction::executeAction() {
+bool ASTAction::parseModelica(const InputFile &input) {
   CompilerInstance &ci = getInstance();
-  std::unique_ptr<llvm::raw_pwrite_stream> os;
+  auto &diags = ci.getDiagnostics();
+  auto sourceFile = loadSourceFile(input);
 
-  // Get the default output stream, if none was specified.
-  if (ci.isOutputStreamNull()) {
-    if (!(os = ci.createDefaultOutputFile(
-              false, ci.getSimulationOptions().modelName, "bmo"))) {
-      return;
-    }
+  if (!sourceFile) {
+    return false;
   }
 
-  auto inputFile = getCurrentInputs()[0].getFile();
+  parser::modelica::Parser parser(diags, ci.getSourceManager(), sourceFile);
+  auto file = parser.parseStoredDefinition();
+
+  if (!file) {
+    return false;
+  }
+
+  // The files with a within-clause must be added after the ones defining the
+  // enclosing packages. The files with the same depth keep the input order.
+  auto getDepth = [](const ast::modelica::StoredDefinition &definition) {
+    const auto &within = definition.getWithin();
+    return within ? within->parts.size() : 0;
+  };
+
+  auto *position = llvm::partition_point(modelicaASTs, [&](const auto &other) {
+    return getDepth(*other) <= getDepth(*file);
+  });
+
+  modelicaASTs.insert(position, std::move(file));
+  return true;
+}
+
+bool ASTAction::parseBaseModelica(const InputFile &input) {
+  CompilerInstance &ci = getInstance();
+  auto &diags = ci.getDiagnostics();
+
+  if (baseModelicaAST) {
+    diags.Report(diags.getCustomDiagID(
+        clang::DiagnosticsEngine::Fatal,
+        "Invalid input: '%0' can't be added, as at most one Base Modelica "
+        "file is allowed"))
+        << input.getFile();
+
+    return false;
+  }
+
+  auto sourceFile = loadSourceFile(input);
+
+  if (!sourceFile) {
+    return false;
+  }
+
+  parser::bmodelica::Parser parser(diags, ci.getSourceManager(), sourceFile);
+  auto cls = parser.parseRoot();
+
+  if (!cls.has_value()) {
+    return false;
+  }
+
+  baseModelicaAST.reset((*cls).release()->cast<ast::bmodelica::Root>());
+
+  // Base Modelica code encloses the classes in a single top-level package,
+  // which is removed.
+  auto classes = baseModelicaAST->getInnerClasses();
+
+  if (classes.size() == 1 && classes[0]->isa<ast::bmodelica::Package>()) {
+    auto *package = classes[0]->cast<ast::bmodelica::Package>();
+
+    auto newRoot =
+        std::make_unique<ast::bmodelica::Root>(baseModelicaAST->getLocation());
+
+    newRoot->setInnerClasses(package->getInnerClasses());
+    baseModelicaAST = std::move(newRoot);
+  }
+
+  return true;
+}
+
+std::shared_ptr<SourceFile> ASTAction::loadSourceFile(const InputFile &input) {
+  CompilerInstance &ci = getInstance();
+  auto &diags = ci.getDiagnostics();
   auto &fileManager = ci.getFileManager();
+  llvm::StringRef inputFile = input.getFile();
 
-  auto fileBuffer =
-      llvm::errorOrToExpected(fileManager.getBufferForFile(inputFile));
-
-  if (!fileBuffer) {
-    auto &diags = ci.getDiagnostics();
-    auto errorCode = llvm::errorToErrorCode(fileBuffer.takeError());
-
+  auto reportError = [&](std::error_code errorCode) {
     if (inputFile != "-") {
       diags.Report(clang::diag::err_fe_error_reading)
           << inputFile << errorCode.message();
@@ -243,90 +213,30 @@ void EmitBaseModelicaAction::executeAction() {
       diags.Report(clang::diag::err_fe_error_reading_stdin)
           << errorCode.message();
     }
-
-    return;
-  }
-
-  *os << fileBuffer->get()->getBuffer().str();
-}
-
-ASTAction::ASTAction(ASTActionKind action) : action(action) {}
-
-bool ASTAction::beginSourceFilesAction() {
-  if (!PreprocessingAction::beginSourceFilesAction()) {
-    return false;
-  }
-
-  CompilerInstance &ci = getInstance();
-  auto &diags = ci.getDiagnostics();
-
-  // Parse the source code.
-  auto &fileManager = ci.getFileManager();
-  auto inputFile = getCurrentInputs()[0].getFile();
+  };
 
   auto fileRef = inputFile == "-" ? fileManager.getSTDIN()
                                   : fileManager.getFileRef(inputFile, true);
 
   if (!fileRef) {
-    auto errorCode = llvm::errorToErrorCode(fileRef.takeError());
-
-    if (inputFile != "-") {
-      diags.Report(clang::diag::err_fe_error_reading)
-          << inputFile << errorCode.message();
-    } else {
-      diags.Report(clang::diag::err_fe_error_reading_stdin)
-          << errorCode.message();
-    }
-
-    return false;
+    reportError(llvm::errorToErrorCode(fileRef.takeError()));
+    return nullptr;
   }
 
   ci.getSourceManager().createFileID(*fileRef, clang::SourceLocation(),
                                      clang::SrcMgr::C_User);
 
-  auto sourceFile = std::make_shared<SourceFile>(inputFile);
-
   auto fileBuffer = fileManager.getBufferForFile(*fileRef);
 
   if (!fileBuffer) {
-    auto errorCode = llvm::errorToErrorCode(fileRef.takeError());
-
-    if (inputFile != "-") {
-      diags.Report(clang::diag::err_fe_error_reading)
-          << inputFile << errorCode.message();
-    } else {
-      diags.Report(clang::diag::err_fe_error_reading_stdin)
-          << errorCode.message();
-    }
-
-    return false;
+    reportError(fileBuffer.getError());
+    return nullptr;
   }
 
+  auto sourceFile = std::make_shared<SourceFile>(inputFile);
   sourceFile->setMemoryBuffer(fileBuffer->get());
-  parser::bmodelica::Parser parser(diags, ci.getSourceManager(), sourceFile);
-  auto cls = parser.parseRoot();
-
-  if (!cls.has_value()) {
-    diags.Report(diags.getCustomDiagID(clang::DiagnosticsEngine::Fatal,
-                                       "AST generation failed"));
-
-    return false;
-  }
-
-  ast = std::move(*cls);
-
-  if (!ci.getFrontendOptions().omcBypass) {
-    // Remove the outer package.
-    auto *root = ast->cast<ast::bmodelica::Root>();
-    assert(root->getInnerClasses().size() == 1);
-    assert(root->getInnerClasses()[0]->isa<ast::bmodelica::Package>());
-    auto *package = root->getInnerClasses()[0]->cast<ast::bmodelica::Package>();
-    auto newRoot = std::make_unique<ast::bmodelica::Root>(root->getLocation());
-    newRoot->setInnerClasses(package->getInnerClasses());
-    ast = std::move(newRoot);
-  }
-
-  return true;
+  sourceBuffers.push_back(std::move(*fileBuffer));
+  return sourceFile;
 }
 
 EmitASTAction::EmitASTAction() : ASTAction(ASTActionKind::Parse) {}
@@ -344,7 +254,24 @@ void EmitASTAction::executeAction() {
   }
 
   // Get the JSON object for the AST.
-  llvm::json::Value json = ast->toJSON();
+  llvm::json::Array files;
+
+  if (baseModelicaAST) {
+    files.push_back(baseModelicaAST->toJSON());
+  }
+
+  for (const auto &file : modelicaASTs) {
+    files.push_back(file->toJSON());
+  }
+
+  // A single file is printed on its own, without an enclosing array.
+  llvm::json::Value json = nullptr;
+
+  if (files.size() == 1) {
+    json = std::move(files.front());
+  } else {
+    json = std::move(files);
+  }
 
   // Print the JSON object to file.
   if (ci.isOutputStreamNull()) {
@@ -435,12 +362,12 @@ bool CodeGenAction::beginSourceFilesAction() {
     return false;
   }
 
-  if (action == CodeGenActionKind::GenerateMLIR) {
-    return generateMLIR();
-  }
-
   if (action == CodeGenActionKind::GenerateMLIRModelica) {
     return generateMLIRModelica();
+  }
+
+  if (action == CodeGenActionKind::GenerateMLIRBaseModelica) {
+    return generateMLIRBaseModelica();
   }
 
   if (action == CodeGenActionKind::GenerateMLIRLLVM) {
@@ -527,7 +454,7 @@ void CodeGenAction::registerMLIRDialects() {
 
   // Register the custom dialects.
   mlirDialectRegistry
-      .insert<mlir::modeling::ModelingDialect,
+      .insert<mlir::modeling::ModelingDialect, mlir::modelica::ModelicaDialect,
               mlir::bmodelica::BaseModelicaDialect, mlir::ida::IDADialect,
               mlir::kinsol::KINSOLDialect, mlir::runtime::RuntimeDialect>();
 }
@@ -589,6 +516,16 @@ bool CodeGenAction::generateMLIR() {
 
   if (getCurrentInputs()[0].getKind().getLanguage() == Language::MLIR) {
     // If the input is an MLIR file, parse it.
+    if (getCurrentInputs().size() > 1) {
+      auto &diags = ci.getDiagnostics();
+
+      diags.Report(diags.getCustomDiagID(
+          clang::DiagnosticsEngine::Fatal,
+          "Invalid input: MLIR files can't be combined with other files"));
+
+      return false;
+    }
+
     llvm::SourceMgr sourceMgr;
 
     auto &fileManager = ci.getFileManager();
@@ -619,7 +556,7 @@ bool CodeGenAction::generateMLIR() {
 
     if (!fileBuffer) {
       auto &diags = ci.getDiagnostics();
-      auto errorCode = llvm::errorToErrorCode(fileRef.takeError());
+      auto errorCode = fileBuffer.getError();
 
       if (inputFile != "-") {
         diags.Report(clang::diag::err_fe_error_reading)
@@ -656,14 +593,42 @@ bool CodeGenAction::generateMLIR() {
       return false;
     }
 
-    // Convert the AST to MLIR.
-    marco::codegen::lowering::bmodelica::Bridge bridge(getMLIRContext());
-    if (!bridge.lower(*ast->cast<ast::bmodelica::Root>())) {
+    // Lower the Base Modelica file. The bridge also creates the module, which
+    // is left empty if there is no such file.
+    marco::import::bmodelica::Bridge bridge(getMLIRContext());
+
+    if (baseModelicaAST && !bridge.lower(*baseModelicaAST)) {
       return false;
     }
 
     mlirModule = std::move(bridge.getMLIRModule());
+
+    // Lower the classes of the Modelica files to the Modelica dialect.
+    if (!modelicaASTs.empty()) {
+      import::modelica::Bridge modelicaBridge(getMLIRContext());
+
+      for (const auto &file : modelicaASTs) {
+        if (mlir::failed(modelicaBridge.addFile(*file))) {
+          return false;
+        }
+      }
+
+      if (mlir::failed(modelicaBridge.lower(*mlirModule))) {
+        auto &diags = ci.getDiagnostics();
+
+        diags.Report(diags.getCustomDiagID(clang::DiagnosticsEngine::Fatal,
+                                           "Lowering of the classes failed"));
+
+        return false;
+      }
+    }
   }
+
+  return finalizeMLIRModule();
+}
+
+bool CodeGenAction::finalizeMLIRModule() {
+  CompilerInstance &ci = getInstance();
 
   // Set target triple and data layout inside the MLIR module.
   setMLIRModuleTargetTriple();
@@ -687,12 +652,67 @@ bool CodeGenAction::generateMLIR() {
 
 bool CodeGenAction::generateMLIRModelica() { return generateMLIR(); }
 
+bool CodeGenAction::generateMLIRBaseModelica() {
+  if (!generateMLIR()) {
+    return false;
+  }
+
+  mlir::PassManager pm(&getMLIRContext());
+  configureMLIRPassManager(pm);
+  buildMLIRBaseModelicaGenerationPipeline(pm);
+
+  return mlir::succeeded(pm.run(*mlirModule));
+}
+
+void CodeGenAction::buildMLIRBaseModelicaGenerationPipeline(
+    mlir::PassManager &pm) {
+  // The name of the model is ignored if all the sources are in Base Modelica.
+  llvm::StringRef modelName;
+
+  if (!modelicaASTs.empty()) {
+    buildMLIRFlatteningPipeline(pm);
+    pm.addPass(mlir::modelica::createEquationExpansionPass());
+    pm.addPass(mlir::modelica::createConversionPreparationPass());
+    pm.addPass(mlir::modelica::createIfEquationToExpressionPass());
+    pm.addPass(mlir::createModelicaToBaseModelicaConversionPass());
+    modelName = getInstance().getSimulationOptions().modelName;
+  }
+
+  pm.addPass(std::make_unique<SingleModelVerifierPass>(modelName));
+}
+
 bool CodeGenAction::generateMLIRLLVM() {
   if (!generateMLIR()) {
     return false;
   }
 
   mlir::PassManager pm(&getMLIRContext());
+  configureMLIRPassManager(pm);
+  CompilerInstance &ci = getInstance();
+
+  auto onFailureFn = llvm::make_scope_exit([&] {
+    if (ci.getFrontendOptions().printIROnFailure) {
+      llvm::errs() << *mlirModule << "\n";
+    }
+  });
+
+  // Build the pipeline.
+  buildMLIRBaseModelicaGenerationPipeline(pm);
+
+  buildMLIRModelCanonicalizationPipeline(pm);
+  buildMLIRModelSolvingPipeline(pm);
+  buildMLIRLoweringPipeline(pm);
+
+  // Run the passes.
+  if (mlir::failed(pm.run(*mlirModule))) {
+    return false;
+  }
+
+  onFailureFn.release();
+  return true;
+}
+
+void CodeGenAction::configureMLIRPassManager(mlir::PassManager &pm) {
   CompilerInstance &ci = getInstance();
 
   // Enable verification in case of a debug build.
@@ -725,25 +745,6 @@ bool CodeGenAction::generateMLIRLLVM() {
     pm.enableIRPrinting(shouldPrintBeforePass, shouldPrintAfterPass, true,
                         false, false, llvm::errs());
   }
-
-  auto onFailureFn = llvm::make_scope_exit([&] {
-    if (ci.getFrontendOptions().printIROnFailure) {
-      llvm::errs() << *mlirModule << "\n";
-    }
-  });
-
-  // Build the pipeline.
-  buildMLIRModelCanonicalizationPipeline(pm);
-  buildMLIRModelSolvingPipeline(pm);
-  buildMLIRLoweringPipeline(pm);
-
-  // Run the passes.
-  if (mlir::failed(pm.run(*mlirModule))) {
-    return false;
-  }
-
-  onFailureFn.release();
-  return true;
 }
 
 void CodeGenAction::setMLIRModuleTargetTriple() {
@@ -839,6 +840,12 @@ mlir::DataLayoutSpecInterface CodeGenAction::buildBaseModelicaDataLayoutSpec() {
                       getInstance().getCodeGenOptions().bitWidth)));
 
   return mlir::DataLayoutSpecAttr::get(&getMLIRContext(), entries);
+}
+
+void CodeGenAction::buildMLIRFlatteningPipeline(mlir::PassManager &pm) {
+  pm.addPass(createMLIRInstantiationPass());
+  pm.addPass(mlir::modelica::createConnectionExpansionPass());
+  pm.addPass(mlir::modelica::createFlatteningPass());
 }
 
 void CodeGenAction::buildMLIRModelCanonicalizationPipeline(
@@ -1016,6 +1023,9 @@ void CodeGenAction::buildMLIRLoweringPipeline(mlir::PassManager &pm) {
   pm.addPass(createMLIRBaseModelicaToRuntimeConversionPass());
 
   pm.addPass(createMLIRFunctionScalarizationPass());
+
+  // The calls must have all their arguments for the casts to be inserted.
+  pm.addPass(mlir::bmodelica::createFunctionDefaultValuesConversionPass());
   pm.addPass(mlir::bmodelica::createExplicitCastInsertionPass());
 
   if (ci.getCodeGenOptions().runtimeVerification) {
@@ -1027,7 +1037,6 @@ void CodeGenAction::buildMLIRLoweringPipeline(mlir::PassManager &pm) {
     pm.addNestedPass<mlir::func::FuncOp>(mlir::createCSEPass());
   }
 
-  pm.addPass(mlir::bmodelica::createFunctionDefaultValuesConversionPass());
   pm.addPass(mlir::createBaseModelicaToCFConversionPass());
 
   if (ci.getCodeGenOptions().inlining) {
@@ -1146,6 +1155,12 @@ void CodeGenAction::buildMLIRLoweringPipeline(mlir::PassManager &pm) {
 
   pm.addNestedPass<mlir::LLVM::LLVMFuncOp>(
       mlir::LLVM::createLLVMLegalizeForExportPass());
+}
+
+std::unique_ptr<mlir::Pass> CodeGenAction::createMLIRInstantiationPass() {
+  mlir::modelica::InstantiationPassOptions options;
+  options.modelName = getInstance().getSimulationOptions().modelName;
+  return mlir::modelica::createInstantiationPass(options);
 }
 
 std::unique_ptr<mlir::Pass> CodeGenAction::createMLIRMatchingPass() {
@@ -1269,8 +1284,9 @@ void CodeGenAction::buildMLIRBufferDeallocationPipeline(
   pm.addNestedPass<mlir::func::FuncOp>(
       mlir::bufferization::createBufferDeallocationSimplificationPass());
 
-  pm.addNestedPass<mlir::func::FuncOp>(
-      mlir::bufferization::createLowerDeallocationsPass());
+  // The general case needs a helper function, which can be created only when
+  // operating on the module.
+  pm.addPass(mlir::bufferization::createLowerDeallocationsPass());
 }
 
 void CodeGenAction::addMLIRLoopTilingPass(mlir::OpPassManager &pm) {
@@ -1321,6 +1337,16 @@ bool CodeGenAction::generateLLVMIR() {
 
   if (getCurrentInputs()[0].getKind().getLanguage() == Language::LLVM_IR) {
     // If the input is an LLVM file, parse it return.
+    if (getCurrentInputs().size() > 1) {
+      auto &diags = ci.getDiagnostics();
+
+      diags.Report(diags.getCustomDiagID(
+          clang::DiagnosticsEngine::Fatal,
+          "Invalid input: LLVM-IR files can't be combined with other files"));
+
+      return false;
+    }
+
     llvm::SMDiagnostic err;
 
     llvmModule = llvm::parseIRFile(getCurrentInputs()[0].getFile(), err,
@@ -1550,27 +1576,6 @@ void CodeGenAction::emitBackendOutput(clang::BackendAction backendAction,
   delete tlii;
 }
 
-EmitMLIRAction::EmitMLIRAction()
-    : CodeGenAction(CodeGenActionKind::GenerateMLIR) {}
-
-void EmitMLIRAction::executeAction() {
-  CompilerInstance &ci = getInstance();
-  std::unique_ptr<llvm::raw_pwrite_stream> os;
-
-  // Get the default output stream, if none was specified.
-  if (ci.isOutputStreamNull()) {
-    auto fileOrBufferNames = getCurrentFilesOrBufferNames();
-
-    if (!(os = ci.createDefaultOutputFile(
-              false, ci.getSimulationOptions().modelName, "mlir"))) {
-      return;
-    }
-  }
-
-  // Emit MLIR.
-  mlirModule->print(ci.isOutputStreamNull() ? *os : ci.getOutputStream());
-}
-
 EmitMLIRModelicaAction::EmitMLIRModelicaAction()
     : CodeGenAction(CodeGenActionKind::GenerateMLIRModelica) {}
 
@@ -1584,6 +1589,25 @@ void EmitMLIRModelicaAction::executeAction() {
 
     if (!(os = ci.createDefaultOutputFile(
               false, ci.getSimulationOptions().modelName, "mo.mlir"))) {
+      return;
+    }
+  }
+
+  // Emit MLIR.
+  mlirModule->print(ci.isOutputStreamNull() ? *os : ci.getOutputStream());
+}
+
+EmitMLIRBaseModelicaAction::EmitMLIRBaseModelicaAction()
+    : CodeGenAction(CodeGenActionKind::GenerateMLIRBaseModelica) {}
+
+void EmitMLIRBaseModelicaAction::executeAction() {
+  CompilerInstance &ci = getInstance();
+  std::unique_ptr<llvm::raw_pwrite_stream> os;
+
+  // Get the default output stream, if none was specified.
+  if (ci.isOutputStreamNull()) {
+    if (!(os = ci.createDefaultOutputFile(
+              false, ci.getSimulationOptions().modelName, "bmo.mlir"))) {
       return;
     }
   }

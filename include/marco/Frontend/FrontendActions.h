@@ -2,6 +2,7 @@
 #define MARCO_FRONTEND_FRONTENDACTIONS_H
 
 #include "marco/AST/BaseModelica/AST.h"
+#include "marco/AST/Modelica/AST.h"
 #include "marco/Frontend/DiagnosticHandler.h"
 #include "marco/Frontend/FrontendAction.h"
 #include "marco/IO/InputFile.h"
@@ -33,29 +34,12 @@ private:
 };
 
 //===---------------------------------------------------------------------===//
-// Preprocessing actions
-//===---------------------------------------------------------------------===//
-
-class PreprocessingAction : public FrontendAction {
-public:
-  bool beginSourceFilesAction() override;
-
-protected:
-  std::string flattened;
-};
-
-class EmitBaseModelicaAction : public PreprocessingAction {
-public:
-  void executeAction() override;
-};
-
-//===---------------------------------------------------------------------===//
 // AST actions
 //===---------------------------------------------------------------------===//
 
 enum class ASTActionKind { Parse };
 
-class ASTAction : public PreprocessingAction {
+class ASTAction : public FrontendAction {
 protected:
   explicit ASTAction(ASTActionKind action);
 
@@ -63,10 +47,32 @@ public:
   bool beginSourceFilesAction() override;
 
 private:
+  /// Parse a Modelica file. Its AST is placed after the ones of the files
+  /// defining its enclosing packages.
+  bool parseModelica(const io::InputFile &input);
+
+  /// Parse the Base Modelica file, of which there can be at most one,
+  /// removing the top-level package enclosing its classes.
+  bool parseBaseModelica(const io::InputFile &input);
+
+  /// Load a source file, keeping its buffer alive. Returns a null pointer if
+  /// the file can't be read.
+  std::shared_ptr<SourceFile> loadSourceFile(const io::InputFile &input);
+
+private:
   ASTActionKind action;
 
+  /// The buffers of the source files, which must outlive the ASTs.
+  llvm::SmallVector<std::unique_ptr<llvm::MemoryBuffer>> sourceBuffers;
+
 protected:
-  std::unique_ptr<ast::ASTNode> ast;
+  /// The ASTs of the Modelica source files. The files with a within-clause
+  /// follow the ones defining the enclosing packages.
+  llvm::SmallVector<std::unique_ptr<ast::modelica::StoredDefinition>>
+      modelicaASTs;
+
+  /// The AST of the Base Modelica source file, if any.
+  std::unique_ptr<ast::bmodelica::Root> baseModelicaAST;
 };
 
 class EmitASTAction : public ASTAction {
@@ -81,8 +87,8 @@ public:
 //===---------------------------------------------------------------------===//
 
 enum class CodeGenActionKind {
-  GenerateMLIR,
   GenerateMLIRModelica,
+  GenerateMLIRBaseModelica,
   GenerateMLIRLLVM,
   GenerateLLVMIR
 };
@@ -132,12 +138,26 @@ protected:
   llvm::LLVMContext &getLLVMContext();
 
   /// Parse MLIR from the source file if in MLIR format, or generate it
-  /// according to the source file type.
+  /// according to the source file type. Modelica classes are lowered to the
+  /// Modelica dialect, without flattening the model.
   bool generateMLIR();
 
   /// Parse MLIR from the source file if in MLIR format (or generate it)
-  /// and obtain the Modelica dialect.
+  /// and obtain the Modelica dialect. Base Modelica sources are lowered
+  /// directly to the Base Modelica dialect.
   bool generateMLIRModelica();
+
+  /// Parse MLIR from the source file if in MLIR format (or generate it)
+  /// and obtain the Base Modelica dialect.
+  bool generateMLIRBaseModelica();
+
+  /// Build the pipeline leading to a module in Base Modelica with a single
+  /// model. Modelica and Base Modelica classes can be mixed.
+  void buildMLIRBaseModelicaGenerationPipeline(mlir::PassManager &pm);
+
+  /// Set the target triple and the data layout inside the MLIR module, and
+  /// verify it.
+  bool finalizeMLIRModule();
 
   /// Parse MLIR from the source file if in MLIR format (or generate it)
   /// and obtain the LLVM dialect.
@@ -155,6 +175,13 @@ protected:
   /// @name Pipelines.
   /// {
 
+  /// Set up the pass manager according to the frontend options.
+  void configureMLIRPassManager(mlir::PassManager &pm);
+
+  /// Build the pipeline used to flatten the model, starting from the classes
+  /// in the Modelica dialect.
+  void buildMLIRFlatteningPipeline(mlir::PassManager &pm);
+
   /// Build the pipeline used to bring the model into a canonical form.
   void buildMLIRModelCanonicalizationPipeline(mlir::PassManager &pm);
 
@@ -168,9 +195,12 @@ protected:
   /// @name Modelica passes.
   /// {
 
+  std::unique_ptr<mlir::Pass> createMLIRInstantiationPass();
+
   std::unique_ptr<mlir::Pass> createMLIRMatchingPass();
 
   std::unique_ptr<mlir::Pass> createMLIRFunctionScalarizationPass();
+
   std::unique_ptr<mlir::Pass> createMLIRRungeKuttaPass(llvm::StringRef variant);
   std::unique_ptr<mlir::Pass> createMLIREulerForwardPass();
   std::unique_ptr<mlir::Pass> createMLIRIDAPass();
@@ -241,16 +271,16 @@ protected:
   std::unique_ptr<llvm::Module> llvmModule;
 };
 
-class EmitMLIRAction : public CodeGenAction {
+class EmitMLIRModelicaAction : public CodeGenAction {
 public:
-  EmitMLIRAction();
+  EmitMLIRModelicaAction();
 
   void executeAction() override;
 };
 
-class EmitMLIRModelicaAction : public CodeGenAction {
+class EmitMLIRBaseModelicaAction : public CodeGenAction {
 public:
-  EmitMLIRModelicaAction();
+  EmitMLIRBaseModelicaAction();
 
   void executeAction() override;
 };

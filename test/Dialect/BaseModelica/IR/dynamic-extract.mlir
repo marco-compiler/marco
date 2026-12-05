@@ -1,7 +1,7 @@
 // RUN: marco-opt %s | FileCheck %s
 
-// The constant indices of the dimensions whose sizes are not known at compile
-// time are not checked.
+// COM: The constant indices of the dimensions whose sizes are not known at
+// COM: compile time are not checked.
 
 // CHECK-LABEL: @dynamic
 // CHECK: bmodelica.tensor.extract

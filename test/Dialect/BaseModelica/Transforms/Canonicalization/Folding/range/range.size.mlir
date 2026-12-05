@@ -52,7 +52,7 @@ func.func @RealNegativeStep() -> index {
 
 // -----
 
-// The range is empty, although its bounds are closer than the step.
+// COM: The range is empty, although its bounds are closer than the step.
 
 // CHECK-LABEL: @emptyRange
 

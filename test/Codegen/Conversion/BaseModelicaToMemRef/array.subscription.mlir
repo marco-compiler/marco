@@ -1,6 +1,6 @@
 // RUN: marco-opt %s --split-input-file --convert-bmodelica-to-memref | FileCheck %s
 
-// Scalar indices.
+// COM: Scalar indices.
 
 // CHECK-LABEL: @foo
 // CHECK-SAME: (%[[arg0:.*]]: !bmodelica.array<6x5x4x3x2x!bmodelica.int>) -> !bmodelica.array<4x3x2x!bmodelica.int>
@@ -21,7 +21,7 @@ func.func @foo(%arg0: !bmodelica.array<6x5x4x3x2x!bmodelica.int>) -> !bmodelica.
 
 // -----
 
-// Slicing.
+// COM: Slicing.
 
 // CHECK-LABEL: @foo
 // CHECK-SAME: (%[[arg0:.*]]: !bmodelica.array<6x5x4x3x2x!bmodelica.int>) -> !bmodelica.array<?x?x4x3x2x!bmodelica.int>

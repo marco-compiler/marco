@@ -64,6 +64,14 @@ mlir::LogicalResult AutomaticDifferentiationPass::createTimeDerFunctions(
     auto derivativeAttr = functionOp.getDerivativeAttr();
     uint64_t order = functionOp.getTimeDerivativeOrder();
 
+    // The derivatives provided by the user are kept.
+    if (resolveSymbol<FunctionOp>(
+            moduleOp, symbolTableCollection,
+            mlir::FlatSymbolRefAttr::get(builder.getContext(),
+                                         derivativeAttr.getName()))) {
+      continue;
+    }
+
     if (!ad::forward::createFunctionTimeDerivative(
             builder, symbolTableCollection, state, functionOp, order,
             derivativeAttr.getName(), derivativeAttr.getOrder())) {

@@ -1,6 +1,6 @@
 // RUN: marco-opt %s | marco-opt | FileCheck %s
 
-// The types of the ranges are printed in a form that can be parsed back.
+// COM: The types of the ranges are printed in a form that can be parsed back.
 
 // CHECK-LABEL: @ranges
 // CHECK: bmodelica.range.bounded {{.*}} -> !bmodelica<range !bmodelica.int>
