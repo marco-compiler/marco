@@ -302,7 +302,7 @@ public:
         }
 
         // Prefer invertible read access functions.
-        llvm::sort(cachedWriteAccesses[equationDescriptor],
+        llvm::sort(cachedReadAccesses[equationDescriptor],
                    [](const Access &first, const Access &second) {
                      return first.getAccessFunction().isInvertible() &&
                             !second.getAccessFunction().isInvertible();
@@ -384,7 +384,7 @@ public:
         }
 
         // Prefer invertible read access functions.
-        llvm::sort(cachedWriteAccesses[equationDescriptor],
+        llvm::sort(cachedReadAccesses[equationDescriptor],
                    [](const Access &first, const Access &second) {
                      return first.getAccessFunction().isInvertible() &&
                             !second.getAccessFunction().isInvertible();
