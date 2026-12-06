@@ -722,6 +722,17 @@ void CodeGenAction::configureMLIRPassManager(mlir::PassManager &pm) {
   pm.enableVerifier(true);
 #endif
 
+  // Apply the options received through -mmlir, if any. They are registered
+  // only in that case. This does not alter the multithreading setting of the
+  // context.
+  if (!ci.getFrontendOptions().mlirArgs.empty() &&
+      mlir::failed(mlir::applyPassManagerCLOptions(pm))) {
+    auto &diags = ci.getDiagnostics();
+
+    diags.Report(diags.getCustomDiagID(clang::DiagnosticsEngine::Error,
+                                       "Invalid MLIR pass manager options"));
+  }
+
   // If requested, print the statistics.
   if (ci.getFrontendOptions().printStatistics) {
     pm.enableTiming();
