@@ -24,7 +24,7 @@ public:
     mlir::Operation *variable;
 
     /// Position of the node in the graph, following the insertion order of
-    /// the variables. The entry node has index 0.
+    /// the variables.
     size_t index;
   };
 

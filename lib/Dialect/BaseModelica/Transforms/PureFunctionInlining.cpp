@@ -19,9 +19,10 @@ class CallGraph {
 public:
   /// A node of the graph.
   struct Node {
-    Node() : graph(nullptr), op(nullptr) {}
+    Node() : graph(nullptr), op(nullptr), index(0) {}
 
-    Node(const CallGraph *graph, mlir::Operation *op) : graph(graph), op(op) {}
+    Node(const CallGraph *graph, mlir::Operation *op, size_t index = 0)
+        : graph(graph), op(op), index(index) {}
 
     bool operator==(const Node &other) const {
       return graph == other.graph && op == other.op;
@@ -31,25 +32,20 @@ public:
       return graph != other.graph || op != other.op;
     }
 
-    bool operator<(const Node &other) const {
-      if (op == nullptr) {
-        return true;
-      }
-
-      if (other.op == nullptr) {
-        return false;
-      }
-
-      return op < other.op;
-    }
+    /// Order the nodes according to their insertion index.
+    bool operator<(const Node &other) const { return index < other.index; }
 
     const CallGraph *graph;
     mlir::Operation *op;
+
+    /// Position of the node in the graph, following the insertion order of
+    /// the functions.
+    size_t index;
   };
 
   CallGraph() {
     // Entry node, which is connected to every other node.
-    nodes.emplace_back(this, nullptr);
+    nodes.emplace_back(this, nullptr, 0);
 
     // Ensure that the set of children for the entry node exists, even in
     // case of no other nodes.
@@ -60,7 +56,7 @@ public:
 
   void addNode(FunctionOp functionOp) {
     assert(functionOp != nullptr);
-    Node node(this, functionOp.getOperation());
+    Node node(this, functionOp.getOperation(), nodes.size());
     nodes.push_back(node);
     nodesByOp[functionOp.getOperation()] = node;
 
