@@ -1,0 +1,6 @@
+[submodule "deps/marco-runtime"]
+	path = deps/marco-runtime
+	url = https://github.com/marco-compiler/marco-runtime.git
+[submodule "deps/llvm-project"]
+	path = deps/llvm-project
+	url = https://github.com/marco-compiler/llvm-project.git

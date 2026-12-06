@@ -2,6 +2,18 @@
 We provide here directions to install MARCO on Linux and macOS.
 The commands for installing some packages are based on the `apt` package manager, but they can be easily adapted to others.
 
+## Getting the sources
+The LLVM project and the runtime libraries are tracked as git submodules within the `deps` folder.
+Clone the repository and then fetch its submodules:
+
+```bash
+git clone https://github.com/marco-compiler/marco.git
+cd marco
+git submodule update --init --recursive
+```
+
+The last command must also be run whenever the submodules are updated (for example after a `git pull`).
+
 ## Requirements
 ### LLVM
 MARCO has been though as a standalone project and thus does not live inside the LLVM repository.
@@ -16,16 +28,13 @@ The `LLVM_INSTALL_PATH` variable must be set to the desired installation path.
 It is also suggested to use Ninja as Makefiles generator, and the `-DLLVM_PARALLEL_{COMPILE,LINK}_JOBS` variables to control the use of machine resources.
 See the official LLVM CMake configuration [guide](https://llvm.org/docs/CMake.html) for further details.
 
-```bash
-# Use the commit specified in the .jenkins/llvm_version.txt file of the MARCO repository.
-LLVM_COMMIT=llvm_commit
+The sources are the ones of the `deps/llvm-project` submodule, which is already set to the commit required by MARCO.
 
+```bash
 # Set the installation path.
 LLVM_INSTALL_PATH=llvm_install_path
 
-git clone https://github.com/marco-compiler/llvm-project.git
-cd llvm-project
-git checkout ${LLVM_COMMIT}
+cd marco/deps/llvm-project
 mkdir build && cd build
 
 cmake \
@@ -53,6 +62,7 @@ pip install lit
 The runtime libraries project provides the libraries to be linked while generating the simulation binary.
 They are not strictly needed for building the compiler and, if not installed, the regression test suite of MARCO will
 just skip the simulation tests.
+Their sources are the ones of the `deps/marco-runtime` submodule, which is already set to the commit required by MARCO.
 The instructions for the compilation and installation of the libraries can be found in
 the [dedicated repository](https://github.com/marco-compiler/marco-runtime).
 
