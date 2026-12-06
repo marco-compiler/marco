@@ -6,7 +6,10 @@
 #include "marco/Modeling/SingleEntryDigraph.h"
 #include "marco/Modeling/SingleEntryWeaklyConnectedDigraph.h"
 #include "mlir/IR/Threading.h"
+#include "llvm/ADT/MapVector.h"
 #include "llvm/ADT/SCCIterator.h"
+#include "llvm/ADT/SmallVector.h"
+#include <optional>
 #include <type_traits>
 
 namespace marco::modeling {
@@ -165,79 +168,86 @@ private:
   addEquationsAndMapWrites(llvm::ArrayRef<EquationProperty> equations) {
     std::vector<EquationDescriptor> vertices;
 
-    // Differentiate the mutexes to enable more parallelism.
-    std::mutex graphMutex;
-    std::mutex writesMapMutex;
+    // Add the vertices sequentially, so that their order (and thus the order
+    // of the graph visits) only depends on the order of the equations.
+    for (const EquationProperty &equationProperty : equations) {
+      vertices.push_back(graph->addVertex(Equation(equationProperty)));
+    }
 
-    auto mapFn = [&](const EquationProperty &equationProperty) {
-      std::unique_lock<std::mutex> graphLockGuard(graphMutex);
-
-      EquationDescriptor descriptor =
-          graph->addVertex(Equation(equationProperty));
-
-      vertices.push_back(descriptor);
-      const Equation &equation = (*graph)[descriptor];
-      graphLockGuard.unlock();
-
-      mapWrite(writesMapMutex, equation, descriptor);
-    };
-
-    mlir::parallelForEach(getContext(), equations, mapFn);
+    mapWrites(vertices);
     return vertices;
   }
 
   void mapWrites() {
-    // Differentiate the mutexes to enable more parallelism.
-    std::mutex graphMutex;
-    std::mutex writesMapMutex;
+    llvm::SmallVector<EquationDescriptor> vertices(equationsBegin(),
+                                                   equationsEnd());
 
-    auto mapFn = [&](EquationDescriptor descriptor) {
-      std::unique_lock<std::mutex> graphLockGuard(graphMutex);
-      const Equation &equation = (*graph)[descriptor];
-      graphLockGuard.unlock();
-
-      mapWrite(writesMapMutex, equation, descriptor);
-    };
-
-    mlir::parallelForEach(getContext(), equationsBegin(), equationsEnd(),
-                          mapFn);
+    mapWrites(vertices);
   }
 
-  void mapWrite(std::mutex &writesMapMutex, const Equation &equation,
-                EquationDescriptor equationDescriptor) {
-    std::vector<Access> writeAccesses = equation.getWrites();
-    IndexSet writtenIndices;
+  /// Map the writes of the given equations.
+  /// The written indices are computed in parallel, while the writes map is
+  /// populated sequentially according to the order of the equations.
+  void mapWrites(llvm::ArrayRef<EquationDescriptor> vertices) {
+    llvm::SmallVector<std::optional<std::pair<VariableId, IndexSet>>>
+        writtenIndices(vertices.size());
 
-    if (!writeAccesses.empty()) {
-      for (const Access &writeAccess : writeAccesses) {
-        const auto &accessFunction = writeAccess.getAccessFunction();
-        writtenIndices += accessFunction.map(equation.getIterationRanges());
+    mlir::parallelFor(getContext(), 0, vertices.size(), [&](size_t i) {
+      writtenIndices[i] = getWrittenIndices((*graph)[vertices[i]]);
+    });
+
+    for (size_t i = 0, e = vertices.size(); i < e; ++i) {
+      if (!writtenIndices[i]) {
+        continue;
       }
 
-      std::unique_lock<std::mutex> writesMapLockGuard(writesMapMutex);
+      const auto &[variableId, indices] = *writtenIndices[i];
 
-      for (const MultidimensionalRange &writtenIndicesRange : llvm::make_range(
-               writtenIndices.rangesBegin(), writtenIndices.rangesEnd())) {
-        writesMap[writeAccesses[0].getVariable()].insert(
-            WriteInfo(*graph, writeAccesses[0].getVariable(),
-                      writtenIndicesRange, equationDescriptor));
+      for (const MultidimensionalRange &writtenIndicesRange :
+           llvm::make_range(indices.rangesBegin(), indices.rangesEnd())) {
+        writesMap[variableId].insert(
+            WriteInfo(*graph, variableId, writtenIndicesRange, vertices[i]));
       }
     }
+  }
+
+  /// Get the variable written by an equation, together with the written
+  /// indices.
+  std::optional<std::pair<VariableId, IndexSet>>
+  getWrittenIndices(const Equation &equation) const {
+    std::vector<Access> writeAccesses = equation.getWrites();
+
+    if (writeAccesses.empty()) {
+      return std::nullopt;
+    }
+
+    IndexSet writtenIndices;
+
+    for (const Access &writeAccess : writeAccesses) {
+      const auto &accessFunction = writeAccess.getAccessFunction();
+      writtenIndices += accessFunction.map(equation.getIterationRanges());
+    }
+
+    return std::make_pair(writeAccesses[0].getVariable(),
+                          std::move(writtenIndices));
   }
 
   /// Explore the read accesses in order to determine the dependencies among the
   /// equations. An equation e1 depends on another equation e2 if e1 reads (a
   /// part) of a variable that is written by e2. In this case, an arc from e1
   /// to e2 is inserted (meaning that e1 needs the result of e2).
+  /// The dependencies are computed in parallel, while the edges are added
+  /// sequentially according to the order of the equations.
   template <typename EquationsIt>
   void addEdges(EquationsIt equationsBeginIt, EquationsIt equationsEndIt) {
-    std::mutex graphMutex;
+    llvm::SmallVector<EquationDescriptor> sources(equationsBeginIt,
+                                                  equationsEndIt);
 
-    auto mapFn = [&](EquationDescriptor equationDescriptor) {
-      std::unique_lock<std::mutex> equationLockGuard(graphMutex);
-      const Equation &equation = (*graph)[equationDescriptor];
-      equationLockGuard.unlock();
+    llvm::SmallVector<llvm::SmallVector<EquationDescriptor>> destinations(
+        sources.size());
 
+    mlir::parallelFor(getContext(), 0, sources.size(), [&](size_t i) {
+      const Equation &equation = (*graph)[sources[i]];
       std::vector<Access> reads = equation.getReads();
       llvm::MapVector<VariableId, IndexSet> readVariables;
 
@@ -250,7 +260,7 @@ private:
         readVariables[read.getVariable()] += readIndices;
       }
 
-      // Create the edges.
+      // Collect the destinations of the edges.
       for (const auto &readEntry : readVariables) {
         const VariableId &variableId = readEntry.first;
         const IndexSet &readIndices = readEntry.second;
@@ -268,16 +278,19 @@ private:
                     writeInfo.getWrittenVariableIndices();
 
                 if (readIndices.overlaps(writtenIndices)) {
-                  std::lock_guard edgeLockGuard(graphMutex);
-                  graph->addEdge(equationDescriptor, writeInfo.getEquation());
+                  destinations[i].push_back(writeInfo.getEquation());
                 }
               });
         }
       }
-    };
+    });
 
-    mlir::parallelForEach(getContext(), equationsBeginIt, equationsEndIt,
-                          mapFn);
+    // Create the edges.
+    for (size_t i = 0, e = sources.size(); i < e; ++i) {
+      for (EquationDescriptor destination : destinations[i]) {
+        graph->addEdge(sources[i], destination);
+      }
+    }
   }
 };
 } // namespace marco::modeling

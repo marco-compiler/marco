@@ -266,12 +266,16 @@ public:
   }
 
   llvm::SmallVector<Cycle, 3> getEquationsCycles() const {
-    llvm::SmallVector<Cycle, 3> result;
-    std::mutex resultMutex;
-
     auto SCCs = arrayDependencyGraph.getSCCs();
 
-    auto processFn = [&](const typename ArrayDependencyGraph::SCC &scc) {
+    // The cycles of each array SCC are computed in parallel and then merged
+    // according to the order of the SCCs.
+    llvm::SmallVector<llvm::SmallVector<Cycle, 3>, 0> cyclesPerSCC(SCCs.size());
+
+    auto processFn = [&](size_t sccIndex) {
+      const typename ArrayDependencyGraph::SCC &scc = SCCs[sccIndex];
+      llvm::SmallVector<Cycle, 3> &result = cyclesPerSCC[sccIndex];
+
       auto writesMap =
           arrayDependencyGraph.getWritesMap(scc.begin(), scc.end());
 
@@ -314,8 +318,6 @@ public:
                            equationDescriptor);
       }
 
-      std::lock_guard<std::mutex> lockGuard(resultMutex);
-
       for (Path &path : allPaths) {
         Cycle cyclicEquations;
 
@@ -332,17 +334,30 @@ public:
       }
     };
 
-    mlir::parallelForEach(getContext(), SCCs, processFn);
+    mlir::parallelFor(getContext(), 0, SCCs.size(), processFn);
+
+    llvm::SmallVector<Cycle, 3> result;
+
+    for (llvm::SmallVector<Cycle, 3> &cycles : cyclesPerSCC) {
+      for (Cycle &cycle : cycles) {
+        result.push_back(std::move(cycle));
+      }
+    }
+
     return result;
   }
 
   llvm::SmallVector<SCC> getSCCs() const {
-    llvm::SmallVector<SCC> result;
-    std::mutex resultMutex;
-
     const auto SCCs = arrayDependencyGraph.getSCCs();
 
-    auto processFn = [&](const typename ArrayDependencyGraph::SCC &scc) {
+    // The SCCs obtained from each array SCC are computed in parallel and then
+    // merged according to the order of the array SCCs.
+    llvm::SmallVector<llvm::SmallVector<SCC>, 0> sccsPerArraySCC(SCCs.size());
+
+    auto processFn = [&](size_t sccIndex) {
+      const typename ArrayDependencyGraph::SCC &scc = SCCs[sccIndex];
+      llvm::SmallVector<SCC> &result = sccsPerArraySCC[sccIndex];
+
       auto writesMap =
           arrayDependencyGraph.getWritesMap(scc.begin(), scc.end());
 
@@ -452,7 +467,6 @@ public:
           llvm::scc_end(static_cast<const PartitionsGraph *>(&partitionsGraph));
 
       for (auto it = sccBeginIt; it != sccEndIt; ++it) {
-        std::lock_guard lock(resultMutex);
         SCC partitionsSCC;
 
         for (auto partitionDescriptor : *it) {
@@ -483,7 +497,6 @@ public:
         remainingEquationIndices -= partitionedEquationIndices[equation];
 
         if (!remainingEquationIndices.empty()) {
-          std::lock_guard<std::mutex> lock(resultMutex);
           SCC &remainingIndicesSCC = result.emplace_back();
 
           remainingIndicesSCC.addEquation(
@@ -492,7 +505,16 @@ public:
       }
     };
 
-    mlir::parallelForEach(getContext(), SCCs, processFn);
+    mlir::parallelFor(getContext(), 0, SCCs.size(), processFn);
+
+    llvm::SmallVector<SCC> result;
+
+    for (llvm::SmallVector<SCC> &sccs : sccsPerArraySCC) {
+      for (SCC &scc : sccs) {
+        result.push_back(std::move(scc));
+      }
+    }
+
     return result;
   }
 
