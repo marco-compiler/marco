@@ -10,15 +10,10 @@ namespace mlir::bmodelica {
 using namespace ::mlir::bmodelica;
 
 namespace {
-class DifferentialVariablesSet : public llvm::SetVector<mlir::SymbolRefAttr> {
-  mutable std::mutex mutex;
-
-public:
-  bool insert(mlir::SymbolRefAttr variable) {
-    std::lock_guard lock(mutex);
-    return llvm::SetVector<mlir::SymbolRefAttr>::insert(variable);
-  }
-};
+/// The derived indices found while analyzing a single equation or algorithm,
+/// in the order in which they have been encountered.
+using DerivedIndicesList =
+    llvm::SmallVector<std::pair<mlir::SymbolRefAttr, IndexSet>, 1>;
 
 class DerivativesMaterializationPass
     : public impl::DerivativesMaterializationPassBase<
@@ -32,22 +27,17 @@ public:
 private:
   mlir::LogicalResult processModelOp(ModelOp modelOp);
 
-  mlir::LogicalResult
-  collectDerivedIndices(ModelOp modelOp,
-                        mlir::SymbolTableCollection &symbolTables,
-                        DifferentialVariablesSet &newDifferentialVariables,
-                        DerivativesMap &derivativesMap,
-                        EquationInstanceOp equationInstanceOp) const;
+  mlir::LogicalResult collectDerivedIndices(
+      ModelOp modelOp, mlir::SymbolTableCollection &symbolTables,
+      DerivedIndicesList &result, EquationInstanceOp equationInstanceOp) const;
 
   mlir::LogicalResult collectDerivedIndices(
       ModelOp modelOp, mlir::SymbolTableCollection &symbolTables,
-      DifferentialVariablesSet &newDifferentialVariables,
-      DerivativesMap &derivativesMap, AlgorithmOp algorithmOp) const;
+      DerivedIndicesList &result, AlgorithmOp algorithmOp) const;
 
   mlir::LogicalResult collectDerivedIndicesInAlgorithmRegion(
       ModelOp modelOp, mlir::SymbolTableCollection &symbolTables,
-      DifferentialVariablesSet &newDifferentialVariables,
-      DerivativesMap &derivativesMap, mlir::Region &region) const;
+      DerivedIndicesList &result, mlir::Region &region) const;
 
   mlir::LogicalResult createDerivativeVariables(
       ModelOp modelOp, mlir::SymbolTableCollection &symbolTables,
@@ -206,27 +196,44 @@ DerivativesMaterializationPass::processModelOp(ModelOp modelOp) {
   modelOp.collectInitialAlgorithms(algorithmOps);
   modelOp.collectDynamicAlgorithms(algorithmOps);
 
-  // Collect the derived indices.
-  DifferentialVariablesSet newDifferentialVariables;
-  DerivativesMap &derivativesMap = modelOp.getProperties().derivativesMap;
-  LockedDerivativesMap lockedDerivativesMap(derivativesMap);
+  // Collect the derived indices. Each equation and algorithm is analyzed in
+  // parallel and writes its results into its own slot. The slots are then
+  // merged sequentially, so that the outcome does not depend on the
+  // scheduling of the threads.
+  llvm::SmallVector<DerivedIndicesList> equationsDerivedIndices(
+      equationInstanceOps.size());
 
-  if (mlir::failed(mlir::failableParallelForEach(
-          &getContext(), equationInstanceOps, [&](EquationInstanceOp equation) {
+  llvm::SmallVector<DerivedIndicesList> algorithmsDerivedIndices(
+      algorithmOps.size());
+
+  if (mlir::failed(mlir::failableParallelForEachN(
+          &getContext(), 0, equationInstanceOps.size(), [&](size_t i) {
             return collectDerivedIndices(modelOp, lockedSymbolTables,
-                                         newDifferentialVariables,
-                                         lockedDerivativesMap, equation);
+                                         equationsDerivedIndices[i],
+                                         equationInstanceOps[i]);
           }))) {
     return mlir::failure();
   }
 
-  if (mlir::failed(mlir::failableParallelForEach(
-          &getContext(), algorithmOps, [&](AlgorithmOp algorithmOp) {
+  if (mlir::failed(mlir::failableParallelForEachN(
+          &getContext(), 0, algorithmOps.size(), [&](size_t i) {
             return collectDerivedIndices(modelOp, lockedSymbolTables,
-                                         newDifferentialVariables,
-                                         lockedDerivativesMap, algorithmOp);
+                                         algorithmsDerivedIndices[i],
+                                         algorithmOps[i]);
           }))) {
     return mlir::failure();
+  }
+
+  llvm::SetVector<mlir::SymbolRefAttr> newDifferentialVariables;
+  DerivativesMap &derivativesMap = modelOp.getProperties().derivativesMap;
+
+  for (auto *slots : {&equationsDerivedIndices, &algorithmsDerivedIndices}) {
+    for (DerivedIndicesList &slot : *slots) {
+      for (auto &[variable, indices] : slot) {
+        newDifferentialVariables.insert(variable);
+        derivativesMap.addDerivedIndices(variable, std::move(indices));
+      }
+    }
   }
 
   // Create the derivative variables.
@@ -236,6 +243,7 @@ DerivativesMaterializationPass::processModelOp(ModelOp modelOp) {
   }
 
   // Replace the derivative operations.
+  LockedDerivativesMap lockedDerivativesMap(derivativesMap);
   llvm::SmallVector<EquationTemplateOp> equationTemplateOps;
 
   for (EquationInstanceOp equationInstanceOp : equationInstanceOps) {
@@ -348,9 +356,7 @@ void collectDerOps(
 
 mlir::LogicalResult DerivativesMaterializationPass::collectDerivedIndices(
     ModelOp modelOp, mlir::SymbolTableCollection &symbolTables,
-    DifferentialVariablesSet &newDifferentialVariables,
-    DerivativesMap &derivativesMap,
-    EquationInstanceOp equationInstanceOp) const {
+    DerivedIndicesList &result, EquationInstanceOp equationInstanceOp) const {
   EquationTemplateOp equationTemplateOp = equationInstanceOp.getTemplate();
 
   llvm::SmallVector<std::pair<DerOp, EquationPath>> derOps;
@@ -406,10 +412,7 @@ mlir::LogicalResult DerivativesMaterializationPass::collectDerivedIndices(
       }
 
       // Add the derived indices.
-      newDifferentialVariables.insert(access.getVariable());
-
-      derivativesMap.addDerivedIndices(access.getVariable(),
-                                       std::move(derivedIndices));
+      result.emplace_back(access.getVariable(), std::move(derivedIndices));
     }
   }
 
@@ -418,18 +421,15 @@ mlir::LogicalResult DerivativesMaterializationPass::collectDerivedIndices(
 
 mlir::LogicalResult DerivativesMaterializationPass::collectDerivedIndices(
     ModelOp modelOp, mlir::SymbolTableCollection &symbolTableCollection,
-    DifferentialVariablesSet &newDifferentialVariables,
-    DerivativesMap &derivativesMap, AlgorithmOp algorithmOp) const {
+    DerivedIndicesList &result, AlgorithmOp algorithmOp) const {
   return collectDerivedIndicesInAlgorithmRegion(
-      modelOp, symbolTableCollection, newDifferentialVariables, derivativesMap,
-      algorithmOp.getBodyRegion());
+      modelOp, symbolTableCollection, result, algorithmOp.getBodyRegion());
 }
 
 mlir::LogicalResult
 DerivativesMaterializationPass::collectDerivedIndicesInAlgorithmRegion(
     ModelOp modelOp, mlir::SymbolTableCollection &symbolTableCollection,
-    DifferentialVariablesSet &newDifferentialVariables,
-    DerivativesMap &derivativesMap, mlir::Region &region) const {
+    DerivedIndicesList &result, mlir::Region &region) const {
   llvm::SmallVector<DerOp> derOps;
 
   region.walk([&](DerOp derOp) { derOps.push_back(derOp); });
@@ -452,8 +452,7 @@ DerivativesMaterializationPass::collectDerivedIndicesInAlgorithmRegion(
     }
 
     // Add the derived indices.
-    newDifferentialVariables.insert(variable);
-    derivativesMap.addDerivedIndices(variable, shapeToIndexSet(variableShape));
+    result.emplace_back(variable, shapeToIndexSet(variableShape));
   }
 
   return mlir::success();
