@@ -1019,19 +1019,30 @@ private:
 
 template <typename VertexDescriptor>
 class Visits {
-  std::mutex mutex;
+  // The visits are kept in insertion order. Concurrent traversals must record
+  // their visits in separate instances, to be then merged in a deterministic
+  // order.
   llvm::MapVector<VertexDescriptor, IndexSet> visitedVariables;
   llvm::MapVector<VertexDescriptor, IndexSet> visitedEquations;
 
 public:
   void addVariableVisit(VertexDescriptor vertex, const IndexSet &indices) {
-    std::lock_guard lock(mutex);
     visitedVariables[vertex] += indices;
   }
 
   void addEquationVisit(VertexDescriptor vertex, const IndexSet &indices) {
-    std::lock_guard lock(mutex);
     visitedEquations[vertex] += indices;
+  }
+
+  /// Add the visits of another instance, in their insertion order.
+  void merge(const Visits &other) {
+    for (const auto &[vertex, indices] : other.visitedVariables) {
+      visitedVariables[vertex] += indices;
+    }
+
+    for (const auto &[vertex, indices] : other.visitedEquations) {
+      visitedEquations[vertex] += indices;
+    }
   }
 
   auto getVisitedVariables() const { return visitedVariables.getArrayRef(); }
@@ -2009,19 +2020,23 @@ protected:
   /// edges (which would make the matching process to fail in aby case).
   virtual void
   collectSimplifiableNodes(std::list<VertexDescriptor> &nodes) const {
-    std::mutex resultMutex;
+    // The degrees are computed in parallel, but the candidates are collected
+    // in the order of the vertices, so that the leaf matching does not depend
+    // on the scheduling of the threads.
+    llvm::SmallVector<VertexDescriptor> vertices(getBaseGraph().verticesBegin(),
+                                                 getBaseGraph().verticesEnd());
 
-    auto collectFn = [&](VertexDescriptor vertex) {
-      size_t incidentEdges = getVertexVisibilityDegreeUpTo(vertex, 2);
+    llvm::SmallVector<char> isLeaf(vertices.size(), 0);
 
-      if (incidentEdges == 1) {
-        std::lock_guard<std::mutex> resultLockGuard(resultMutex);
-        nodes.push_back(vertex);
+    mlir::parallelFor(getContext(), 0, vertices.size(), [&](size_t i) {
+      isLeaf[i] = getVertexVisibilityDegreeUpTo(vertices[i], 2) == 1;
+    });
+
+    for (size_t i = 0, e = vertices.size(); i < e; ++i) {
+      if (isLeaf[i]) {
+        nodes.push_back(vertices[i]);
       }
-    };
-
-    mlir::parallelForEach(getContext(), getBaseGraph().verticesBegin(),
-                          getBaseGraph().verticesEnd(), collectFn);
+    }
   }
 
 private:
@@ -2062,35 +2077,41 @@ private:
 
 protected:
   void collectTraversableEdges(TraversableEdges &traversableEdges) const {
-    std::mutex mutex;
+    // The edges are inspected in parallel, but inserted in the order of the
+    // edges. The insertion order determines the order in which the augmenting
+    // paths are explored, and thus must not depend on the thread scheduling.
+    llvm::SmallVector<EdgeDescriptor> edges(edgesBegin(), edgesEnd());
 
-    mlir::parallelForEach(
-        getContext(), edgesBegin(), edgesEnd(),
-        [&](EdgeDescriptor edgeDescriptor) {
-          const Edge &edge = getBaseGraph()[edgeDescriptor];
+    // For each edge, whether it has matched and unmatched indices.
+    llvm::SmallVector<std::pair<char, char>> status(edges.size());
 
-          if (isEquation(edgeDescriptor.from)) {
-            if (!edge.getMatched().empty()) {
-              std::lock_guard lock(mutex);
-              traversableEdges[edgeDescriptor.to].insert(edgeDescriptor);
-            }
+    mlir::parallelFor(getContext(), 0, edges.size(), [&](size_t i) {
+      const Edge &edge = getBaseGraph()[edges[i]];
+      status[i] = {!edge.getMatched().empty(), !edge.getUnmatched().empty()};
+    });
 
-            if (!edge.getUnmatched().empty()) {
-              std::lock_guard lock(mutex);
-              traversableEdges[edgeDescriptor.from].insert(edgeDescriptor);
-            }
-          } else {
-            if (!edge.getMatched().empty()) {
-              std::lock_guard lock(mutex);
-              traversableEdges[edgeDescriptor.from].insert(edgeDescriptor);
-            }
+    for (size_t i = 0, e = edges.size(); i < e; ++i) {
+      EdgeDescriptor edgeDescriptor = edges[i];
+      auto [hasMatched, hasUnmatched] = status[i];
 
-            if (!edge.getUnmatched().empty()) {
-              std::lock_guard lock(mutex);
-              traversableEdges[edgeDescriptor.to].insert(edgeDescriptor);
-            }
-          }
-        });
+      if (isEquation(edgeDescriptor.from)) {
+        if (hasMatched) {
+          traversableEdges[edgeDescriptor.to].insert(edgeDescriptor);
+        }
+
+        if (hasUnmatched) {
+          traversableEdges[edgeDescriptor.from].insert(edgeDescriptor);
+        }
+      } else {
+        if (hasMatched) {
+          traversableEdges[edgeDescriptor.from].insert(edgeDescriptor);
+        }
+
+        if (hasUnmatched) {
+          traversableEdges[edgeDescriptor.to].insert(edgeDescriptor);
+        }
+      }
+    }
   }
 
 private:
@@ -2275,107 +2296,110 @@ protected:
     // For each traversed node, keep track of the indices that have already
     // been traversed by some augmenting path. A new candidate path can be
     // accepted only if it does not traverse any of them.
+    //
+    // The flows of the candidate paths are computed in parallel, as they do
+    // not depend on each other. The paths are then accepted in the order of
+    // the candidates, so that, among overlapping paths, the accepted one does
+    // not depend on the thread scheduling.
+    struct CandidateInfo {
+      std::list<Flow> flows;
+
+      // The indices touched by each step, from the end of the path to its
+      // beginning.
+      llvm::SmallVector<std::pair<VertexDescriptor, IndexSet>> touched;
+    };
+
+    llvm::SmallVector<CandidateInfo> candidates(candidatePaths.size());
+
+    mlir::parallelFor(getContext(), 0, candidatePaths.size(), [&](size_t i) {
+      const std::shared_ptr<BFSStep> &pathEnd = candidatePaths[i];
+      CandidateInfo &candidate = candidates[i];
+
+      // All the candidate paths consist in at least two nodes by
+      // construction
+      assert(pathEnd->hasPrevious());
+
+      const BFSStep *curStep = pathEnd.get();
+      MCIM map = curStep->getMappedFlow();
+
+      while (curStep) {
+        if (curStep->hasPrevious()) {
+          if (!candidate.flows.empty()) {
+            // Restrict the flow
+            const auto &prevMap = candidate.flows.front().delta;
+
+            if (isVariable(curStep->getNode())) {
+              map =
+                  curStep->getMappedFlow().filterColumns(prevMap.flattenRows());
+            } else {
+              map =
+                  curStep->getMappedFlow().filterRows(prevMap.flattenColumns());
+            }
+          }
+
+          candidate.flows.emplace(candidate.flows.begin(), getBaseGraph(),
+                                  curStep->getPrevious()->getNode(),
+                                  curStep->getEdge(), map);
+        }
+
+        candidate.touched.emplace_back(curStep->getNode(),
+                                       isVariable(curStep->getNode())
+                                           ? map.flattenRows()
+                                           : map.flattenColumns());
+
+        // Move backwards inside the candidate augmenting path.
+        curStep = curStep->getPrevious();
+      }
+    });
+
     llvm::DenseMap<VertexDescriptor, IndexSet> visited;
-    std::mutex mutex;
 
-    mlir::parallelForEach(
-        getContext(), candidatePaths,
-        [&](const std::shared_ptr<BFSStep> &pathEnd) {
-          LLVM_DEBUG({
-            llvm::dbgs() << "Candidate augmenting path: ";
-            pathEnd->dump(llvm::dbgs());
-            llvm::dbgs() << "\n";
-          });
+    for (size_t i = 0, e = candidatePaths.size(); i < e; ++i) {
+      LLVM_DEBUG({
+        llvm::dbgs() << "Candidate augmenting path: ";
+        candidatePaths[i]->dump(llvm::dbgs());
+        llvm::dbgs() << "\n";
+      });
 
-          // All the candidate paths consist in at least two nodes by
-          // construction
-          assert(pathEnd->hasPrevious());
+      CandidateInfo &candidate = candidates[i];
 
-          std::list<Flow> flows;
+      // The path's validity is unknown, so we must avoid polluting the
+      // list of visited scalar nodes. If the path will be marked as valid,
+      // then the new visits will be merged with the already found ones.
+      llvm::DenseMap<VertexDescriptor, IndexSet> newVisits;
+      bool validPath = true;
 
-          // The path's validity is unknown, so we must avoid polluting the
-          // list of visited scalar nodes. If the path will be marked as valid,
-          // then the new visits will be merged with the already found ones.
-          llvm::DenseMap<VertexDescriptor, IndexSet> newVisits;
-
-          const BFSStep *curStep = pathEnd.get();
-          MCIM map = curStep->getMappedFlow();
-          bool validPath = true;
-
-          while (curStep && validPath) {
-            if (curStep->hasPrevious()) {
-              if (!flows.empty()) {
-                // Restrict the flow
-                const auto &prevMap = flows.front().delta;
-
-                if (isVariable(curStep->getNode())) {
-                  map = curStep->getMappedFlow().filterColumns(
-                      prevMap.flattenRows());
-                } else {
-                  map = curStep->getMappedFlow().filterRows(
-                      prevMap.flattenColumns());
-                }
-              }
-
-              flows.emplace(flows.begin(), getBaseGraph(),
-                            curStep->getPrevious()->getNode(),
-                            curStep->getEdge(), map);
-            }
-
-            IndexSet touchedIndices = isVariable(curStep->getNode())
-                                          ? map.flattenRows()
-                                          : map.flattenColumns();
-
-            // Early check for path validity.
-            std::lock_guard lock(mutex);
-
-            if (auto it = visited.find(curStep->getNode());
-                it != visited.end()) {
-              if (touchedIndices.overlaps(it->second)) {
-                // Discard the current path, as it overlaps with another one.
-                validPath = false;
-              } else {
-                newVisits[curStep->getNode()] += touchedIndices;
-              }
-            } else {
-              newVisits[curStep->getNode()] = std::move(touchedIndices);
-            }
-
-            // Move backwards inside the candidate augmenting path.
-            curStep = curStep->getPrevious();
+      for (auto &[node, touchedIndices] : candidate.touched) {
+        // Early check for path validity.
+        if (auto it = visited.find(node); it != visited.end()) {
+          if (touchedIndices.overlaps(it->second)) {
+            // Discard the current path, as it overlaps with another one.
+            validPath = false;
+            break;
           }
 
-          LLVM_DEBUG({
-            if (validPath) {
-              llvm::dbgs() << "Accepted path\n";
-            } else {
-              llvm::dbgs() << "Discarded path\n";
-            }
-          });
+          newVisits[node] += touchedIndices;
+        } else {
+          newVisits[node] = std::move(touchedIndices);
+        }
+      }
 
-          std::lock_guard lock(mutex);
+      LLVM_DEBUG({
+        if (validPath) {
+          llvm::dbgs() << "Accepted path\n";
+        } else {
+          llvm::dbgs() << "Discarded path\n";
+        }
+      });
 
-          if (validPath) {
-            // Check for path validity.
-            for (auto &newVisit : newVisits) {
-              if (auto it = visited.find(newVisit.first); it != visited.end()) {
-                if (newVisit.second.overlaps(it->second)) {
-                  // Discard the current path, as it overlaps with another one.
-                  validPath = false;
-                  break;
-                }
-              }
-            }
-          }
+      if (validPath) {
+        augmentingPaths.emplace_back(std::move(candidate.flows));
 
-          if (validPath) {
-            augmentingPaths.emplace_back(std::move(flows));
-
-            for (auto &newVisit : newVisits) {
-              visited[newVisit.first] += newVisit.second;
-            }
-          }
-        });
+        for (auto &newVisit : newVisits) {
+          visited[newVisit.first] += newVisit.second;
+        }
+      }
+    }
   }
 
   std::vector<std::shared_ptr<BFSStep>>
@@ -2397,34 +2421,41 @@ protected:
     std::vector<std::shared_ptr<BFSStep>> paths;
 
     // Breadth-first search.
-    std::mutex newFrontierMutex;
-    std::mutex pathsMutex;
-
     while (!frontier.empty() && paths.empty()) {
       Frontier newFrontier;
       sortFrontier(frontier);
       LLVM_DEBUG(frontier.dump(llvm::dbgs()));
 
-      auto stepFn = [&](const std::shared_ptr<BFSStep> &step) {
-        std::vector<std::shared_ptr<BFSStep>> localFrontier;
-        std::vector<std::shared_ptr<BFSStep>> localPaths;
+      // Each step of the frontier is expanded in parallel into its own slot.
+      // The slots are then merged in the order of the frontier, so that the
+      // new frontier and the candidate paths do not depend on the thread
+      // scheduling.
+      llvm::SmallVector<std::vector<std::shared_ptr<BFSStep>>> localFrontiers(
+          frontier.size());
 
-        expandFrontier(step, traversableEdges, localFrontier, localPaths,
-                       visits);
+      llvm::SmallVector<std::vector<std::shared_ptr<BFSStep>>> localPaths(
+          frontier.size());
 
-        if (!localFrontier.empty()) {
-          std::lock_guard<std::mutex> lock(newFrontierMutex);
-          llvm::append_range(newFrontier, std::move(localFrontier));
-        }
-
-        if (!localPaths.empty()) {
-          std::lock_guard<std::mutex> lock(pathsMutex);
-          llvm::append_range(paths, std::move(localPaths));
-        }
-      };
+      llvm::SmallVector<Visits> localVisits(visits ? frontier.size() : 0);
 
       LLVM_DEBUG(llvm::dbgs() << "Expanding the frontier\n");
-      mlir::parallelForEach(getContext(), frontier, stepFn);
+
+      mlir::parallelFor(getContext(), 0, frontier.size(), [&](size_t i) {
+        expandFrontier(frontier.at(i), traversableEdges, localFrontiers[i],
+                       localPaths[i], visits ? &localVisits[i] : nullptr);
+      });
+
+      for (size_t i = 0, e = frontier.size(); i < e; ++i) {
+        for (auto &step : localFrontiers[i]) {
+          newFrontier.push_back(std::move(step));
+        }
+
+        llvm::append_range(paths, std::move(localPaths[i]));
+
+        if (visits) {
+          visits->merge(localVisits[i]);
+        }
+      }
 
       // Set the new frontier for the next iteration.
       frontier = std::move(newFrontier);
@@ -2436,21 +2467,18 @@ protected:
 
 private:
   void getInitialFrontier(Frontier &frontier) const {
-    std::mutex mutex;
+    // Collect the steps in the order of the equations, so that the BFS does
+    // not depend on the thread scheduling.
+    for (VertexDescriptor equationDescriptor :
+         llvm::make_range(getEquationsBeginIt(), getEquationsEndIt())) {
+      const Equation &equation = getEquationFromDescriptor(equationDescriptor);
 
-    mlir::parallelForEach(
-        getContext(), getEquationsBeginIt(), getEquationsEndIt(),
-        [&](VertexDescriptor equationDescriptor) {
-          const Equation &equation =
-              getEquationFromDescriptor(equationDescriptor);
-
-          if (const IndexSet &unmatchedEquations = equation.getUnmatched();
-              !unmatchedEquations.empty()) {
-            std::lock_guard lock(mutex);
-            frontier.emplace_back(getBaseGraph(), equationDescriptor,
-                                  std::move(unmatchedEquations));
-          }
-        });
+      if (const IndexSet &unmatchedEquations = equation.getUnmatched();
+          !unmatchedEquations.empty()) {
+        frontier.emplace_back(getBaseGraph(), equationDescriptor,
+                              unmatchedEquations);
+      }
+    }
   }
 
   static void sortFrontier(Frontier &frontier) {
