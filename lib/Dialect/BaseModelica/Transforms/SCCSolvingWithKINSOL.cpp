@@ -9,6 +9,8 @@
 #include "mlir/Dialect/Affine/IR/AffineOps.h"
 #include "mlir/Dialect/Arith/IR/Arith.h"
 #include "mlir/Dialect/Func/IR/FuncOps.h"
+#include "llvm/ADT/MapVector.h"
+#include "llvm/ADT/SetVector.h"
 #include "llvm/Support/Debug.h"
 
 namespace mlir::bmodelica {
@@ -445,7 +447,7 @@ FunctionsBuilder::createPartialDerTemplateFromEquation(
     return nullptr;
   }
 
-  llvm::DenseSet<VariableOp> accessedVariables;
+  llvm::SetVector<VariableOp> accessedVariables;
 
   for (const VariableAccess &access : accesses) {
     auto variableOp =
@@ -1363,7 +1365,7 @@ mlir::LogicalResult KINSOLInstance::addVariableAccessesInfoToKINSOL(
 
   // Keep track of the discovered accesses in order to avoid adding the same
   // access map multiple times for the same variable.
-  llvm::DenseMap<mlir::Value, llvm::DenseSet<mlir::AffineMap>> maps;
+  llvm::MapVector<mlir::Value, llvm::SetVector<mlir::AffineMap>> maps;
 
   llvm::SmallVector<VariableAccess> accesses;
 
@@ -1386,9 +1388,9 @@ mlir::LogicalResult KINSOLInstance::addVariableAccessesInfoToKINSOL(
 
   // Inform KINSOL about the discovered accesses.
   for (const auto &entry : maps) {
-    mlir::Value kinsolVariable = entry.getFirst();
+    mlir::Value kinsolVariable = entry.first;
 
-    for (mlir::AffineMap map : entry.getSecond()) {
+    for (mlir::AffineMap map : entry.second) {
       mlir::sundials::AccessFunctionOp accessFunctionOp =
           functionsBuilder.getOrCreateAccessFunction(builder, loc, map);
 
@@ -1704,8 +1706,8 @@ mlir::LogicalResult SCCSolvingWithKINSOLPass::getAccessAttrs(
     llvm::SmallVectorImpl<Variable> &writtenVariables,
     llvm::SmallVectorImpl<Variable> &readVariables,
     mlir::SymbolTableCollection &symbolTables, SCCOp scc) {
-  llvm::DenseMap<mlir::SymbolRefAttr, IndexSet> writtenVariablesIndices;
-  llvm::DenseMap<mlir::SymbolRefAttr, IndexSet> readVariablesIndices;
+  llvm::MapVector<mlir::SymbolRefAttr, IndexSet> writtenVariablesIndices;
+  llvm::MapVector<mlir::SymbolRefAttr, IndexSet> readVariablesIndices;
 
   for (EquationInstanceOp equationOp : scc.getOps<EquationInstanceOp>()) {
     IndexSet equationIndices = equationOp.getIterationSpace();
@@ -1733,11 +1735,11 @@ mlir::LogicalResult SCCSolvingWithKINSOLPass::getAccessAttrs(
   }
 
   for (const auto &entry : writtenVariablesIndices) {
-    writtenVariables.emplace_back(entry.getFirst(), entry.getSecond());
+    writtenVariables.emplace_back(entry.first, entry.second);
   }
 
   for (const auto &entry : readVariablesIndices) {
-    readVariables.emplace_back(entry.getFirst(), entry.getSecond());
+    readVariables.emplace_back(entry.first, entry.second);
   }
 
   return mlir::success();
