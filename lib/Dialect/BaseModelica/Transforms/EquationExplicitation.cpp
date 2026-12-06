@@ -5,6 +5,7 @@
 #include "mlir/Dialect/SCF/IR/SCF.h"
 #include "mlir/Transforms/DialectConversion.h"
 #include "mlir/Transforms/GreedyPatternRewriteDriver.h"
+#include "llvm/ADT/MapVector.h"
 
 namespace mlir::bmodelica {
 #define GEN_PASS_DEF_EQUATIONEXPLICITATIONPASS
@@ -542,7 +543,8 @@ mlir::LogicalResult EquationExplicitationPass::getAccessAttrs(
     return mlir::failure();
   }
 
-  llvm::DenseMap<mlir::SymbolRefAttr, IndexSet> readVariablesIndices;
+  // The read variables are listed in the order of their first access.
+  llvm::MapVector<mlir::SymbolRefAttr, IndexSet> readVariablesIndices;
 
   for (const VariableAccess &readAccess : readAccesses) {
     const AccessFunction &accessFunction = readAccess.getAccessFunction();
@@ -551,7 +553,7 @@ mlir::LogicalResult EquationExplicitationPass::getAccessAttrs(
   }
 
   for (const auto &entry : readVariablesIndices) {
-    readVariables.emplace_back(entry.getFirst(), entry.getSecond());
+    readVariables.emplace_back(entry.first, entry.second);
   }
 
   return mlir::success();
