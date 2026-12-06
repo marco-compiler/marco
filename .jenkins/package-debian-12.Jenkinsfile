@@ -20,6 +20,8 @@ node {
         dir(marcoSrcPath) {
             def scmVars = checkout(scm)
             env.GIT_COMMIT = scmVars.GIT_COMMIT
+            env.LLVM_COMMIT = sh(script: "git rev-parse HEAD:deps/llvm-project", returnStdout: true).trim()
+            env.MARCO_RUNTIME_COMMIT = sh(script: "git rev-parse HEAD:deps/marco-runtime", returnStdout: true).trim()
         }
     }
 
@@ -28,6 +30,8 @@ node {
     String dockerArgs =
         " --secret type=env,id=LLVM_PARALLEL_COMPILE_JOBS" +
         " --secret type=env,id=LLVM_PARALLEL_LINK_JOBS" +
+        " --build-arg LLVM_COMMIT=" + env.LLVM_COMMIT +
+        " --build-arg MARCO_RUNTIME_COMMIT=" + env.MARCO_RUNTIME_COMMIT +
         " --build-arg LLVM_BUILD_TYPE=Release" +
         " --build-arg LLVM_ENABLE_ASSERTIONS=OFF" +
         " --build-arg LLVM_BUILD_LLVM_DYLIB=OFF" +

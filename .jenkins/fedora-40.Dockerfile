@@ -20,14 +20,14 @@ ARG LLVM_SANITIZER=""
 ARG LLVM_BUILD_LLVM_DYLIB=OFF
 ARG LLVM_LINK_LLVM_DYLIB=OFF
 
-COPY ./version_llvm.txt /tmp/
+ARG LLVM_COMMIT
 COPY ./install_llvm.sh /tmp/
 
 RUN --mount=type=secret,id=LLVM_PARALLEL_COMPILE_JOBS,env=LLVM_PARALLEL_COMPILE_JOBS \
     --mount=type=secret,id=LLVM_PARALLEL_LINK_JOBS,env=LLVM_PARALLEL_LINK_JOBS \
+    test -n "$LLVM_COMMIT" && \
     chmod +x /tmp/install_llvm.sh && \
     cd /root && \
-    LLVM_COMMIT=$(cat /tmp/version_llvm.txt) \
     /tmp/install_llvm.sh
 
 # Install MARCO runtime libraries.
@@ -38,12 +38,12 @@ RUN dnf update -y && \
     suitesparse64-devel-7.6.0-1.fc40 \
     sundials-devel-6.6.2-7.fc40
 
-COPY ./version_marco_runtime.txt /tmp/
+ARG MARCO_RUNTIME_COMMIT
 COPY ./install_marco_runtime.sh /tmp/
 
-RUN chmod +x /tmp/install_marco_runtime.sh && \
+RUN test -n "$MARCO_RUNTIME_COMMIT" && \
+    chmod +x /tmp/install_marco_runtime.sh && \
     cd /root && \
-    MARCO_RUNTIME_COMMIT=$(cat /tmp/version_marco_runtime.txt) \
     /tmp/install_marco_runtime.sh
 
 # Install packaging tools.
