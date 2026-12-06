@@ -18,14 +18,6 @@ bool ClassDependencyGraph::Node::operator!=(const Node &other) const {
 }
 
 bool ClassDependencyGraph::Node::operator<(const Node &other) const {
-  if (path.size() == 0) {
-    return true;
-  }
-
-  if (other.path.size() == 0) {
-    return false;
-  }
-
   return path < other.path;
 }
 
