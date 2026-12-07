@@ -151,3 +151,34 @@ TEST(AccessFunction, mapIndices_constantExpressionWithoutInductions) {
   EXPECT_EQ(accessFunction->map(IndexSet()),
             IndexSet(MultidimensionalRange(Range(0, 3))));
 }
+
+TEST(AccessFunction, mapIndices_dependentIterationSpaceDimensions) {
+  mlir::MLIRContext ctx;
+
+  auto space = std::make_shared<IndexSet>(
+      MultidimensionalRange({Range(0, 3), Range(0, 2)}));
+
+  llvm::SmallVector<uint64_t> firstDependencies;
+  firstDependencies.push_back(1);
+
+  llvm::SmallVector<uint64_t> secondDependencies;
+  secondDependencies.push_back(0);
+
+  llvm::SmallVector<std::unique_ptr<DimensionAccess>> results;
+
+  results.push_back(std::make_unique<DimensionAccessIndices>(
+      &ctx, space, 0,
+      llvm::SetVector<uint64_t>(firstDependencies.begin(),
+                                firstDependencies.end())));
+
+  results.push_back(std::make_unique<DimensionAccessIndices>(
+      &ctx, space, 1,
+      llvm::SetVector<uint64_t>(secondDependencies.begin(),
+                                secondDependencies.end())));
+
+  auto accessFunction = AccessFunction::build(&ctx, 0, results);
+  IndexSet mapped = accessFunction->map(IndexSet());
+
+  EXPECT_EQ(mapped.rank(), 2);
+  EXPECT_EQ(mapped, *space);
+}

@@ -217,8 +217,12 @@ IndexSet AccessFunctionGeneric::map(const Point &point) const {
   }
 
   if (!iterationSpacesWithDependencies.empty()) {
+    // The results are computed for each combination of the points of the
+    // iteration spaces.
     map(mappedIndices, point, iterationSpacesWithDependencies, 0,
         currentIterationSpacePoint);
+
+    return mappedIndices;
   }
 
   // No dependencies among iteration spaces.
