@@ -143,3 +143,17 @@ TEST(Range, denseMapSentinels) {
   EXPECT_LT(tombstoneKey.getBegin(), tombstoneKey.getEnd());
   EXPECT_NE(emptyKey, tombstoneKey);
 }
+
+TEST(Range, equalityWithValue) {
+  EXPECT_TRUE(Range(3, 4) == 3);
+  EXPECT_FALSE(Range(3, 4) != 3);
+
+  EXPECT_FALSE(Range(3, 5) == 3);
+  EXPECT_TRUE(Range(3, 5) != 3);
+
+  EXPECT_FALSE(Range(2, 4) == 3);
+  EXPECT_TRUE(Range(2, 4) != 3);
+
+  EXPECT_FALSE(Range(5, 6) == 3);
+  EXPECT_TRUE(Range(5, 6) != 3);
+}
