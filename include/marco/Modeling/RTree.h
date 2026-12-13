@@ -821,8 +821,10 @@ protected:
         node->recalcBoundary();
       }
 
+      // Distribute the remaining objects among the nodes. The remaining
+      // objects may be more than the nodes.
       for (size_t i = 0; i < remainingElements; ++i) {
-        nodes[i]->objects.push_back(
+        nodes[i % numOfGroups]->objects.push_back(
             std::move(objects[numOfGroups * minElements + i]));
       }
 
@@ -839,21 +841,34 @@ protected:
     }
 
     while (nodes.size() > maxElements) {
-      llvm::SmallVector<std::unique_ptr<Node>> newNodes;
+      // Group the nodes in chunks of the maximum size. If the last chunk has
+      // less than the minimum amount of nodes, it is completed with nodes
+      // taken from the previous chunk.
+      llvm::SmallVector<size_t> groupSizes(nodes.size() / maxElements,
+                                           maxElements);
 
-      for (size_t i = 0, e = nodes.size(); i < e; i += maxElements) {
+      if (size_t remaining = nodes.size() % maxElements; remaining != 0) {
+        groupSizes.push_back(remaining);
+
+        if (remaining < minElements) {
+          groupSizes[groupSizes.size() - 2] -= minElements - remaining;
+          groupSizes.back() = minElements;
+        }
+      }
+
+      llvm::SmallVector<std::unique_ptr<Node>> newNodes;
+      size_t i = 0;
+
+      for (size_t groupSize : groupSizes) {
         auto &parent = newNodes.emplace_back(
             std::make_unique<Node>(nullptr, nodes[i]->getBoundary()));
 
-        for (size_t j = 0; j < maxElements; ++j) {
-          if (i + j >= e) {
-            break;
-          }
-
+        for (size_t j = 0; j < groupSize; ++j) {
           parent->add(std::move(nodes[i + j]));
         }
 
         parent->recalcBoundary();
+        i += groupSize;
       }
 
       nodes = std::move(newNodes);

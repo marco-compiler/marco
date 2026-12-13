@@ -594,6 +594,24 @@ TEST(IndexSet, constructorWithOverlappingNonConsecutiveRanges) {
   EXPECT_EQ(numOfPoints, 11);
 }
 
+TEST(IndexSet, constructorWithManyRanges) {
+  // 68 ranges are grouped into 17 leaf nodes, which do not fit into a single
+  // node with the default maximum fan-out of 16.
+  llvm::SmallVector<MultidimensionalRange> ranges;
+
+  for (Point::data_type i = 0; i < 68; ++i) {
+    ranges.push_back(MultidimensionalRange(Range(i * 2, i * 2 + 1)));
+  }
+
+  IndexSet indices(ranges);
+  EXPECT_EQ(indices.size(), 68);
+
+  for (Point::data_type i = 0; i < 68; ++i) {
+    EXPECT_TRUE(indices.contains(Point(i * 2)));
+    EXPECT_FALSE(indices.contains(Point(i * 2 + 1)));
+  }
+}
+
 TEST(IndexSet, removeRangeSplittingManyRanges) {
   IndexSet indices;
 
@@ -663,4 +681,24 @@ TEST(IndexSet, removeRangeAfterNodesRelocation) {
   }
 
   EXPECT_EQ(indices.size(), sizeBeforeRemoval - numOfRemovedPoints);
+}
+
+TEST(IndexSet, setFromRangesWithMoreRemainingRangesThanGroups) {
+  // With a minimum fan-out of 5 and 14 ranges, the bulk load creates 2 leaf
+  // nodes and has 4 remaining ranges to distribute among them.
+  llvm::SmallVector<MultidimensionalRange> ranges;
+
+  for (Point::data_type i = 0; i < 14; ++i) {
+    ranges.push_back(MultidimensionalRange(Range(i * 2, i * 2 + 1)));
+  }
+
+  IndexSet indices(5, 10);
+  indices.setFromRanges(ranges);
+
+  EXPECT_EQ(indices.size(), 14);
+
+  for (Point::data_type i = 0; i < 14; ++i) {
+    EXPECT_TRUE(indices.contains(Point(i * 2)));
+    EXPECT_FALSE(indices.contains(Point(i * 2 + 1)));
+  }
 }
