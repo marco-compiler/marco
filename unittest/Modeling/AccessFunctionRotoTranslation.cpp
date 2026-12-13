@@ -270,3 +270,197 @@ TEST(AccessFunctionRotoTranslation, inverse) {
   IndexSet mapped = inverseAccessFunction->map(p);
   EXPECT_EQ(mapped, IndexSet(Point({6, 7})));
 }
+
+TEST(AccessFunctionRotoTranslation, mapIndices_repeatedDimension) {
+  mlir::MLIRContext ctx;
+
+  llvm::SmallVector<mlir::AffineExpr> expressions;
+  expressions.push_back(getDimWithOffset(0, 0, &ctx));
+  expressions.push_back(getDimWithOffset(0, 1, &ctx));
+
+  auto affineMap = mlir::AffineMap::get(1, 0, expressions, &ctx);
+
+  auto accessFunction =
+      std::make_unique<AccessFunctionRotoTranslation>(affineMap);
+
+  IndexSet mapped =
+      accessFunction->map(IndexSet(MultidimensionalRange(Range(0, 3))));
+
+  IndexSet expected;
+  expected += Point({0, 1});
+  expected += Point({1, 2});
+  expected += Point({2, 3});
+
+  EXPECT_EQ(mapped, expected);
+}
+
+// Computes the result of the default inverseMap implementation, that is the
+// subset of the parent indices whose mapped indices are contained in the
+// accessed indices.
+static IndexSet referenceInverseMap(const AccessFunction &accessFunction,
+                                    const IndexSet &accessedIndices,
+                                    const IndexSet &parentIndices) {
+  llvm::SmallVector<Point> result;
+
+  for (const Point &point : parentIndices) {
+    if (accessedIndices.contains(accessFunction.map(point))) {
+      result.push_back(point);
+    }
+  }
+
+  return {result};
+}
+
+TEST(AccessFunctionRotoTranslation,
+     inverseMap_invertibleWithAccessedOutsideParent) {
+  mlir::MLIRContext ctx;
+
+  llvm::SmallVector<mlir::AffineExpr> expressions;
+  expressions.push_back(getDimWithOffset(1, 1, &ctx));
+  expressions.push_back(getDimWithOffset(0, -1, &ctx));
+
+  auto affineMap = mlir::AffineMap::get(2, 0, expressions, &ctx);
+
+  auto accessFunction =
+      std::make_unique<AccessFunctionRotoTranslation>(affineMap);
+
+  ASSERT_TRUE(accessFunction->isInvertible());
+
+  IndexSet parentIndices(MultidimensionalRange({Range(0, 3), Range(0, 3)}));
+
+  IndexSet largerAccessed(
+      MultidimensionalRange({Range(-5, 10), Range(-5, 10)}));
+  EXPECT_EQ(
+      accessFunction->inverseMap(largerAccessed, parentIndices),
+      referenceInverseMap(*accessFunction, largerAccessed, parentIndices));
+
+  IndexSet partialAccessed(MultidimensionalRange({Range(2, 6), Range(1, 6)}));
+  EXPECT_EQ(
+      accessFunction->inverseMap(partialAccessed, parentIndices),
+      referenceInverseMap(*accessFunction, partialAccessed, parentIndices));
+
+  IndexSet disjointAccessed(
+      MultidimensionalRange({Range(20, 25), Range(20, 25)}));
+  EXPECT_EQ(
+      accessFunction->inverseMap(disjointAccessed, parentIndices),
+      referenceInverseMap(*accessFunction, disjointAccessed, parentIndices));
+}
+
+TEST(AccessFunctionRotoTranslation, inverseMap_emptySets) {
+  mlir::MLIRContext ctx;
+
+  llvm::SmallVector<mlir::AffineExpr> expressions;
+  expressions.push_back(getDimWithOffset(0, 1, &ctx));
+
+  auto affineMap = mlir::AffineMap::get(1, 0, expressions, &ctx);
+
+  auto accessFunction =
+      std::make_unique<AccessFunctionRotoTranslation>(affineMap);
+
+  IndexSet nonEmpty(MultidimensionalRange(Range(0, 5)));
+
+  EXPECT_EQ(accessFunction->inverseMap(IndexSet(), nonEmpty),
+            referenceInverseMap(*accessFunction, IndexSet(), nonEmpty));
+
+  EXPECT_EQ(accessFunction->inverseMap(nonEmpty, IndexSet()),
+            referenceInverseMap(*accessFunction, nonEmpty, IndexSet()));
+}
+
+TEST(AccessFunctionRotoTranslation, inverseMap_constantResult) {
+  mlir::MLIRContext ctx;
+
+  llvm::SmallVector<mlir::AffineExpr> expressions;
+  expressions.push_back(getDimWithOffset(0, 0, &ctx));
+  expressions.push_back(mlir::getAffineConstantExpr(3, &ctx));
+
+  auto affineMap = mlir::AffineMap::get(1, 0, expressions, &ctx);
+
+  auto accessFunction =
+      std::make_unique<AccessFunctionRotoTranslation>(affineMap);
+
+  IndexSet parentIndices(MultidimensionalRange(Range(0, 5)));
+
+  IndexSet accessedIndices;
+  accessedIndices += Point({1, 5});
+  accessedIndices += Point({2, 3});
+  accessedIndices += MultidimensionalRange({Range(3, 10), Range(0, 3)});
+
+  EXPECT_EQ(
+      accessFunction->inverseMap(accessedIndices, parentIndices),
+      referenceInverseMap(*accessFunction, accessedIndices, parentIndices));
+}
+
+TEST(AccessFunctionRotoTranslation, inverseMap_unusedDimension) {
+  mlir::MLIRContext ctx;
+
+  llvm::SmallVector<mlir::AffineExpr> expressions;
+  expressions.push_back(getDimWithOffset(0, 0, &ctx));
+
+  auto affineMap = mlir::AffineMap::get(2, 0, expressions, &ctx);
+
+  auto accessFunction =
+      std::make_unique<AccessFunctionRotoTranslation>(affineMap);
+
+  IndexSet parentIndices;
+  parentIndices += MultidimensionalRange({Range(0, 2), Range(0, 2)});
+  parentIndices += MultidimensionalRange({Range(5, 7), Range(10, 12)});
+
+  IndexSet allAccessed(MultidimensionalRange(Range(0, 10)));
+  EXPECT_EQ(accessFunction->inverseMap(allAccessed, parentIndices),
+            referenceInverseMap(*accessFunction, allAccessed, parentIndices));
+
+  IndexSet partialAccessed(MultidimensionalRange(Range(1, 6)));
+  EXPECT_EQ(
+      accessFunction->inverseMap(partialAccessed, parentIndices),
+      referenceInverseMap(*accessFunction, partialAccessed, parentIndices));
+}
+
+TEST(AccessFunctionRotoTranslation,
+     inverseMap_unusedDimensionAndConstantResult) {
+  mlir::MLIRContext ctx;
+
+  llvm::SmallVector<mlir::AffineExpr> expressions;
+  expressions.push_back(mlir::getAffineConstantExpr(4, &ctx));
+  expressions.push_back(getDimWithOffset(1, 2, &ctx));
+
+  auto affineMap = mlir::AffineMap::get(2, 0, expressions, &ctx);
+
+  auto accessFunction =
+      std::make_unique<AccessFunctionRotoTranslation>(affineMap);
+
+  IndexSet parentIndices;
+  parentIndices += MultidimensionalRange({Range(0, 3), Range(0, 3)});
+  parentIndices += MultidimensionalRange({Range(4, 6), Range(6, 9)});
+
+  IndexSet accessedIndices;
+  accessedIndices += MultidimensionalRange({Range(4, 5), Range(3, 9)});
+  accessedIndices += MultidimensionalRange({Range(0, 4), Range(0, 20)});
+
+  EXPECT_EQ(
+      accessFunction->inverseMap(accessedIndices, parentIndices),
+      referenceInverseMap(*accessFunction, accessedIndices, parentIndices));
+}
+
+TEST(AccessFunctionRotoTranslation, inverseMap_repeatedDimension) {
+  mlir::MLIRContext ctx;
+
+  llvm::SmallVector<mlir::AffineExpr> expressions;
+  expressions.push_back(getDimWithOffset(0, 0, &ctx));
+  expressions.push_back(getDimWithOffset(0, 1, &ctx));
+
+  auto affineMap = mlir::AffineMap::get(1, 0, expressions, &ctx);
+
+  auto accessFunction =
+      std::make_unique<AccessFunctionRotoTranslation>(affineMap);
+
+  IndexSet parentIndices(MultidimensionalRange(Range(0, 6)));
+
+  IndexSet accessedIndices;
+  accessedIndices += Point({1, 2});
+  accessedIndices += Point({2, 2});
+  accessedIndices += MultidimensionalRange({Range(4, 10), Range(5, 10)});
+
+  EXPECT_EQ(
+      accessFunction->inverseMap(accessedIndices, parentIndices),
+      referenceInverseMap(*accessFunction, accessedIndices, parentIndices));
+}

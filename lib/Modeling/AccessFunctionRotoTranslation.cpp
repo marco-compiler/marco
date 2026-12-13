@@ -58,7 +58,7 @@ AccessFunctionRotoTranslation::AccessFunctionRotoTranslation(
     : AccessFunctionRotoTranslation(
           buildAffineMap(context, numOfDimensions, results)) {}
 
-AccessFunctionRotoTranslation ::~AccessFunctionRotoTranslation() = default;
+AccessFunctionRotoTranslation::~AccessFunctionRotoTranslation() = default;
 
 std::unique_ptr<AccessFunction> AccessFunctionRotoTranslation::clone() const {
   return std::make_unique<AccessFunctionRotoTranslation>(*this);
@@ -183,6 +183,15 @@ AccessFunctionRotoTranslation::map(const MultidimensionalRange &indices) const {
 }
 
 IndexSet AccessFunctionRotoTranslation::map(const IndexSet &indices) const {
+  llvm::SmallVector<size_t, 3> usages;
+  countVariablesUsages(usages);
+
+  if (llvm::any_of(usages, [](size_t usage) { return usage > 1; })) {
+    // The image of a range through an access using the same dimension
+    // multiple times is not a range, so the indices are mapped one by one.
+    return AccessFunctionAffineMap::map(indices);
+  }
+
   llvm::SmallVector<MultidimensionalRange> mapped;
 
   for (const MultidimensionalRange &range :
@@ -206,7 +215,9 @@ AccessFunctionRotoTranslation::inverseMap(const IndexSet &accessedIndices,
         accessedIndices.rank() == parentIndices.rank()) {
       IndexSet mapped = inverseAccessFunction->map(accessedIndices);
       assert(map(mapped).contains(accessedIndices));
-      return mapped;
+
+      // Keep only the indices belonging to the parent ones.
+      return mapped.intersect(parentIndices);
     }
   }
 
@@ -237,7 +248,44 @@ AccessFunctionRotoTranslation::inverseMap(const IndexSet &accessedIndices,
 
     auto reducedAccessFunction = AccessFunctionAffineMap::build(reducedDimsMap);
     auto reducedParentIndices = parentIndices.slice(usedDimensions);
-    auto reducedAccessedIndices = accessedIndices.slice(usedResults);
+
+    // Keep only the accessed indices whose coordinates match the constant
+    // results, and remove such coordinates.
+    llvm::SmallVector<MultidimensionalRange> reducedAccessedRanges;
+
+    for (const MultidimensionalRange &accessedRange : llvm::make_range(
+             accessedIndices.rangesBegin(), accessedIndices.rangesEnd())) {
+      llvm::SmallVector<Range, 3> ranges;
+      bool matchesConstants = true;
+
+      for (uint64_t res = 0, e = getNumOfResults(); res < e; ++res) {
+        if (usedResults[res]) {
+          ranges.push_back(accessedRange[res]);
+          continue;
+        }
+
+        auto constantExpr = mlir::dyn_cast<mlir::AffineConstantExpr>(
+            getAffineMap().getResult(res));
+
+        assert(constantExpr && "Unused result is not a constant");
+
+        if (!constantExpr ||
+            !accessedRange[res].contains(constantExpr.getValue())) {
+          matchesConstants = false;
+          break;
+        }
+      }
+
+      if (matchesConstants) {
+        reducedAccessedRanges.push_back(MultidimensionalRange(ranges));
+      }
+    }
+
+    if (reducedAccessedRanges.empty()) {
+      return {};
+    }
+
+    IndexSet reducedAccessedIndices(reducedAccessedRanges);
 
     IndexSet reducedInverseMap = reducedAccessFunction->inverseMap(
         reducedAccessedIndices, reducedParentIndices);
@@ -269,7 +317,9 @@ AccessFunctionRotoTranslation::inverseMap(const IndexSet &accessedIndices,
       }
     }
 
-    return {mapped};
+    // The combination of the ranges may include indices not belonging to the
+    // parent ones, which are thus removed.
+    return IndexSet(mapped).intersect(parentIndices);
   }
 
   return AccessFunction::inverseMap(accessedIndices, parentIndices);
