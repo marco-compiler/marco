@@ -168,9 +168,13 @@ void IndexSet::setFromRanges(llvm::ArrayRef<MultidimensionalRange> ranges) {
     llvm::SmallVector<MultidimensionalRange> differences;
     differences.push_back(current);
 
-    for (size_t i = possibleOverlapIndex, e = nonOverlappingRanges.size();
-         i < e; ++i) {
-      const MultidimensionalRange &other = nonOverlappingRanges[i];
+    // The ranges preceding the possible overlap index may still overlap the
+    // current one, so all the already processed ranges are checked.
+    for (const MultidimensionalRange &other : nonOverlappingRanges) {
+      if (!current.overlaps(other)) {
+        continue;
+      }
+
       llvm::SmallVector<MultidimensionalRange> newDifferences;
 
       for (MultidimensionalRange &currentDifference : differences) {

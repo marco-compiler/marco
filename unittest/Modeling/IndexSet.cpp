@@ -436,3 +436,24 @@ TEST(IndexSet, randomInsertionAndRemovalOfRanges) {
   llvm::SmallVector<Point> actualPoints(indices.begin(), indices.end());
   EXPECT_THAT(actualPoints, testing::UnorderedElementsAreArray(expectedPoints));
 }
+
+TEST(IndexSet, constructorWithOverlappingNonConsecutiveRanges) {
+  // The first and the last ranges overlap, while the middle one shares no
+  // dimension with the last one.
+  MultidimensionalRange range1({Range(0, 10), Range(0, 1)});
+  MultidimensionalRange range2({Range(1, 2), Range(5, 6)});
+  MultidimensionalRange range3({Range(2, 3), Range(0, 1)});
+
+  IndexSet indices({range1, range2, range3});
+
+  EXPECT_EQ(indices.size(), 11);
+
+  size_t numOfPoints = 0;
+
+  for (Point point : indices) {
+    EXPECT_TRUE(range1.contains(point) || range2.contains(point));
+    ++numOfPoints;
+  }
+
+  EXPECT_EQ(numOfPoints, 11);
+}
