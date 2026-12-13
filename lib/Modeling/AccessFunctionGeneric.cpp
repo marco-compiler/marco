@@ -1,7 +1,7 @@
 #include "marco/Modeling/AccessFunctionGeneric.h"
 #include "marco/Modeling/DimensionAccessConstant.h"
 #include "marco/Modeling/DimensionAccessDimension.h"
-#include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/SetVector.h"
 #include "llvm/Support/raw_os_ostream.h"
 
 using namespace ::marco::modeling;
@@ -203,8 +203,8 @@ IndexSet AccessFunctionGeneric::map(const Point &point) const {
 
   collectIterationSpaces(iterationSpaces, iterationSpacesDependencies);
 
-  // Get the unique iteration spaces.
-  llvm::DenseSet<const IndexSet *> uniqueIterationSpaces(
+  // Get the unique iteration spaces, in the order of their first usage.
+  llvm::SetVector<const IndexSet *> uniqueIterationSpaces(
       iterationSpaces.begin(), iterationSpaces.end());
 
   // Determine the iteration spaces with dependencies.
