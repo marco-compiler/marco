@@ -323,29 +323,58 @@ void IndexSet::remove(const MultidimensionalRange &other) {
 
   llvm::SmallVector<Node *> overlappingNodes;
 
-  walkOverlappingLeafNodes(
-      other, [&](Node &node) { overlappingNodes.push_back(&node); });
+  auto collectOverlappingNodes = [&]() {
+    overlappingNodes.clear();
 
-  for (Node *node : overlappingNodes) {
-    assert(node->isLeaf());
-    bool modified = false;
-
-    llvm::SmallVector<Object> differences;
-
-    for (Object &value : node->objects) {
-      if (value->overlaps(other)) {
-        modified = true;
-        llvm::append_range(differences, value->subtract(other));
-      } else {
-        differences.emplace_back(std::move(value));
-      }
+    if (empty()) {
+      return;
     }
 
-    node->objects = std::move(differences);
+    walkOverlappingLeafNodes(other, [&](Node &node) {
+      if (llvm::any_of(node.objects, [&](const Object &value) {
+            return value->overlaps(other);
+          })) {
+        overlappingNodes.push_back(&node);
+      }
+    });
+  };
 
-    if (modified) {
-      // Split and collapse nodes, if necessary.
-      adjustTree(node);
+  // Adjusting the tree after a removal may move the objects of the leaf nodes
+  // that are yet to be processed into new leaf nodes. The search is thus
+  // repeated until no object overlapping the removed range is found.
+  for (collectOverlappingNodes(); !overlappingNodes.empty();
+       collectOverlappingNodes()) {
+    for (Node *node : overlappingNodes) {
+      assert(node->isLeaf());
+      bool modified = false;
+
+      llvm::SmallVector<Object> differences;
+
+      for (Object &value : node->objects) {
+        if (value->overlaps(other)) {
+          modified = true;
+          llvm::append_range(differences, value->subtract(other));
+        } else {
+          differences.emplace_back(std::move(value));
+        }
+      }
+
+      node->objects = std::move(differences);
+
+      if (modified) {
+        // Collapsing a node relocates its objects, and the merging of the
+        // relocated objects may lead to the collapse and deallocation of other
+        // leaf nodes, including the ones yet to be processed. The overlapping
+        // nodes are thus collected again after a collapse.
+        bool collapsing = needsCollapse(*node);
+
+        // Split and collapse nodes, if necessary.
+        adjustTree(node);
+
+        if (collapsing) {
+          break;
+        }
+      }
     }
   }
 
