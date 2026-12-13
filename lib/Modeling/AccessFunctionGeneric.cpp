@@ -253,6 +253,10 @@ void AccessFunctionGeneric::map(
       map(mappedIndices, point, iterationSpaces, currentIterationSpace + 1,
           currentIterationSpacePoint);
     }
+
+    // The results are computed only once a point has been chosen for each
+    // iteration space. An empty iteration space leads to no results.
+    return;
   }
 
   IndexSet currentMappedIndices;

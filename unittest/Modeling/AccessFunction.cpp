@@ -187,6 +187,30 @@ TEST(AccessFunction, mapIndices_dependentIterationSpaceDimensions) {
   EXPECT_EQ(mapped, *space);
 }
 
+TEST(AccessFunction, mapIndices_emptyDependentIterationSpace) {
+  mlir::MLIRContext ctx;
+
+  auto space = std::make_shared<IndexSet>(
+      MultidimensionalRange({Range(0, 3), Range(0, 2)}));
+
+  *space -= MultidimensionalRange({Range(0, 3), Range(0, 2)});
+  ASSERT_TRUE(space->empty());
+
+  llvm::SmallVector<uint64_t> dependencies;
+  dependencies.push_back(1);
+
+  llvm::SmallVector<std::unique_ptr<DimensionAccess>> results;
+
+  results.push_back(std::make_unique<DimensionAccessIndices>(
+      &ctx, space, 0,
+      llvm::SetVector<uint64_t>(dependencies.begin(), dependencies.end())));
+
+  auto accessFunction = AccessFunction::build(&ctx, 0, results);
+
+  // The iteration space has no points, and thus no index is accessed.
+  EXPECT_TRUE(accessFunction->map(IndexSet()).empty());
+}
+
 TEST(AccessFunction, inverseMap_affineConstantWithLargerAccessedIndices) {
   mlir::MLIRContext ctx;
 
