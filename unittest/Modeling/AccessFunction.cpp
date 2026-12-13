@@ -1,5 +1,6 @@
 #include "marco/Modeling/AccessFunctionAffineConstant.h"
 #include "marco/Modeling/AccessFunctionConstant.h"
+#include "marco/Modeling/AccessFunctionEmpty.h"
 #include "marco/Modeling/AccessFunctionGeneric.h"
 #include "marco/Modeling/DimensionAccessAdd.h"
 #include "marco/Modeling/DimensionAccessConstant.h"
@@ -239,4 +240,34 @@ TEST(AccessFunction, inverseMap_constantWithLargerAccessedIndices) {
                   ->inverseMap(IndexSet(MultidimensionalRange(Range(2, 3))),
                                parentIndices)
                   .empty());
+}
+
+TEST(AccessFunction, inverseMap_empty) {
+  mlir::MLIRContext ctx;
+
+  auto accessFunction =
+      AccessFunction::build(mlir::AffineMap::get(0, 0, {}, &ctx));
+  ASSERT_TRUE(accessFunction->isa<AccessFunctionEmpty>());
+
+  IndexSet emptySet;
+  IndexSet scalarSet(Point(llvm::ArrayRef<Point::data_type>{}));
+
+  auto reference = [&](const IndexSet &accessedIndices,
+                       const IndexSet &parentIndices) {
+    llvm::SmallVector<Point> result;
+
+    for (const Point &point : parentIndices) {
+      if (accessedIndices.contains(accessFunction->map(point))) {
+        result.push_back(point);
+      }
+    }
+
+    return IndexSet(result);
+  };
+
+  EXPECT_EQ(accessFunction->inverseMap(emptySet, emptySet),
+            reference(emptySet, emptySet));
+
+  EXPECT_EQ(accessFunction->inverseMap(scalarSet, emptySet),
+            reference(scalarSet, emptySet));
 }

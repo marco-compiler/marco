@@ -203,6 +203,8 @@ std::unique_ptr<AccessFunction> AccessFunction::inverse() const {
 
 IndexSet AccessFunction::inverseMap(const IndexSet &accessedIndices,
                                     const IndexSet &parentIndices) const {
+  assert((parentIndices.empty() || parentIndices.rank() != 0) &&
+         "Non-empty rank-0 index sets are not supported");
   llvm::SmallVector<Point> mapped;
 
   for (const Point &point : parentIndices) {
