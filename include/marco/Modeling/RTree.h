@@ -547,6 +547,11 @@ public:
   RTreeCRTP &operator=(RTreeCRTP &&other) noexcept = default;
 
   virtual bool operator==(const RTreeCRTP &other) const {
+    // Empty trees are equal regardless of the rank they have been used with.
+    if (empty() || other.empty()) {
+      return empty() && other.empty();
+    }
+
     if (rank() != other.rank()) {
       return false;
     }

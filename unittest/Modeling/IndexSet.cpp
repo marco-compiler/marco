@@ -683,6 +683,15 @@ TEST(IndexSet, removeRangeAfterNodesRelocation) {
   EXPECT_EQ(indices.size(), sizeBeforeRemoval - numOfRemovedPoints);
 }
 
+TEST(IndexSet, emptySetsWithDifferentRanksAreEqual) {
+  IndexSet indices(MultidimensionalRange({Range(0, 2), Range(0, 2)}));
+  indices -= MultidimensionalRange({Range(0, 2), Range(0, 2)});
+
+  ASSERT_TRUE(indices.empty());
+  EXPECT_EQ(indices, IndexSet());
+  EXPECT_EQ(IndexSet(), indices);
+}
+
 TEST(IndexSet, setFromRangesWithMoreRemainingRangesThanGroups) {
   // With a minimum fan-out of 5 and 14 ranges, the bulk load creates 2 leaf
   // nodes and has 4 remaining ranges to distribute among them.
