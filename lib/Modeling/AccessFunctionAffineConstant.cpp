@@ -89,7 +89,7 @@ AccessFunctionAffineConstant::inverseMap(const IndexSet &accessedIndices,
     return {};
   }
 
-  if (expectedAccessedIndices.contains(accessedIndices)) {
+  if (accessedIndices.contains(expectedAccessedIndices)) {
     return parentIndices;
   }
 

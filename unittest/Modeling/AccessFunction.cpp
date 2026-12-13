@@ -1,7 +1,10 @@
+#include "marco/Modeling/AccessFunctionAffineConstant.h"
+#include "marco/Modeling/AccessFunctionConstant.h"
 #include "marco/Modeling/AccessFunctionGeneric.h"
 #include "marco/Modeling/DimensionAccessAdd.h"
 #include "marco/Modeling/DimensionAccessConstant.h"
 #include "marco/Modeling/DimensionAccessIndices.h"
+#include "marco/Modeling/DimensionAccessRange.h"
 #include "mlir/IR/MLIRContext.h"
 #include "gtest/gtest.h"
 
@@ -181,4 +184,59 @@ TEST(AccessFunction, mapIndices_dependentIterationSpaceDimensions) {
 
   EXPECT_EQ(mapped.rank(), 2);
   EXPECT_EQ(mapped, *space);
+}
+
+TEST(AccessFunction, inverseMap_affineConstantWithLargerAccessedIndices) {
+  mlir::MLIRContext ctx;
+
+  auto affineMap =
+      mlir::AffineMap::get(1, 0, mlir::getAffineConstantExpr(3, &ctx));
+
+  auto accessFunction = AccessFunction::build(affineMap);
+  ASSERT_TRUE(accessFunction->isa<AccessFunctionAffineConstant>());
+
+  IndexSet parentIndices(MultidimensionalRange(Range(0, 5)));
+
+  EXPECT_EQ(accessFunction->inverseMap(
+                IndexSet(MultidimensionalRange(Range(3, 4))), parentIndices),
+            parentIndices);
+
+  EXPECT_EQ(accessFunction->inverseMap(
+                IndexSet(MultidimensionalRange(Range(2, 5))), parentIndices),
+            parentIndices);
+
+  EXPECT_TRUE(accessFunction
+                  ->inverseMap(IndexSet(MultidimensionalRange(Range(4, 6))),
+                               parentIndices)
+                  .empty());
+}
+
+TEST(AccessFunction, inverseMap_constantWithLargerAccessedIndices) {
+  mlir::MLIRContext ctx;
+
+  llvm::SmallVector<std::unique_ptr<DimensionAccess>> results;
+  results.push_back(std::make_unique<DimensionAccessRange>(&ctx, Range(2, 4)));
+
+  auto accessFunction = AccessFunction::build(&ctx, 1, results);
+  ASSERT_TRUE(accessFunction->isa<AccessFunctionConstant>());
+
+  IndexSet parentIndices(MultidimensionalRange(Range(0, 5)));
+
+  EXPECT_EQ(accessFunction->inverseMap(
+                IndexSet(MultidimensionalRange(Range(2, 4))), parentIndices),
+            parentIndices);
+
+  EXPECT_EQ(accessFunction->inverseMap(
+                IndexSet(MultidimensionalRange(Range(0, 10))), parentIndices),
+            parentIndices);
+
+  EXPECT_TRUE(accessFunction
+                  ->inverseMap(IndexSet(MultidimensionalRange(Range(5, 6))),
+                               parentIndices)
+                  .empty());
+
+  EXPECT_TRUE(accessFunction
+                  ->inverseMap(IndexSet(MultidimensionalRange(Range(2, 3))),
+                               parentIndices)
+                  .empty());
 }
