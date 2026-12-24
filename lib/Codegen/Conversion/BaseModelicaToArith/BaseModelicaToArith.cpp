@@ -2237,7 +2237,7 @@ void populateBaseModelicaToArithConversionPatterns(
       typeConverter, context);
 
   patterns.insert<AddEWOpLowering, SubEWOpLowering, MulEWOpLowering,
-                  DivEWOpLowering>(context);
+                  DivEWOpLowering>(typeConverter, context);
 
   // TODO use runtime library
   // patterns.insert<
