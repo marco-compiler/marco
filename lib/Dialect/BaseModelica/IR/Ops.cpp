@@ -9768,7 +9768,7 @@ struct EquationSideTypePropagationPattern
     }
 
     rewriter.replaceOpWithNewOp<EquationSideOp>(op, op.getValues());
-    return mlir::failure();
+    return mlir::success();
   }
 };
 } // namespace
