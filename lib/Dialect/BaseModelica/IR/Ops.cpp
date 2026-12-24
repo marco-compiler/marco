@@ -6169,6 +6169,12 @@ mlir::OpFoldResult AcosOp::fold(FoldAdaptor adaptor) {
   auto resultType = getResult().getType();
 
   if (isScalar(operand)) {
+    // The arguments outside of the domain are left to the runtime checks.
+    if (auto value = getScalarAttributeValue<double>(operand);
+        value && (*value < -1 || *value > 1)) {
+      return {};
+    }
+
     if (isScalarIntegerLike(operand)) {
       auto operandValue =
           static_cast<double>(getScalarIntegerLikeValue(operand));
@@ -6200,6 +6206,12 @@ mlir::OpFoldResult AsinOp::fold(FoldAdaptor adaptor) {
   auto resultType = getResult().getType();
 
   if (isScalar(operand)) {
+    // The arguments outside of the domain are left to the runtime checks.
+    if (auto value = getScalarAttributeValue<double>(operand);
+        value && (*value < -1 || *value > 1)) {
+      return {};
+    }
+
     if (isScalarIntegerLike(operand)) {
       auto operandValue =
           static_cast<double>(getScalarIntegerLikeValue(operand));
@@ -6491,6 +6503,12 @@ mlir::OpFoldResult LogOp::fold(FoldAdaptor adaptor) {
   auto resultType = getResult().getType();
 
   if (isScalar(operand)) {
+    // The arguments outside of the domain are left to the runtime checks.
+    if (auto value = getScalarAttributeValue<double>(operand);
+        value && (*value <= 0)) {
+      return {};
+    }
+
     if (isScalarIntegerLike(operand)) {
       auto operandValue =
           static_cast<double>(getScalarIntegerLikeValue(operand));
@@ -6960,6 +6978,12 @@ mlir::OpFoldResult SqrtOp::fold(FoldAdaptor adaptor) {
   auto resultType = getResult().getType();
 
   if (isScalar(operand)) {
+    // The arguments outside of the domain are left to the runtime checks.
+    if (auto value = getScalarAttributeValue<double>(operand);
+        value && (*value < 0)) {
+      return {};
+    }
+
     if (isScalarIntegerLike(operand)) {
       auto operandValue =
           static_cast<double>(getScalarIntegerLikeValue(operand));

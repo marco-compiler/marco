@@ -101,3 +101,33 @@ func.func @Real9() -> (!bmodelica.real) {
     // CHECK: %[[cst:.*]] = bmodelica.constant #bmodelica<real 3.000000e+00>
     // CHECK: return %[[cst]]
 }
+
+// -----
+
+// COM: The argument outside of the domain is left to the runtime checks.
+
+// CHECK-LABEL: @IntegerNegativeArgument
+
+func.func @IntegerNegativeArgument() -> (!bmodelica.real) {
+    %x = bmodelica.constant #bmodelica<int -1>
+    %result = bmodelica.sqrt %x : !bmodelica.int -> !bmodelica.real
+    return %result : !bmodelica.real
+
+    // CHECK: %[[result:.*]] = bmodelica.sqrt
+    // CHECK: return %[[result]]
+}
+
+// -----
+
+// COM: The argument outside of the domain is left to the runtime checks.
+
+// CHECK-LABEL: @RealNegativeArgument
+
+func.func @RealNegativeArgument() -> (!bmodelica.real) {
+    %x = bmodelica.constant #bmodelica<real -1.0>
+    %result = bmodelica.sqrt %x : !bmodelica.real -> !bmodelica.real
+    return %result : !bmodelica.real
+
+    // CHECK: %[[result:.*]] = bmodelica.sqrt
+    // CHECK: return %[[result]]
+}
