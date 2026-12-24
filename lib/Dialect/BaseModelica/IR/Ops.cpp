@@ -1150,22 +1150,26 @@ struct MergeSubscriptionsPattern
   mlir::LogicalResult
   matchAndRewrite(SubscriptionOp op,
                   mlir::PatternRewriter &rewriter) const override {
+    // The chain stops at the first subscription having a range index: the
+    // indices of the subscriptions following it refer to the elements of the
+    // range, and can't thus be appended to its ones.
+    llvm::SmallVector<SubscriptionOp> subscriptionOps;
     auto subscriptionOp = op.getSource().getDefiningOp<SubscriptionOp>();
 
-    if (!subscriptionOp) {
-      return mlir::failure();
-    }
-
-    llvm::SmallVector<SubscriptionOp> subscriptionOps;
-
-    while (subscriptionOp) {
+    while (subscriptionOp &&
+           llvm::none_of(
+               subscriptionOp.getIndices().getTypes(),
+               [](mlir::Type type) { return mlir::isa<RangeType>(type); })) {
       subscriptionOps.push_back(subscriptionOp);
 
       subscriptionOp =
           subscriptionOp.getSource().getDefiningOp<SubscriptionOp>();
     }
 
-    assert(!subscriptionOps.empty());
+    if (subscriptionOps.empty()) {
+      return mlir::failure();
+    }
+
     mlir::Value source = subscriptionOps.back().getSource();
     llvm::SmallVector<mlir::Value, 3> indices;
 
