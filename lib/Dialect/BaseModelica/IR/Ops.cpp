@@ -4377,6 +4377,11 @@ mlir::OpFoldResult DivOp::fold(FoldAdaptor adaptor) {
   auto resultType = getResult().getType();
 
   if (isScalar(lhs) && isScalar(rhs)) {
+    // The division by zero is left to the runtime checks.
+    if (getScalarAttributeValue<double>(rhs) == 0) {
+      return {};
+    }
+
     if (isScalarIntegerLike(lhs) && isScalarIntegerLike(rhs)) {
       auto lhsValue = static_cast<double>(getScalarIntegerLikeValue(lhs));
       auto rhsValue = static_cast<double>(getScalarIntegerLikeValue(rhs));
@@ -4690,6 +4695,11 @@ mlir::OpFoldResult DivEWOp::fold(FoldAdaptor adaptor) {
   auto resultType = getResult().getType();
 
   if (isScalar(lhs) && isScalar(rhs)) {
+    // The division by zero is left to the runtime checks.
+    if (getScalarAttributeValue<double>(rhs) == 0) {
+      return {};
+    }
+
     if (isScalarIntegerLike(lhs) && isScalarIntegerLike(rhs)) {
       auto lhsValue = static_cast<double>(getScalarIntegerLikeValue(lhs));
       auto rhsValue = static_cast<double>(getScalarIntegerLikeValue(rhs));
@@ -6344,6 +6354,11 @@ mlir::OpFoldResult DivTruncOp::fold(FoldAdaptor adaptor) {
   auto resultType = getResult().getType();
 
   if (isScalar(x) && isScalar(y)) {
+    // The division by zero is left to the runtime checks.
+    if (getScalarAttributeValue<double>(y) == 0) {
+      return {};
+    }
+
     if (isScalarIntegerLike(x) && isScalarIntegerLike(y)) {
       auto xValue = static_cast<double>(getScalarIntegerLikeValue(x));
       auto yValue = static_cast<double>(getScalarIntegerLikeValue(y));
@@ -6739,6 +6754,11 @@ mlir::OpFoldResult ModOp::fold(FoldAdaptor adaptor) {
   auto resultType = getResult().getType();
 
   if (isScalar(x) && isScalar(y)) {
+    // The division by zero is left to the runtime checks.
+    if (getScalarAttributeValue<double>(y) == 0) {
+      return {};
+    }
+
     if (isScalarIntegerLike(x) && isScalarIntegerLike(y)) {
       auto xValue = static_cast<double>(getScalarIntegerLikeValue(x));
       auto yValue = static_cast<double>(getScalarIntegerLikeValue(y));
@@ -6787,6 +6807,11 @@ mlir::OpFoldResult RemOp::fold(FoldAdaptor adaptor) {
   auto resultType = getResult().getType();
 
   if (isScalar(x) && isScalar(y)) {
+    // The division by zero is left to the runtime checks.
+    if (getScalarAttributeValue<double>(y) == 0) {
+      return {};
+    }
+
     if (isScalarIntegerLike(x) && isScalarIntegerLike(y)) {
       int64_t xValue = getScalarIntegerLikeValue(x);
       int64_t yValue = getScalarIntegerLikeValue(y);
