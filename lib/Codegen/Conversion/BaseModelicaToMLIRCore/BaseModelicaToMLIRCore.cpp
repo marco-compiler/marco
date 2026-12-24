@@ -84,7 +84,7 @@ mlir::LogicalResult BaseModelicaToMLIRCoreConversionPass::convertOperations() {
   target.addIllegalOp<SubOp, SubEWOp>();
   target.addIllegalOp<MulOp, MulEWOp>();
   target.addIllegalOp<DivOp, DivEWOp>();
-  target.addIllegalOp<PowOp>();
+  target.addIllegalOp<PowOp, PowEWOp>();
   target.addIllegalOp<TransposeOp>();
 
   target.addIllegalOp<SelectOp>();

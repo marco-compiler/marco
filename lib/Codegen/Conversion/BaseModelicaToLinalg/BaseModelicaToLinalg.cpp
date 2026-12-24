@@ -1519,6 +1519,88 @@ public:
   }
 };
 
+class PowEWOpLowering : public mlir::OpConversionPattern<PowEWOp> {
+public:
+  using mlir::OpConversionPattern<PowEWOp>::OpConversionPattern;
+
+  mlir::LogicalResult
+  matchAndRewrite(PowEWOp op, OpAdaptor adaptor,
+                  mlir::ConversionPatternRewriter &rewriter) const override {
+    mlir::Location loc = op.getLoc();
+
+    mlir::Value base = adaptor.getBase();
+    mlir::Value exponent = adaptor.getExponent();
+
+    auto baseTensorType = mlir::dyn_cast<mlir::TensorType>(base.getType());
+
+    auto exponentTensorType =
+        mlir::dyn_cast<mlir::TensorType>(exponent.getType());
+
+    if (!baseTensorType && !exponentTensorType) {
+      return rewriter.notifyMatchFailure(op, "Incompatible operands");
+    }
+
+    auto requestedResultTensorType = mlir::cast<mlir::TensorType>(
+        getTypeConverter()->convertType(op.getResult().getType()));
+
+    if ((baseTensorType &&
+         baseTensorType.getRank() != requestedResultTensorType.getRank()) ||
+        (exponentTensorType &&
+         exponentTensorType.getRank() != requestedResultTensorType.getRank())) {
+      return rewriter.notifyMatchFailure(op, "Incompatible ranks");
+    }
+
+    llvm::SmallVector<mlir::Value, 10> dynamicSizes;
+
+    collectDynamicDimensionSizes(rewriter, baseTensorType ? base : exponent,
+                                 requestedResultTensorType, dynamicSizes);
+
+    // The tensor operands are iterated element by element, while the scalar
+    // ones are used as they are.
+    llvm::SmallVector<mlir::Value, 2> inputs;
+
+    if (baseTensorType) {
+      inputs.push_back(base);
+    }
+
+    if (exponentTensorType) {
+      inputs.push_back(exponent);
+    }
+
+    mlir::Value destination = rewriter.create<mlir::tensor::EmptyOp>(
+        loc, requestedResultTensorType, dynamicSizes);
+
+    auto identityMap = mlir::AffineMap::getMultiDimIdentityMap(
+        requestedResultTensorType.getRank(), rewriter.getContext());
+
+    llvm::SmallVector<mlir::AffineMap, 3> indexingMaps(inputs.size() + 1,
+                                                       identityMap);
+
+    llvm::SmallVector<mlir::utils::IteratorType, 10> iteratorTypes(
+        requestedResultTensorType.getRank(),
+        mlir::utils::IteratorType::parallel);
+
+    rewriter.replaceOpWithNewOp<mlir::linalg::GenericOp>(
+        op, requestedResultTensorType, inputs, destination, indexingMaps,
+        iteratorTypes,
+        [&](mlir::OpBuilder &builder, mlir::Location nestedLoc,
+            mlir::ValueRange blockArgs) {
+          mlir::Value baseElement = baseTensorType ? blockArgs[0] : base;
+
+          mlir::Value exponentElement =
+              exponentTensorType ? blockArgs[baseTensorType ? 1 : 0] : exponent;
+
+          mlir::Value result = builder.create<PowOp>(
+              nestedLoc, requestedResultTensorType.getElementType(),
+              baseElement, exponentElement);
+
+          builder.create<mlir::linalg::YieldOp>(nestedLoc, result);
+        });
+
+    return mlir::success();
+  }
+};
+
 class PowOpLowering : public mlir::OpConversionPattern<PowOp> {
 public:
   using mlir::OpConversionPattern<PowOp>::OpConversionPattern;
@@ -1895,6 +1977,11 @@ mlir::LogicalResult BaseModelicaToLinalgConversionPass::convertOperations() {
     return true;
   });
 
+  target.addDynamicallyLegalOp<PowEWOp>([](PowEWOp op) {
+    return !mlir::isa<mlir::TensorType>(op.getBase().getType()) &&
+           !mlir::isa<mlir::TensorType>(op.getExponent().getType());
+  });
+
   target.addIllegalOp<TransposeOp>();
 
   addDynamicallyLegalVectorizedOneOperandAndResultOp<
@@ -2083,7 +2170,7 @@ void populateBaseModelicaToLinalgConversionPatterns(
                   DivEWOpScalarTensorLowering, DivEWOpTensorScalarLowering>(
       typeConverter, context);
 
-  patterns.insert<PowOpLowering>(typeConverter, context);
+  patterns.insert<PowOpLowering, PowEWOpLowering>(typeConverter, context);
 
   patterns.insert<TransposeOpLowering>(typeConverter, context);
 
