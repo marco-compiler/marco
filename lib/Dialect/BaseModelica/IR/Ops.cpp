@@ -4920,11 +4920,10 @@ struct PowConstantExponentPattern : public mlir::OpRewritePattern<PowOp> {
 
   mlir::LogicalResult
   matchAndRewrite(PowOp op, mlir::PatternRewriter &rewriter) const override {
-    mlir::Value base = op.getBase();
     mlir::Value exponent = op.getExponent();
 
     if (isScalarConstant(exponent)) {
-      mlir::Value replacement = createReplacement(rewriter, base);
+      mlir::Value replacement = createReplacement(rewriter, op);
       replacement = castIfNeeded(rewriter, replacement, op.getType());
       rewriter.replaceOp(op, replacement);
       return mlir::success();
@@ -4934,7 +4933,7 @@ struct PowConstantExponentPattern : public mlir::OpRewritePattern<PowOp> {
   }
 
   virtual mlir::Value createReplacement(mlir::RewriterBase &rewriter,
-                                        mlir::Value base) const = 0;
+                                        PowOp op) const = 0;
 
   bool isScalarConstant(mlir::Value value) const {
     auto constantOp = value.getDefiningOp<ConstantOp>();
@@ -4977,9 +4976,22 @@ struct PowExponentZeroPattern : public PowConstantExponentPattern<0> {
   using PowConstantExponentPattern::PowConstantExponentPattern;
 
   mlir::Value createReplacement(mlir::RewriterBase &rewriter,
-                                mlir::Value base) const override {
-    return rewriter.create<ConstantOp>(
-        base.getLoc(), IntegerAttr::get(rewriter.getContext(), 1));
+                                PowOp op) const override {
+    mlir::Value base = op.getBase();
+
+    if (isScalar(base.getType())) {
+      return rewriter.create<ConstantOp>(
+          base.getLoc(), IntegerAttr::get(rewriter.getContext(), 1));
+    }
+
+    // The power of a matrix with a zero exponent is the identity matrix.
+    mlir::Value dimension =
+        rewriter.create<ConstantOp>(base.getLoc(), rewriter.getIndexAttr(0));
+
+    mlir::Value size = rewriter.create<SizeOp>(
+        base.getLoc(), rewriter.getIndexType(), base, dimension);
+
+    return rewriter.create<IdentityOp>(op.getLoc(), op.getType(), size);
   }
 };
 
@@ -4987,8 +4999,8 @@ struct PowExponentOnePattern : public PowConstantExponentPattern<1> {
   using PowConstantExponentPattern::PowConstantExponentPattern;
 
   mlir::Value createReplacement(mlir::RewriterBase &rewriter,
-                                mlir::Value base) const override {
-    return base;
+                                PowOp op) const override {
+    return op.getBase();
   }
 };
 } // namespace
