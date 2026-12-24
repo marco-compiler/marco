@@ -1553,8 +1553,27 @@ public:
       one = rewriter.create<CastOp>(loc, baseElementType, one);
     }
 
-    mlir::Value onesMatrix = rewriter.create<mlir::tensor::SplatOp>(
-        loc, one, baseTensorType, dynamicDimensions);
+    mlir::Value zero = rewriter.create<mlir::arith::ConstantOp>(
+        loc, rewriter.getI64IntegerAttr(0));
+
+    if (zero.getType() != baseElementType) {
+      zero = rewriter.create<CastOp>(loc, baseElementType, zero);
+    }
+
+    // The power with a zero exponent is the identity matrix.
+    mlir::Value identityMatrix = rewriter.create<mlir::tensor::GenerateOp>(
+        loc, baseTensorType, dynamicDimensions,
+        [&](mlir::OpBuilder &builder, mlir::Location nestedLoc,
+            mlir::ValueRange indices) {
+          mlir::Value isDiagonal = builder.create<mlir::arith::CmpIOp>(
+              nestedLoc, mlir::arith::CmpIPredicate::eq, indices[0],
+              indices[1]);
+
+          mlir::Value element = builder.create<mlir::arith::SelectOp>(
+              nestedLoc, isDiagonal, one, zero);
+
+          builder.create<mlir::tensor::YieldOp>(nestedLoc, element);
+        });
 
     if (!mlir::isa<mlir::IndexType>(exponent.getType())) {
       exponent =
@@ -1568,20 +1587,13 @@ public:
         rewriter.create<mlir::arith::ConstantOp>(loc, rewriter.getIndexAttr(1));
 
     auto forOp = rewriter.create<mlir::scf::ForOp>(loc, lowerBound, exponent,
-                                                   step, onesMatrix);
+                                                   step, identityMatrix);
 
     rewriter.setInsertionPointToStart(forOp.getBody());
 
     llvm::SmallVector<mlir::Value, 2> matmulArgs;
     matmulArgs.push_back(forOp.getRegionIterArg(0));
     matmulArgs.push_back(base);
-
-    mlir::Value zero = rewriter.create<mlir::arith::ConstantOp>(
-        loc, rewriter.getI64IntegerAttr(0));
-
-    if (zero.getType() != baseElementType) {
-      zero = rewriter.create<CastOp>(loc, baseElementType, zero);
-    }
 
     mlir::Value destination = rewriter.create<mlir::tensor::SplatOp>(
         loc, zero, baseTensorType, dynamicDimensions);

@@ -1282,6 +1282,10 @@ std::unique_ptr<mlir::Pass> CodeGenAction::createMLIROneShotBufferizePass() {
   mlir::bufferization::OneShotBufferizePassOptions options;
   options.bufferizeFunctionBoundaries = true;
 
+  // Loops may yield newly allocated buffers, such as the ones iteratively
+  // computing the power of a matrix.
+  options.allowReturnAllocsFromLoops = true;
+
   return mlir::bufferization::createOneShotBufferizePass(options);
 }
 
