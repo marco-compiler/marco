@@ -6347,7 +6347,7 @@ mlir::OpFoldResult DivTruncOp::fold(FoldAdaptor adaptor) {
     if (isScalarIntegerLike(x) && isScalarIntegerLike(y)) {
       auto xValue = static_cast<double>(getScalarIntegerLikeValue(x));
       auto yValue = static_cast<double>(getScalarIntegerLikeValue(y));
-      return getAttr(resultType, xValue / yValue);
+      return getAttr(resultType, std::trunc(xValue / yValue));
     }
 
     if (isScalarFloatLike(x) && isScalarFloatLike(y)) {
