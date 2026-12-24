@@ -1496,7 +1496,7 @@ struct SubEWOpLowering : public mlir::OpConversionPattern<SubEWOp> {
           op, "Incompatible right-hand side operand");
     }
 
-    rewriter.replaceOpWithNewOp<AddOp>(op, op.getResult().getType(),
+    rewriter.replaceOpWithNewOp<SubOp>(op, op.getResult().getType(),
                                        op.getLhs(), op.getRhs());
 
     return mlir::success();
