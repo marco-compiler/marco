@@ -614,6 +614,24 @@ mlir::OpFoldResult TensorFromElementsOp::fold(FoldAdaptor adaptor) {
 // TensorViewOp
 
 namespace {
+/// Collect the chain of views whose result is viewed by the given value,
+/// starting from the closest one. The chain stops at the first view having a
+/// range subscription: the subscriptions of the views following it refer to
+/// the elements of the range, and can't thus be appended to its ones.
+llvm::SmallVector<TensorViewOp> collectMergeableViews(mlir::Value value) {
+  llvm::SmallVector<TensorViewOp> viewOps;
+  auto viewOp = value.getDefiningOp<TensorViewOp>();
+
+  while (viewOp && llvm::none_of(viewOp.getSubscriptions(), [](mlir::Value s) {
+           return mlir::isa<RangeType>(s.getType());
+         })) {
+    viewOps.push_back(viewOp);
+    viewOp = viewOp.getSource().getDefiningOp<TensorViewOp>();
+  }
+
+  return viewOps;
+}
+
 struct InferTensorViewResultTypePattern
     : public mlir::OpRewritePattern<TensorViewOp> {
   using mlir::OpRewritePattern<TensorViewOp>::OpRewritePattern;
@@ -644,20 +662,13 @@ struct MergeTensorViewsPattern : public mlir::OpRewritePattern<TensorViewOp> {
   mlir::LogicalResult
   matchAndRewrite(TensorViewOp op,
                   mlir::PatternRewriter &rewriter) const override {
-    auto viewOp = op.getSource().getDefiningOp<TensorViewOp>();
+    llvm::SmallVector<TensorViewOp> viewOps =
+        collectMergeableViews(op.getSource());
 
-    if (!viewOp) {
+    if (viewOps.empty()) {
       return mlir::failure();
     }
 
-    llvm::SmallVector<TensorViewOp> viewOps;
-
-    while (viewOp) {
-      viewOps.push_back(viewOp);
-      viewOp = viewOp.getSource().getDefiningOp<TensorViewOp>();
-    }
-
-    assert(!viewOps.empty());
     mlir::Value source = viewOps.back().getSource();
     llvm::SmallVector<mlir::Value, 3> subscriptions;
 
@@ -759,20 +770,13 @@ struct MergeTensorViewIntoTensorExtractPattern
   mlir::LogicalResult
   matchAndRewrite(TensorExtractOp op,
                   mlir::PatternRewriter &rewriter) const override {
-    auto viewOp = op.getTensor().getDefiningOp<TensorViewOp>();
+    llvm::SmallVector<TensorViewOp> viewOps =
+        collectMergeableViews(op.getTensor());
 
-    if (!viewOp) {
+    if (viewOps.empty()) {
       return mlir::failure();
     }
 
-    llvm::SmallVector<TensorViewOp> viewOps;
-
-    while (viewOp) {
-      viewOps.push_back(viewOp);
-      viewOp = viewOp.getSource().getDefiningOp<TensorViewOp>();
-    }
-
-    assert(!viewOps.empty());
     mlir::Value source = viewOps.back().getSource();
     llvm::SmallVector<mlir::Value, 3> subscriptions;
 
