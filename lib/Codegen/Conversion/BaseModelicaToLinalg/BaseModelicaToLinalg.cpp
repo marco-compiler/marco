@@ -804,6 +804,10 @@ public:
     mlir::Value scalar = adaptor.getLhs();
     mlir::Value tensor = adaptor.getRhs();
 
+    if (mlir::isa<mlir::TensorType>(scalar.getType())) {
+      std::swap(scalar, tensor);
+    }
+
     auto tensorType = mlir::cast<mlir::TensorType>(tensor.getType());
 
     mlir::Type genericElementType =

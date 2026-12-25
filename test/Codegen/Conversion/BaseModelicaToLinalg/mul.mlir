@@ -1,14 +1,28 @@
 // RUN: marco-opt %s --split-input-file --convert-bmodelica-to-linalg | FileCheck %s
 
-// CHECK-LABEL: @scalarProduct
+// CHECK-LABEL: @scalarTensorProduct
 // CHECK-SAME:  (%[[arg0:.*]]: i64, %[[arg1:.*]]: tensor<3x4xi64>) -> tensor<3x4xi64>
 // CHECK:   %[[splat:.*]] = tensor.splat %[[arg0]] : tensor<3x4xi64>
 // CHECK:   %[[destination:.*]] = tensor.empty() : tensor<3x4xi64>
 // CHECK:   %[[result:.*]] = linalg.mul ins(%[[arg1]], %[[splat]] : tensor<3x4xi64>, tensor<3x4xi64>) outs(%[[destination]] : tensor<3x4xi64>) -> tensor<3x4xi64>
 // CHECK:   return %[[result]]
 
-func.func @scalarProduct(%arg0 : i64, %arg1 : tensor<3x4xi64>) -> tensor<3x4xi64> {
+func.func @scalarTensorProduct(%arg0 : i64, %arg1 : tensor<3x4xi64>) -> tensor<3x4xi64> {
     %0 = bmodelica.mul %arg0, %arg1 : i64, tensor<3x4xi64> -> tensor<3x4xi64>
+    func.return %0 : tensor<3x4xi64>
+}
+
+// -----
+
+// CHECK-LABEL: @tensorScalarProduct
+// CHECK-SAME:  (%[[arg0:.*]]: tensor<3x4xi64>, %[[arg1:.*]]: i64) -> tensor<3x4xi64>
+// CHECK:   %[[splat:.*]] = tensor.splat %[[arg1]] : tensor<3x4xi64>
+// CHECK:   %[[destination:.*]] = tensor.empty() : tensor<3x4xi64>
+// CHECK:   %[[result:.*]] = linalg.mul ins(%[[arg0]], %[[splat]] : tensor<3x4xi64>, tensor<3x4xi64>) outs(%[[destination]] : tensor<3x4xi64>) -> tensor<3x4xi64>
+// CHECK:   return %[[result]]
+
+func.func @tensorScalarProduct(%arg0 : tensor<3x4xi64>, %arg1 : i64) -> tensor<3x4xi64> {
+    %0 = bmodelica.mul %arg0, %arg1 : tensor<3x4xi64>, i64 -> tensor<3x4xi64>
     func.return %0 : tensor<3x4xi64>
 }
 

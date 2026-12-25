@@ -3585,6 +3585,16 @@ mlir::LogicalResult MulOp::inferReturnTypes(
     return mlir::success();
   }
 
+  if (lhsShapedType && isScalar(rhsType)) {
+    mlir::Type resultElementType =
+        getMostGenericScalarType(lhsShapedType.getElementType(), rhsType);
+
+    returnTypes.push_back(mlir::RankedTensorType::get(lhsShapedType.getShape(),
+                                                      resultElementType));
+
+    return mlir::success();
+  }
+
   if (lhsShapedType && rhsShapedType) {
     mlir::Type resultElementType = getMostGenericScalarType(
         lhsShapedType.getElementType(), rhsShapedType.getElementType());
@@ -3906,7 +3916,8 @@ MulOp::distributeDivOp(llvm::SmallVectorImpl<mlir::Value> &results,
 }
 
 bool MulOp::isScalarProduct() {
-  return !mlir::isa<mlir::TensorType>(getLhs().getType()) &&
+  // The scalar may be either the first or the second operand.
+  return mlir::isa<mlir::TensorType>(getLhs().getType()) !=
          mlir::isa<mlir::TensorType>(getRhs().getType());
 }
 
