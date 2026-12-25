@@ -54,6 +54,23 @@ static void collectDynamicDimensionSizes(
   }
 }
 
+/// Create a tensor filled with zeros, to be used as destination of the linalg
+/// operations accumulating their results into it (e.g., matmul).
+static mlir::Value createZeroTensor(mlir::OpBuilder &builder,
+                                    mlir::Location loc,
+                                    mlir::TensorType tensorType,
+                                    mlir::ValueRange dynamicSizes) {
+  mlir::Value destination =
+      builder.create<mlir::tensor::EmptyOp>(loc, tensorType, dynamicSizes);
+
+  mlir::Value zero = builder.create<mlir::arith::ConstantOp>(
+      loc, mlir::cast<mlir::TypedAttr>(
+               builder.getZeroAttr(tensorType.getElementType())));
+
+  return builder.create<mlir::linalg::FillOp>(loc, zero, destination)
+      .getResult(0);
+}
+
 namespace {
 class CastOpLowering : public mlir::OpConversionPattern<CastOp> {
 public:
@@ -897,8 +914,10 @@ public:
     inputs.push_back(lhs);
     inputs.push_back(rhs);
 
-    mlir::Value destination = rewriter.create<mlir::tensor::EmptyOp>(
-        loc, resultType, mlir::ValueRange());
+    // The dot product accumulates into the destination.
+    mlir::Value destination = createZeroTensor(
+        rewriter, loc, mlir::cast<mlir::TensorType>(resultType),
+        mlir::ValueRange());
 
     auto dotOp = rewriter.create<mlir::linalg::DotOp>(
         op.getLoc(), destination.getType(), inputs, destination);
@@ -967,8 +986,10 @@ public:
     inputs.push_back(lhs);
     inputs.push_back(rhs);
 
-    mlir::Value destination = rewriter.create<mlir::tensor::EmptyOp>(
-        loc, requestedResultTensorType.clone(genericElementType), dynamicSizes);
+    // The product accumulates into the destination.
+    mlir::Value destination = createZeroTensor(
+        rewriter, loc, requestedResultTensorType.clone(genericElementType),
+        dynamicSizes);
 
     auto vecMatOp =
         rewriter.create<mlir::linalg::VecmatOp>(loc, inputs, destination);
@@ -1083,8 +1104,9 @@ public:
           rewriter.create<mlir::tensor::DimOp>(loc, rhs, dimIndex));
     }
 
-    mlir::Value destination = rewriter.create<mlir::tensor::EmptyOp>(
-        loc, resultTensorType, dynamicSizes);
+    // The product accumulates into the destination.
+    mlir::Value destination =
+        createZeroTensor(rewriter, loc, resultTensorType, dynamicSizes);
 
     auto matmulOp = rewriter.create<mlir::linalg::MatmulOp>(
         op.getLoc(), destination.getType(), inputs, destination);
