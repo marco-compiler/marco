@@ -27,6 +27,9 @@ class State {
   llvm::DenseMap<EquationInstanceOp, EquationBridge::Id> equationIds;
   llvm::DenseMap<EquationInstanceOp, EquationInstanceOp> equationDerivatives;
 
+  // The differentiated equations, in the order of creation.
+  llvm::SmallVector<EquationInstanceOp> createdEquationDerivatives;
+
 public:
   PantelidesGraph &getGraph() {
     assert(graph && "Graph not set");
@@ -87,6 +90,11 @@ public:
   void setEquationDerivative(EquationInstanceOp equationOp,
                              EquationInstanceOp derivativeEquationOp) {
     equationDerivatives[equationOp] = derivativeEquationOp;
+    createdEquationDerivatives.push_back(derivativeEquationOp);
+  }
+
+  llvm::ArrayRef<EquationInstanceOp> getCreatedEquationDerivatives() const {
+    return createdEquationDerivatives;
   }
 };
 } // namespace
@@ -173,7 +181,37 @@ mlir::LogicalResult PantelidesPass::processModelOp(ModelOp modelOp) {
     return mlir::failure();
   }
 
-  // TODO: Apply the dummy derivatives algorithm to obtain a square system.
+  // The differentiated equations hold also at the initial time, and provide
+  // the equations for the derivatives introduced by the index reduction.
+  // They are thus added to the initial conditions model too.
+  if (llvm::ArrayRef<EquationInstanceOp> derivedEquations =
+          state->getCreatedEquationDerivatives();
+      !derivedEquations.empty()) {
+    // TODO: Apply the dummy derivatives algorithm to obtain a square system.
+    // Until then, the states constrained by the differentiated equations are
+    // still integrated, and the dynamic model is overdetermined.
+    mlir::emitWarning(modelOp.getLoc())
+        << "the index of the model has been reduced, but the dummy "
+           "derivatives method is not supported yet: the model may result "
+           "overdetermined";
+
+    auto initialOps = llvm::to_vector(modelOp.getOps<InitialOp>());
+    InitialOp initialOp;
+
+    if (initialOps.empty()) {
+      rewriter.setInsertionPointToEnd(modelOp.getBody());
+      initialOp = rewriter.create<InitialOp>(modelOp.getLoc());
+      rewriter.createBlock(&initialOp.getBodyRegion());
+    } else {
+      initialOp = initialOps.front();
+    }
+
+    rewriter.setInsertionPointToEnd(initialOp.getBody());
+
+    for (EquationInstanceOp derivedEquation : derivedEquations) {
+      rewriter.clone(*derivedEquation.getOperation());
+    }
+  }
 
   return mlir::success();
 }
