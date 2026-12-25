@@ -387,13 +387,18 @@ EquationFunctionOp EquationExplicitationPass::createEquationFunction(
       } else {
         assert(iterationDirections[i] == Schedule::Backward);
 
+        // The upper bound is excluded, so the indices are visited from
+        // ub - 1 down to lb.
         mlir::Value offset = rewriter.create<mlir::arith::SubIOp>(
             induction.getLoc(), rewriter.getIndexType(), induction,
             lowerBounds[i]);
 
-        mlir::Value mappedInduction = rewriter.create<mlir::arith::SubIOp>(
+        mlir::Value lastIndex = rewriter.create<mlir::arith::SubIOp>(
             induction.getLoc(), rewriter.getIndexType(), upperBounds[i],
-            offset);
+            oneValue);
+
+        mlir::Value mappedInduction = rewriter.create<mlir::arith::SubIOp>(
+            induction.getLoc(), rewriter.getIndexType(), lastIndex, offset);
 
         shiftedInductions.push_back(mappedInduction);
       }

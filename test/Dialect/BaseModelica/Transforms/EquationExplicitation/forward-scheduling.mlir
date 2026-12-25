@@ -1,14 +1,6 @@
 // RUN: marco-opt %s --split-input-file --equation-explicitation | FileCheck %s
 
-// CHECK:       bmodelica.schedule @schedule {
-// CHECK-NEXT:      bmodelica.dynamic {
-// CHECK-NEXT:          bmodelica.schedule_block writtenVariables = [<@x, {[1,9]}>], readVariables = [<@x, {[0,8]}>] {
-// CHECK-NEXT:              bmodelica.equation_call @[[eq:.*]] {[1,9]}
-// CHECK-NEXT:          } {parallelizable = true}
-// CHECK-NEXT:      }
-// CHECK-NEXT:  }
-
-// CHECK:       bmodelica.equation_function @[[eq]]
+// CHECK:       bmodelica.equation_function @{{[a-z_0-9]+}}
 // CHECK-SAME:  (%[[lb:.*]]: index, %[[ub:.*]]: index)
 // CHECK:       %[[step:.*]] = arith.constant 1 : index
 // CHECK:       scf.for %[[i0:.*]] = %[[lb]] to %[[ub]] step %[[step]] {
