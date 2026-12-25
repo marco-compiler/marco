@@ -363,6 +363,20 @@ mlir::LogicalResult DerivativesMaterializationPass::collectDerivedIndices(
   collectDerOps(derOps, equationTemplateOp);
 
   for (const auto &derOp : derOps) {
+    {
+      DerOp op = derOp.first;
+      llvm::SmallVector<mlir::FlatSymbolRefAttr, 3> symbols;
+      llvm::SmallVector<mlir::Value, 3> indices;
+
+      if (mlir::failed(getAccess(op.getOperand(), symbols, indices))) {
+        mlir::emitError(op.getLoc())
+            << "the derivative of an expression is not supported, only the "
+               "ones of variables";
+
+        return mlir::failure();
+      }
+    }
+
     llvm::SmallVector<VariableAccess, 1> accesses;
 
     {
