@@ -10198,7 +10198,15 @@ void RawVariableOp::getEffects(
       mlir::dyn_cast<mlir::MemRefType>(getVariable().getType());
 
   if (variableMemRefType) {
-    if (!getHeap() || isDynamicArrayVariable()) {
+    // The dynamically sized variables whose sizes are given at the
+    // declaration are allocated once, as the statically sized ones, and must
+    // thus be deallocated. The other dynamically sized variables manage their
+    // own memory, as it is reallocated whenever their sizes change.
+    bool hasDeclaredSizes =
+        getDynamicSizes().size() ==
+        static_cast<size_t>(variableMemRefType.getNumDynamicDims());
+
+    if (!getHeap() || (isDynamicArrayVariable() && !hasDeclaredSizes)) {
       effects.emplace_back(
           mlir::MemoryEffects::Allocate::get(), getOperation()->getResult(0),
           mlir::SideEffects::AutomaticAllocationScopeResource::get());
