@@ -5,6 +5,7 @@
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringMap.h"
+#include "llvm/ADT/TypeSwitch.h"
 #include <functional>
 
 namespace mlir::bmodelica {
@@ -37,9 +38,56 @@ public:
 private:
   llvm::DenseSet<llvm::StringRef> getIgnoredVariableNames() const;
 
+  bool isUsedAsSubscript(mlir::Value value) const;
+
   mlir::LogicalResult processModelOp(ModelOp modelOp);
 };
 } // namespace
+
+/// Check whether a value is used as a subscript, either directly or through
+/// the scalar operations computing the subscript.
+bool ReadOnlyVariablesPropagationPass::isUsedAsSubscript(
+    mlir::Value value) const {
+  llvm::SmallVector<mlir::Value> worklist;
+  llvm::DenseSet<mlir::Value> visited;
+  worklist.push_back(value);
+
+  while (!worklist.empty()) {
+    mlir::Value current = worklist.pop_back_val();
+
+    if (!visited.insert(current).second) {
+      continue;
+    }
+
+    for (mlir::Operation *user : current.getUsers()) {
+      bool isSubscript =
+          llvm::TypeSwitch<mlir::Operation *, bool>(user)
+              .Case<TensorExtractOp, TensorInsertOp, VariableSetOp>(
+                  [&](auto op) {
+                    return llvm::is_contained(op.getIndices(), current);
+                  })
+              .Case<TensorViewOp, TensorInsertSliceOp>([&](auto op) {
+                return llvm::is_contained(op.getSubscriptions(), current);
+              })
+              .Default([](mlir::Operation *) { return false; });
+
+      if (isSubscript) {
+        return true;
+      }
+
+      // Follow the scalar operations, such as the ones computing an index
+      // from the value or building a range with it.
+      if (user->getNumRegions() == 0 &&
+          llvm::all_of(user->getResultTypes(), [](mlir::Type type) {
+            return isScalar(type) || mlir::isa<RangeType>(type);
+          })) {
+        llvm::append_range(worklist, user->getResults());
+      }
+    }
+  }
+
+  return false;
+}
 
 llvm::DenseSet<llvm::StringRef>
 ReadOnlyVariablesPropagationPass::getIgnoredVariableNames() const {
@@ -67,6 +115,10 @@ ReadOnlyVariablesPropagationPass::processModelOp(ModelOp modelOp) {
 
   // Get the binding equation to be propagated in place of a read, if any.
   auto getPropagatedBinding = [&](VariableGetOp getOp) -> BindingEquationOp {
+    if (subscriptsOnly && !isUsedAsSubscript(getOp.getResult())) {
+      return nullptr;
+    }
+
     if (nonPropagatableVariables.contains(getOp.getVariable())) {
       // The variable has been explicitly set as ignored.
       return nullptr;
@@ -109,11 +161,24 @@ ReadOnlyVariablesPropagationPass::processModelOp(ModelOp modelOp) {
   // Replace the reads within a region with the values of the bindings.
   auto propagate = [&](mlir::Region &region) {
     mlir::OpBuilder builder(region.getContext());
-    llvm::SmallVector<VariableGetOp> getOps;
 
-    region.walk([&](VariableGetOp getOp) { getOps.push_back(getOp); });
+    // The reads to be processed, together with the number of bindings already
+    // propagated to obtain them. The reads cloned from a binding are processed
+    // too, as the bindings may have not been propagated yet (e.g., when
+    // propagating only the subscripts). A chain of propagations longer than
+    // the number of bindings implies cyclic bindings, and is thus stopped.
+    llvm::SmallVector<std::pair<VariableGetOp, size_t>> getOps;
 
-    for (VariableGetOp getOp : getOps) {
+    region.walk([&](VariableGetOp getOp) { getOps.emplace_back(getOp, 0); });
+    std::reverse(getOps.begin(), getOps.end());
+
+    while (!getOps.empty()) {
+      auto [getOp, depth] = getOps.pop_back_val();
+
+      if (depth > bindingEquations.size()) {
+        continue;
+      }
+
       BindingEquationOp bindingEquationOp = getPropagatedBinding(getOp);
 
       if (!bindingEquationOp) {
@@ -124,9 +189,15 @@ ReadOnlyVariablesPropagationPass::processModelOp(ModelOp modelOp) {
       builder.setInsertionPoint(getOp);
       mlir::IRMapping mapping;
 
+      size_t clonedDepth = depth + 1;
+
       for (auto &op : bindingEquationOp.getBodyRegion().getOps()) {
         if (!mlir::isa<YieldOp>(op)) {
-          builder.clone(op, mapping);
+          mlir::Operation *clonedOp = builder.clone(op, mapping);
+
+          clonedOp->walk([&](VariableGetOp clonedGetOp) {
+            getOps.emplace_back(clonedGetOp, clonedDepth);
+          });
         }
       }
 

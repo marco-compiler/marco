@@ -874,12 +874,10 @@ void CodeGenAction::buildMLIRModelCanonicalizationPipeline(
   // Try to simplify the starting IR.
   pm.addPass(mlir::createCanonicalizerPass());
 
-  if (ci.getCodeGenOptions().readOnlyVariablesPropagation) {
-    // Propagate the read-only variables and try to fold the constants right
-    // after.
-    pm.addPass(mlir::bmodelica::createReadOnlyVariablesPropagationPass());
-    pm.addPass(mlir::createCanonicalizerPass());
-  }
+  // Propagate the read-only variables and try to fold the constants right
+  // after.
+  pm.addPass(createMLIRReadOnlyVariablesPropagationPass());
+  pm.addPass(mlir::createCanonicalizerPass());
 
   pm.addPass(mlir::bmodelica::createAutomaticDifferentiationPass());
   pm.addPass(mlir::bmodelica::createDerivativeChainRulePass());
@@ -1172,6 +1170,20 @@ std::unique_ptr<mlir::Pass> CodeGenAction::createMLIRInstantiationPass() {
   mlir::modelica::InstantiationPassOptions options;
   options.modelName = getInstance().getSimulationOptions().modelName;
   return mlir::modelica::createInstantiationPass(options);
+}
+
+std::unique_ptr<mlir::Pass>
+CodeGenAction::createMLIRReadOnlyVariablesPropagationPass() {
+  CompilerInstance &ci = getInstance();
+  mlir::bmodelica::ReadOnlyVariablesPropagationPassOptions options;
+
+  // Without the full propagation, the subscripts depending on read-only
+  // variables are propagated anyway, as they are needed to compute the
+  // accesses of the equations.
+  // TODO Remove once an interpreter can compute the values of the subscripts.
+  options.subscriptsOnly = !ci.getCodeGenOptions().readOnlyVariablesPropagation;
+
+  return mlir::bmodelica::createReadOnlyVariablesPropagationPass(options);
 }
 
 std::unique_ptr<mlir::Pass> CodeGenAction::createMLIRMatchingPass() {

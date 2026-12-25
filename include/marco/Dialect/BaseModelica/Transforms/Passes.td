@@ -356,7 +356,10 @@ def ReadOnlyVariablesPropagationPass
 
     let options = [
         Option<"ignoredVariables", "ignored-variables", "std::string", "",
-               "List of comma-separated variables that must not be propagated">
+               "List of comma-separated variables that must not be propagated">,
+        Option<"subscriptsOnly", "subscripts-only", "bool", "false",
+               "Propagate only the reads whose values are used, also through "
+               "other operations, as subscripts">
     ];
 
     let constructor = "mlir::bmodelica::createReadOnlyVariablesPropagationPass()";
