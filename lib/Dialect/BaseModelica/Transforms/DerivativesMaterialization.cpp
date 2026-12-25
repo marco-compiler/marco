@@ -216,6 +216,17 @@ mlir::FailureOr<mlir::Value> createZeroDerivative(mlir::OpBuilder &builder,
       .getResult();
 }
 
+/// Listener collecting the operations created by a rewriter, in the order of
+/// creation.
+struct CreatedOpsListener : public mlir::OpBuilder::Listener {
+  void notifyOperationInserted(mlir::Operation *op,
+                               mlir::OpBuilder::InsertPoint previous) override {
+    createdOps.insert(op);
+  }
+
+  llvm::SetVector<mlir::Operation *> createdOps;
+};
+
 /// Replace the derivatives of the expressions within a region with the
 /// expressions computing them (chain rule), so that only the derivatives of
 /// the variables are left. The derivatives of the variables that are read-only
@@ -228,7 +239,8 @@ expandExpressionDerivatives(mlir::Region &region, ModelOp modelOp,
   llvm::SmallVector<DerOp> derOps;
   region.walk([&](DerOp derOp) { derOps.push_back(derOp); });
 
-  mlir::IRRewriter rewriter(region.getContext());
+  CreatedOpsListener listener;
+  mlir::IRRewriter rewriter(region.getContext(), &listener);
 
   for (DerOp derOp : derOps) {
     llvm::SmallVector<mlir::FlatSymbolRefAttr, 3> symbols;
@@ -344,6 +356,15 @@ expandExpressionDerivatives(mlir::Region &region, ModelOp modelOp,
     }
 
     rewriter.replaceOp(derOp, replacement);
+  }
+
+  // Erase the created operations that are not used, such as the derivatives of
+  // the variables appearing only within operations with a zero derivative.
+  for (mlir::Operation *op : llvm::reverse(listener.createdOps)) {
+    if (op->use_empty() &&
+        (mlir::isa<DerOp>(op) || mlir::isOpTriviallyDead(op))) {
+      rewriter.eraseOp(op);
+    }
   }
 
   return mlir::success();

@@ -472,3 +472,61 @@ bmodelica.model @nonDerivableBlockArgument {
         }
     }
 }
+
+// -----
+
+// COM: The variables appearing only within operations with a zero derivative,
+// COM: or within conditions, are not derived.
+
+// CHECK-LABEL: @zeroDerivative
+// CHECK-SAME:  der = [<@x, @der_x>]
+// CHECK:       bmodelica.equation_template inductions = [] {
+// CHECK-NEXT:      %[[c:.*]] = bmodelica.variable.get @c
+// CHECK-NEXT:      %[[w:.*]] = bmodelica.variable.get @w
+// CHECK-NEXT:      %[[x:.*]] = bmodelica.variable.get @x
+// CHECK-NEXT:      %[[der_x:.*]] = bmodelica.variable.get @der_x
+// CHECK-NEXT:      %[[y:.*]] = bmodelica.variable.get @y
+// CHECK-NEXT:      %[[floor:.*]] = bmodelica.floor %[[w]]
+// CHECK-NEXT:      %[[der_floor:.*]] = bmodelica.constant #bmodelica<real 0.000000e+00>
+// CHECK-NEXT:      %[[mul:.*]] = bmodelica.mul %[[floor]], %[[x]]
+// CHECK-NEXT:      %[[mul0:.*]] = bmodelica.mul %[[der_floor]], %[[x]]
+// CHECK-NEXT:      %[[mul1:.*]] = bmodelica.mul %[[floor]], %[[der_x]]
+// CHECK-NEXT:      %[[der_mul:.*]] = bmodelica.add %[[mul0]], %[[mul1]]
+// CHECK-NEXT:      %[[zero:.*]] = bmodelica.constant #bmodelica<real 0.000000e+00>
+// CHECK-NEXT:      %[[der_zero:.*]] = bmodelica.constant #bmodelica<real 0.000000e+00>
+// CHECK-NEXT:      %[[condition:.*]] = bmodelica.gt %[[c]], %[[zero]]
+// CHECK-NEXT:      bmodelica.select (%[[condition]] : !bmodelica.bool), (%[[mul]] : !bmodelica.real), (%[[zero]] : !bmodelica.real)
+// CHECK-NEXT:      %[[der_select:.*]] = bmodelica.select (%[[condition]] : !bmodelica.bool), (%[[der_mul]] : !bmodelica.real), (%[[der_zero]] : !bmodelica.real)
+// CHECK-NEXT:      %[[lhs:.*]] = bmodelica.equation_side %[[y]]
+// CHECK-NEXT:      %[[rhs:.*]] = bmodelica.equation_side %[[der_select]]
+// CHECK-NEXT:      bmodelica.equation_sides %[[lhs]], %[[rhs]]
+// CHECK-NEXT:  }
+// CHECK-NOT:   bmodelica.variable @der_c
+// CHECK-NOT:   bmodelica.variable @der_w
+
+bmodelica.model @zeroDerivative {
+    bmodelica.variable @c : !bmodelica.variable<!bmodelica.real>
+    bmodelica.variable @w : !bmodelica.variable<!bmodelica.real>
+    bmodelica.variable @x : !bmodelica.variable<!bmodelica.real>
+    bmodelica.variable @y : !bmodelica.variable<!bmodelica.real>
+
+    %t0 = bmodelica.equation_template inductions = [] {
+        %0 = bmodelica.variable.get @c : !bmodelica.real
+        %1 = bmodelica.variable.get @w : !bmodelica.real
+        %2 = bmodelica.variable.get @x : !bmodelica.real
+        %3 = bmodelica.variable.get @y : !bmodelica.real
+        %4 = bmodelica.floor %1 : !bmodelica.real -> !bmodelica.real
+        %5 = bmodelica.mul %4, %2 : !bmodelica.real, !bmodelica.real -> !bmodelica.real
+        %6 = bmodelica.constant #bmodelica<real 0.0> : !bmodelica.real
+        %7 = bmodelica.gt %0, %6 : (!bmodelica.real, !bmodelica.real) -> !bmodelica.bool
+        %8 = bmodelica.select (%7 : !bmodelica.bool), (%5 : !bmodelica.real), (%6 : !bmodelica.real) -> !bmodelica.real
+        %9 = bmodelica.der %8 : !bmodelica.real -> !bmodelica.real
+        %10 = bmodelica.equation_side %3 : tuple<!bmodelica.real>
+        %11 = bmodelica.equation_side %9 : tuple<!bmodelica.real>
+        bmodelica.equation_sides %10, %11 : tuple<!bmodelica.real>, tuple<!bmodelica.real>
+    }
+
+    bmodelica.dynamic {
+        bmodelica.equation_instance %t0
+    }
+}
