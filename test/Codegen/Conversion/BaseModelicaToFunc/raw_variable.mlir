@@ -95,3 +95,19 @@ func.func @dynamicArrayVariableSet(%arg0: memref<3x?xf64>) {
     bmodelica.raw_variable.set %0, %arg0 : memref<3x?xf64>, memref<3x?xf64>
     return
 }
+
+// -----
+
+// COM: Array variable whose dynamic sizes are known when declaring it.
+
+// CHECK-LABEL: @sizedArrayVariableGet
+// CHECK-SAME:  (%[[arg0:.*]]: index)
+// CHECK-NEXT:      %[[alloc:.*]] = memref.alloc(%[[arg0]]) : memref<?x4xf64>
+// CHECK-NEXT:      return %[[alloc]] : memref<?x4xf64>
+// CHECK-NEXT:  }
+
+func.func @sizedArrayVariableGet(%arg0: index) -> memref<?x4xf64> {
+    %0 = bmodelica.raw_variable %arg0 {name = "x"} : memref<?x4xf64>
+    %1 = bmodelica.raw_variable.get %0 : memref<?x4xf64> -> memref<?x4xf64>
+    return %1 : memref<?x4xf64>
+}

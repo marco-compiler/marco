@@ -878,8 +878,8 @@ public:
     auto variableMemRefType =
         mlir::dyn_cast<mlir::MemRefType>(op.getVariable().getType());
 
-    mlir::Value reference =
-        createReference(rewriter, loc, variableMemRefType, op.getHeap());
+    mlir::Value reference = createReference(rewriter, loc, variableMemRefType,
+                                            op.getDynamicSizes(), op.getHeap());
 
     for (auto &use : llvm::make_early_inc_range(op->getUses())) {
       mlir::Operation *user = use.getOwner();
@@ -901,15 +901,20 @@ public:
     return mlir::success();
   }
 
+  /// Allocate the array. Its dynamic sizes, if any, are the ones given when
+  /// declaring the variable.
   mlir::Value createReference(mlir::OpBuilder &builder, mlir::Location loc,
-                              mlir::MemRefType memRefType, bool heap) const {
+                              mlir::MemRefType memRefType,
+                              mlir::ValueRange dynamicSizes, bool heap) const {
     if (heap) {
-      auto allocOp = builder.create<mlir::memref::AllocOp>(loc, memRefType);
+      auto allocOp =
+          builder.create<mlir::memref::AllocOp>(loc, memRefType, dynamicSizes);
 
       return allocOp.getResult();
     }
 
-    auto allocaOp = builder.create<mlir::memref::AllocaOp>(loc, memRefType);
+    auto allocaOp =
+        builder.create<mlir::memref::AllocaOp>(loc, memRefType, dynamicSizes);
 
     return allocaOp.getResult();
   }
