@@ -1,6 +1,7 @@
 #include "marco/Dialect/BaseModelica/Transforms/DerivativesMaterialization.h"
 #include "marco/Dialect/BaseModelica/IR/Dialect.h"
 #include "mlir/IR/Threading.h"
+#include "llvm/ADT/SetVector.h"
 
 namespace mlir::bmodelica {
 #define GEN_PASS_DEF_DERIVATIVESMATERIALIZATIONPASS
@@ -182,6 +183,173 @@ mlir::LogicalResult removeDerOps(mlir::Region &region, ModelOp modelOp,
 }
 } // namespace
 
+namespace {
+/// Whether the derivative of a variable is zero. This is the case for the
+/// read-only variables, which don't change during the simulation, and for the
+/// discrete ones, which are piecewise constant. Integer and Boolean variables
+/// are discrete, also when not declared as such.
+bool hasZeroDerivative(VariableOp variableOp) {
+  return variableOp.isReadOnly() || variableOp.isDiscrete() ||
+         mlir::isa<IntegerType, BooleanType>(
+             variableOp.getType().getElementType());
+}
+
+/// Create the zero derivative of a value of the given type.
+mlir::FailureOr<mlir::Value> createZeroDerivative(mlir::OpBuilder &builder,
+                                                  mlir::Location loc,
+                                                  mlir::Type type) {
+  auto tensorType = mlir::dyn_cast<mlir::TensorType>(type);
+
+  if (tensorType && !tensorType.hasStaticShape()) {
+    return mlir::failure();
+  }
+
+  mlir::Value zero =
+      builder.create<ConstantOp>(loc, RealAttr::get(builder.getContext(), 0));
+
+  if (!tensorType) {
+    return zero;
+  }
+
+  return builder
+      .create<TensorBroadcastOp>(loc, tensorType.clone(zero.getType()), zero)
+      .getResult();
+}
+
+/// Replace the derivatives of the expressions within a region with the
+/// expressions computing them (chain rule), so that only the derivatives of
+/// the variables are left. The derivatives of the variables that are read-only
+/// or discrete are zero, while the ones of the other variables are kept as
+/// derivative operations on their accesses. The derivatives of the block
+/// arguments are defined by the operations owning them.
+mlir::LogicalResult
+expandExpressionDerivatives(mlir::Region &region, ModelOp modelOp,
+                            mlir::SymbolTableCollection &symbolTables) {
+  llvm::SmallVector<DerOp> derOps;
+  region.walk([&](DerOp derOp) { derOps.push_back(derOp); });
+
+  mlir::IRRewriter rewriter(region.getContext());
+
+  for (DerOp derOp : derOps) {
+    llvm::SmallVector<mlir::FlatSymbolRefAttr, 3> symbols;
+    llvm::SmallVector<mlir::Value, 3> indices;
+
+    if (mlir::succeeded(getAccess(derOp.getOperand(), symbols, indices))) {
+      // Already the derivative of a variable.
+      continue;
+    }
+
+    ad::forward::State state;
+    llvm::SmallVector<mlir::Operation *> derivedOps;
+    llvm::DenseSet<mlir::Operation *> visitedOps;
+
+    // Map the derivatives of the leaves of the expression, and collect the
+    // operations to be derived in post-order.
+    std::function<mlir::LogicalResult(mlir::Value)> visit =
+        [&](mlir::Value value) -> mlir::LogicalResult {
+      if (state.hasDerivative(value)) {
+        return mlir::success();
+      }
+
+      mlir::Operation *definingOp = value.getDefiningOp();
+
+      if (!definingOp) {
+        // The derivative of a block argument is defined by the operation
+        // owning it.
+        auto blockArgument = mlir::cast<mlir::BlockArgument>(value);
+
+        auto argumentsOwner = mlir::dyn_cast<BlockArgumentDerivableOpInterface>(
+            blockArgument.getOwner()->getParentOp());
+
+        if (!argumentsOwner ||
+            mlir::failed(argumentsOwner.createBlockArgumentTimeDerivative(
+                rewriter, symbolTables, state, blockArgument))) {
+          return mlir::emitError(derOp.getLoc())
+                 << "the derivative of the expression can't be computed";
+        }
+
+        return mlir::success();
+      }
+
+      llvm::SmallVector<mlir::FlatSymbolRefAttr, 3> leafSymbols;
+      llvm::SmallVector<mlir::Value, 3> leafIndices;
+
+      if (mlir::succeeded(getAccess(value, leafSymbols, leafIndices))) {
+        auto variableOp = symbolTables.lookupSymbolIn<VariableOp>(
+            modelOp, leafSymbols.front().getAttr());
+
+        rewriter.setInsertionPointAfter(definingOp);
+
+        if (variableOp && hasZeroDerivative(variableOp)) {
+          auto zero =
+              createZeroDerivative(rewriter, value.getLoc(), value.getType());
+
+          if (mlir::failed(zero)) {
+            return mlir::emitError(derOp.getLoc())
+                   << "the derivative of the expression can't be computed";
+          }
+
+          state.mapDerivative(value, *zero);
+          return mlir::success();
+        }
+
+        state.mapDerivative(value, rewriter.create<DerOp>(
+                                       value.getLoc(), value.getType(), value));
+
+        return mlir::success();
+      }
+
+      if (!visitedOps.insert(definingOp).second) {
+        return mlir::success();
+      }
+
+      for (mlir::Value operand : definingOp->getOperands()) {
+        if (mlir::failed(visit(operand))) {
+          return mlir::failure();
+        }
+      }
+
+      derivedOps.push_back(definingOp);
+      return mlir::success();
+    };
+
+    if (mlir::failed(visit(derOp.getOperand()))) {
+      return mlir::failure();
+    }
+
+    for (mlir::Operation *op : derivedOps) {
+      auto derivableOp = mlir::dyn_cast<DerivableOpInterface>(op);
+
+      if (!derivableOp || mlir::failed(derivableOp.createTimeDerivative(
+                              rewriter, symbolTables, state, false))) {
+        return mlir::emitError(derOp.getLoc())
+               << "the derivative of the expression can't be computed";
+      }
+    }
+
+    std::optional<mlir::Value> derivative =
+        state.getDerivative(derOp.getOperand());
+
+    if (!derivative) {
+      return mlir::emitError(derOp.getLoc())
+             << "the derivative of the expression can't be computed";
+    }
+
+    mlir::Value replacement = *derivative;
+
+    if (replacement.getType() != derOp.getType()) {
+      rewriter.setInsertionPoint(derOp);
+      replacement =
+          rewriter.create<CastOp>(derOp.getLoc(), derOp.getType(), replacement);
+    }
+
+    rewriter.replaceOp(derOp, replacement);
+  }
+
+  return mlir::success();
+}
+} // namespace
+
 mlir::LogicalResult
 DerivativesMaterializationPass::processModelOp(ModelOp modelOp) {
   mlir::SymbolTableCollection symbolTables;
@@ -195,6 +363,28 @@ DerivativesMaterializationPass::processModelOp(ModelOp modelOp) {
 
   modelOp.collectInitialAlgorithms(algorithmOps);
   modelOp.collectDynamicAlgorithms(algorithmOps);
+
+  // Apply the chain rule to the derivatives of the expressions. The templates
+  // may be shared by multiple equation instances, and are thus processed once.
+  llvm::SetVector<EquationTemplateOp> uniqueEquationTemplateOps;
+
+  for (EquationInstanceOp equationInstanceOp : equationInstanceOps) {
+    uniqueEquationTemplateOps.insert(equationInstanceOp.getTemplate());
+  }
+
+  for (EquationTemplateOp equationTemplateOp : uniqueEquationTemplateOps) {
+    if (mlir::failed(expandExpressionDerivatives(
+            equationTemplateOp.getBodyRegion(), modelOp, symbolTables))) {
+      return mlir::failure();
+    }
+  }
+
+  for (AlgorithmOp algorithmOp : algorithmOps) {
+    if (mlir::failed(expandExpressionDerivatives(algorithmOp.getBodyRegion(),
+                                                 modelOp, symbolTables))) {
+      return mlir::failure();
+    }
+  }
 
   // Collect the derived indices. Each equation and algorithm is analyzed in
   // parallel and writes its results into its own slot. The slots are then
