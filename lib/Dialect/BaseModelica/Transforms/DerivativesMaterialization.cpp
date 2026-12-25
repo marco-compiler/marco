@@ -308,6 +308,11 @@ mlir::LogicalResult getShape(llvm::SmallVectorImpl<int64_t> &shape,
 }
 
 IndexSet shapeToIndexSet(llvm::ArrayRef<int64_t> shape) {
+  if (shape.empty()) {
+    // Scalar variable.
+    return {};
+  }
+
   IndexSet result;
   llvm::SmallVector<Range, 3> ranges;
 
