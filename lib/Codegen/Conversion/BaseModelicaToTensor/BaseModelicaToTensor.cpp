@@ -84,8 +84,8 @@ struct TensorBroadcastOpLowering
           rewriter.create<CastOp>(op.getLoc(), resultElementType, operand);
     }
 
-    rewriter.replaceOpWithNewOp<mlir::tensor::SplatOp>(op, resultTensorType,
-                                                       operand);
+    rewriter.replaceOpWithNewOp<mlir::tensor::SplatOp>(
+        op, operand, resultTensorType, adaptor.getDynamicDimensions());
 
     return mlir::success();
   }
