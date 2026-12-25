@@ -1018,8 +1018,45 @@ public:
       }
     }
 
+    // Deallocate the current array when exiting from the function. The
+    // returned arrays are copies of the variable, unless the array of the
+    // variable is returned directly, in which case it is not deallocated.
+    if (auto funcOp = op->getParentOfType<mlir::func::FuncOp>()) {
+      llvm::SmallVector<mlir::func::ReturnOp> returnOps;
+      funcOp.walk([&](mlir::func::ReturnOp returnOp) {
+        returnOps.push_back(returnOp);
+      });
+
+      for (mlir::func::ReturnOp returnOp : returnOps) {
+        if (llvm::any_of(returnOp.getOperands(), [&](mlir::Value operand) {
+              return isVariableArray(operand, reference);
+            })) {
+          continue;
+        }
+
+        mlir::OpBuilder::InsertionGuard guard(rewriter);
+        rewriter.setInsertionPoint(returnOp);
+
+        mlir::Value currentMemRef =
+            rewriter.create<mlir::memref::LoadOp>(returnOp.getLoc(), reference);
+
+        rewriter.create<mlir::memref::DeallocOp>(returnOp.getLoc(),
+                                                 currentMemRef);
+      }
+    }
+
     rewriter.eraseOp(op);
     return mlir::success();
+  }
+
+  /// Check whether a value is the array currently stored in the variable.
+  static bool isVariableArray(mlir::Value value, mlir::Value reference) {
+    while (auto castOp = value.getDefiningOp<mlir::memref::CastOp>()) {
+      value = castOp.getSource();
+    }
+
+    auto loadOp = value.getDefiningOp<mlir::memref::LoadOp>();
+    return loadOp && loadOp.getMemRef() == reference;
   }
 
   void getZeroedDynDimsMemRefShap(llvm::SmallVectorImpl<int64_t> &result,
