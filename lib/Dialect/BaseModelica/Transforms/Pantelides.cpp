@@ -303,8 +303,13 @@ EquationBridge *differentiateEquation(mlir::RewriterBase &rewriter,
           rewriter, symbolTables, state.getADState(),
           equation->getOp().getTemplate());
 
-  assert(derivedTemplateOp != nullptr &&
-         "Can't create time derivative of equation");
+  if (!derivedTemplateOp) {
+    // Not using emitOpError, which would attach the whole template as a note.
+    mlir::emitError(equation->getOp().getTemplate().getLoc())
+        << "the time derivative of the equation can't be computed";
+
+    return nullptr;
+  }
 
   // Create the equation instance.
   rewriter.setInsertionPointAfter(equation->getOp());

@@ -340,7 +340,10 @@ public:
           }
         } else {
           differentiateVisitedVariables(visits);
-          differentiateVisitedEquations(visits);
+
+          if (!differentiateVisitedEquations(visits)) {
+            return false;
+          }
 
           equationsWorkList.push_back(
               getEquationDerivative(equationDescriptor).descriptor);
@@ -411,14 +414,22 @@ private:
                           indicesToBeDifferentiated);
   }
 
-  void differentiateVisitedEquations(Visits &visits) {
+  /// Differentiate the visited equations. Return false if an equation can't
+  /// be differentiated.
+  bool differentiateVisitedEquations(Visits &visits) {
     for (const auto &[equationDescriptor, indices] :
          visits.getVisitedEquations()) {
-      differentiateEquation(equationDescriptor, indices);
+      if (!differentiateEquation(equationDescriptor, indices)) {
+        return false;
+      }
     }
+
+    return true;
   }
 
-  void differentiateEquation(VertexDescriptor equationDescriptor,
+  /// Differentiate an equation. Return false if the differentiation function
+  /// can't compute its derivative, signaled by a null result.
+  bool differentiateEquation(VertexDescriptor equationDescriptor,
                              const IndexSet &indices) {
     const Equation &equation =
         this->getEquationFromDescriptor(equationDescriptor);
@@ -440,7 +451,7 @@ private:
 
     if (indicesToBeDifferentiated.empty()) {
       LLVM_DEBUG(llvm::dbgs() << "No remaining indices to differentiate\n");
-      return;
+      return true;
     }
 
     LLVM_DEBUG(llvm::dbgs() << "Differentiating indices "
@@ -448,6 +459,10 @@ private:
 
     EquationProperty differentiatedEquationProperty = equationDifferentiationFn(
         equation.getProperty(), indicesToBeDifferentiated);
+
+    if (!differentiatedEquationProperty) {
+      return false;
+    }
 
     Equation differentiatedEquation(
         this->getContext(), std::make_shared<EquationProperty>(
@@ -471,6 +486,8 @@ private:
 
     addEquationDerivative(equationDescriptor, differentiatedEquationDescriptor,
                           indicesToBeDifferentiated);
+
+    return true;
   }
 };
 } // namespace internal::pantelides
