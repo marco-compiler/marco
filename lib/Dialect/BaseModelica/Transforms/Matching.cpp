@@ -134,6 +134,27 @@ MatchingPass::getCachedVariableAccessAnalysis(EquationTemplateOp op) {
   return analysisManager.getCachedChildAnalysis<VariableAccessAnalysis>(op);
 }
 
+/// Check that the variable accesses of the equations can be computed, as the
+/// graphs built on the equations rely on them.
+static mlir::LogicalResult
+verifyEquationAccesses(llvm::ArrayRef<EquationInstanceOp> equationOps,
+                       mlir::SymbolTableCollection &symbolTableCollection) {
+  for (EquationInstanceOp equationOp : equationOps) {
+    llvm::SmallVector<VariableAccess> accesses;
+
+    if (mlir::failed(equationOp.getAccesses(accesses, symbolTableCollection))) {
+      // Not using emitOpError, which would attach the whole template as a
+      // note.
+      mlir::emitError(equationOp.getTemplate().getLoc())
+          << "the variable accesses of the equation can't be computed";
+
+      return mlir::failure();
+    }
+  }
+
+  return mlir::success();
+}
+
 mlir::LogicalResult MatchingPass::processModelOp(ModelOp modelOp) {
   VariableAccessAnalysis::IRListener variableAccessListener(*this);
   mlir::IRRewriter rewriter(&getContext(), &variableAccessListener);
@@ -146,6 +167,13 @@ mlir::LogicalResult MatchingPass::processModelOp(ModelOp modelOp) {
 
   // The symbol table collection to be used for caching.
   mlir::SymbolTableCollection symbolTableCollection;
+
+  if (mlir::failed(
+          verifyEquationAccesses(initialEquations, symbolTableCollection)) ||
+      mlir::failed(
+          verifyEquationAccesses(mainEquations, symbolTableCollection))) {
+    return mlir::failure();
+  }
 
   // Get the derivatives map.
   const DerivativesMap &derivativesMap = modelOp.getProperties().derivativesMap;

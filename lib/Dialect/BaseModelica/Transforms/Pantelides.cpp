@@ -124,6 +124,27 @@ void PantelidesPass::runOnOperation() {
   }
 }
 
+/// Check that the variable accesses of the equations can be computed, as the
+/// graphs built on the equations rely on them.
+static mlir::LogicalResult
+verifyEquationAccesses(llvm::ArrayRef<EquationInstanceOp> equationOps,
+                       mlir::SymbolTableCollection &symbolTableCollection) {
+  for (EquationInstanceOp equationOp : equationOps) {
+    llvm::SmallVector<VariableAccess> accesses;
+
+    if (mlir::failed(equationOp.getAccesses(accesses, symbolTableCollection))) {
+      // Not using emitOpError, which would attach the whole template as a
+      // note.
+      mlir::emitError(equationOp.getTemplate().getLoc())
+          << "the variable accesses of the equation can't be computed";
+
+      return mlir::failure();
+    }
+  }
+
+  return mlir::success();
+}
+
 mlir::LogicalResult PantelidesPass::processModelOp(ModelOp modelOp) {
   mlir::IRRewriter rewriter(&getContext());
 
@@ -139,6 +160,10 @@ mlir::LogicalResult PantelidesPass::processModelOp(ModelOp modelOp) {
   }
 
   mlir::SymbolTableCollection symbolTables;
+
+  if (mlir::failed(verifyEquationAccesses(equationOps, symbolTables))) {
+    return mlir::failure();
+  }
 
   // Run the Pantelides algorithm.
   auto state = buildPantelidesGraph(rewriter, symbolTables, modelOp,
