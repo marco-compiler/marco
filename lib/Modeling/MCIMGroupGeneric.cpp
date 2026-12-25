@@ -44,11 +44,6 @@ bool MCIMGroupGeneric::hasValue(const Point &point) const {
   return getValues().contains(point);
 }
 
-void MCIMGroupGeneric::removeValues(const IndexSet &removedValues) {
-  IndexSet commonValues = removedValues.intersect(getValues());
-  removeKeys(getAccessFunction().inverseMap(commonValues, keys));
-}
-
 bool MCIMGroupGeneric::has(const Point &key, const Point &value) const {
   return keys.contains(key) && getAccessFunction().map(key).contains(value);
 }
@@ -57,13 +52,6 @@ bool MCIMGroupGeneric::set(const Point &key, const Point &value) {
   IndexSet inverseKeys =
       getAccessFunction().inverseMap(IndexSet(value), IndexSet(key));
   addKeys(inverseKeys);
-  return !inverseKeys.empty();
-}
-
-bool MCIMGroupGeneric::unset(const Point &key, const Point &value) {
-  IndexSet inverseKeys =
-      getAccessFunction().inverseMap(IndexSet(value), IndexSet(key));
-  removeKeys(inverseKeys);
   return !inverseKeys.empty();
 }
 

@@ -30,12 +30,6 @@ bool MCIMGroupAffineConstant::hasValue(const Point &point) const {
   return mapped.contains(point);
 }
 
-void MCIMGroupAffineConstant::removeValues(const IndexSet &removedValues) {
-  if (mapped.overlaps(removedValues)) {
-    keys.clear();
-  }
-}
-
 bool MCIMGroupAffineConstant::has(const Point &key, const Point &value) const {
   return keys.contains(key) && mapped.contains(value);
 }
@@ -43,15 +37,6 @@ bool MCIMGroupAffineConstant::has(const Point &key, const Point &value) const {
 bool MCIMGroupAffineConstant::set(const Point &key, const Point &value) {
   if (mapped.contains(value)) {
     addKeys(IndexSet(key));
-    return true;
-  }
-
-  return false;
-}
-
-bool MCIMGroupAffineConstant::unset(const Point &key, const Point &value) {
-  if (mapped.contains(value)) {
-    removeKeys(IndexSet(key));
     return true;
   }
 

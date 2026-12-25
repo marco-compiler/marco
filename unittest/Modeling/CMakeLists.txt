@@ -8,6 +8,7 @@ set(SOURCES
     LocalMatchingSolutionsMCIM.cpp
     LocalMatchingSolutionsVAF.cpp
     MCIM.cpp
+    MCIMGroup.cpp
     MultidimensionalRange.cpp
     Point.cpp
     Range.cpp

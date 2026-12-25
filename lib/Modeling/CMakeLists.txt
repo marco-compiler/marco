@@ -28,7 +28,6 @@ set(SOURCES
     MCIM.cpp
     MCIMGroup.cpp
     MCIMGroupAffineConstant.cpp
-    MCIMGroupEmpty.cpp
     MCIMGroupGeneric.cpp
     MultidimensionalRange.cpp
     Pantelides.cpp

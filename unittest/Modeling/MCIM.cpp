@@ -1524,3 +1524,217 @@ TEST(MCIM_PartialAccesses, setVariableSpacePoints) {
 
   EXPECT_EQ(mcim, expected);
 }
+
+// Removing the matrix of an access function from the one of a different access
+// function removes only the points that both of them contain, as in the
+// removal of the matched elements of a tridiagonal system.
+TEST(MCIM_AccessFunctions, differenceWithShiftedAccess) {
+  mlir::MLIRContext context;
+  MultidimensionalRange eq(Range(2, 10));
+  MultidimensionalRange var(Range(0, 10));
+
+  auto buildShiftedAccess = [&](int64_t offset) {
+    mlir::AffineExpr dim = mlir::getAffineDimExpr(0, &context);
+    return AccessFunction::build(mlir::AffineMap::get(1, 0, dim + offset));
+  };
+
+  // x[i - 2], x[i - 1] and x[i].
+  MCIM incidence(eq, var);
+
+  for (int64_t offset = -2; offset <= 0; ++offset) {
+    incidence.apply(*buildShiftedAccess(offset));
+  }
+
+  // x[i - 2].
+  MCIM matched(eq, var);
+  matched.apply(*buildShiftedAccess(-2));
+
+  MCIM result = incidence - matched;
+
+  for (Point::data_type equation = 2; equation < 10; ++equation) {
+    for (Point::data_type variable = 0; variable < 10; ++variable) {
+      bool expected = variable == equation - 1 || variable == equation;
+      EXPECT_EQ(result.get(Point(equation), Point(variable)), expected)
+          << "equation " << equation << ", variable " << variable;
+    }
+  }
+}
+
+// Removing part of the indices accessed by each equation keeps the other ones.
+TEST(MCIM_AccessFunctions, differenceWithPartiallyOverlappingAccess) {
+  mlir::MLIRContext context;
+  MultidimensionalRange eq(Range(0, 2));
+  MultidimensionalRange var({Range(0, 2), Range(0, 2)});
+
+  // x[i, 0:2]
+  llvm::SmallVector<std::unique_ptr<DimensionAccess>, 2> rangeResults;
+  rangeResults.push_back(
+      std::make_unique<DimensionAccessDimension>(&context, 0));
+  rangeResults.push_back(
+      std::make_unique<DimensionAccessRange>(&context, Range(0, 2)));
+
+  MCIM incidence(eq, var);
+  incidence.apply(*AccessFunction::build(&context, 1, rangeResults));
+
+  // x[i, 1]
+  mlir::AffineExpr dim = mlir::getAffineDimExpr(0, &context);
+  mlir::AffineExpr one = mlir::getAffineConstantExpr(1, &context);
+
+  MCIM removed(eq, var);
+  removed.apply(
+      *AccessFunction::build(mlir::AffineMap::get(1, 0, {dim, one}, &context)));
+
+  MCIM result = incidence - removed;
+
+  MCIM expected(eq, var);
+  expected.set(Point(0), {0, 0});
+  expected.set(Point(1), {1, 0});
+
+  EXPECT_EQ(result, expected);
+}
+
+TEST(MCIM_AccessFunctions, differenceBetweenPointsAndGroup) {
+  mlir::MLIRContext context;
+  MultidimensionalRange eq(Range(0, 3));
+  MultidimensionalRange var(Range(0, 3));
+
+  MCIM points(eq, var);
+  points.set(Point(0), Point(0));
+  points.set(Point(1), Point(2));
+
+  // x[i]
+  MCIM removed(eq, var);
+  removed.apply(*AccessFunction::build(
+      mlir::AffineMap::get(1, 0, mlir::getAffineDimExpr(0, &context))));
+
+  MCIM result = points - removed;
+
+  MCIM expected(eq, var);
+  expected.set(Point(1), Point(2));
+
+  EXPECT_EQ(result, expected);
+}
+
+// Removing an explicit point from a range access keeps the other indices
+// accessed by the same equation.
+TEST(MCIM_AccessFunctions, differenceBetweenGroupAndPoints) {
+  mlir::MLIRContext context;
+  MultidimensionalRange eq(Range(0, 2));
+  MultidimensionalRange var({Range(0, 2), Range(0, 2)});
+
+  // x[i, 0:2]
+  llvm::SmallVector<std::unique_ptr<DimensionAccess>, 2> rangeResults;
+  rangeResults.push_back(
+      std::make_unique<DimensionAccessDimension>(&context, 0));
+  rangeResults.push_back(
+      std::make_unique<DimensionAccessRange>(&context, Range(0, 2)));
+
+  MCIM incidence(eq, var);
+  incidence.apply(*AccessFunction::build(&context, 1, rangeResults));
+
+  MCIM removed(eq, var);
+  removed.set(Point(0), {0, 1});
+
+  MCIM result = incidence - removed;
+
+  MCIM expected(eq, var);
+  expected.set(Point(0), {0, 0});
+  expected.set(Point(1), {1, 0});
+  expected.set(Point(1), {1, 1});
+
+  EXPECT_EQ(result, expected);
+}
+
+// Unsetting a point of a range access keeps the other indices accessed by the
+// same equation.
+TEST(MCIM_AccessFunctions, unsetRangeAccess) {
+  mlir::MLIRContext context;
+  MultidimensionalRange eq(Range(0, 2));
+  MultidimensionalRange var({Range(0, 2), Range(0, 2)});
+
+  // x[i, 0:2]
+  llvm::SmallVector<std::unique_ptr<DimensionAccess>, 2> rangeResults;
+  rangeResults.push_back(
+      std::make_unique<DimensionAccessDimension>(&context, 0));
+  rangeResults.push_back(
+      std::make_unique<DimensionAccessRange>(&context, Range(0, 2)));
+
+  MCIM mcim(eq, var);
+  mcim.apply(*AccessFunction::build(&context, 1, rangeResults));
+  mcim.unset(Point(0), {0, 1});
+
+  MCIM expected(eq, var);
+  expected.set(Point(0), {0, 0});
+  expected.set(Point(1), {1, 0});
+  expected.set(Point(1), {1, 1});
+
+  EXPECT_EQ(mcim, expected);
+}
+
+// Unsetting a point not belonging to a group keeps the group.
+TEST(MCIM_AccessFunctions, unsetPointNotInGroup) {
+  mlir::MLIRContext context;
+  MultidimensionalRange eq(Range(0, 3));
+  MultidimensionalRange var(Range(0, 3));
+
+  // x[i]
+  auto access = AccessFunction::build(
+      mlir::AffineMap::get(1, 0, mlir::getAffineDimExpr(0, &context)));
+
+  MCIM mcim(eq, var);
+  mcim.apply(*access);
+  mcim.unset(Point(0), Point(1));
+
+  MCIM expected(eq, var);
+  expected.apply(*access);
+
+  EXPECT_EQ(mcim, expected);
+}
+
+// Unsetting a point of a constant access keeps the other equations.
+TEST(MCIM_AccessFunctions, unsetAffineConstantAccess) {
+  mlir::MLIRContext context;
+  MultidimensionalRange eq(Range(0, 3));
+  MultidimensionalRange var(Range(0, 3));
+
+  // x[1]
+  MCIM mcim(eq, var);
+  mcim.apply(*AccessFunction::build(
+      mlir::AffineMap::get(1, 0, mlir::getAffineConstantExpr(1, &context))));
+
+  mcim.unset(Point(1), Point(1));
+
+  MCIM expected(eq, var);
+  expected.set(Point(0), Point(1));
+  expected.set(Point(2), Point(1));
+
+  EXPECT_EQ(mcim, expected);
+}
+
+// Unsetting a point removes it from all the groups and from the explicit
+// points, and keeps the other ones.
+TEST(MCIM_AccessFunctions, unsetMultipleGroupsAndPoints) {
+  mlir::MLIRContext context;
+  MultidimensionalRange eq(Range(0, 3));
+  MultidimensionalRange var(Range(0, 3));
+  mlir::AffineExpr d0 = mlir::getAffineDimExpr(0, &context);
+
+  // x[i], x[i - 1] and two explicit points.
+  MCIM mcim(eq, var);
+  mcim.apply(*AccessFunction::build(mlir::AffineMap::get(1, 0, d0)));
+  mcim.apply(*AccessFunction::build(mlir::AffineMap::get(1, 0, d0 - 1)));
+  mcim.set(Point(0), Point(2));
+  mcim.set(Point(1), Point(2));
+
+  mcim.unset(Point(1), Point(0));
+  mcim.unset(Point(1), Point(2));
+
+  MCIM expected(eq, var);
+  expected.set(Point(0), Point(0));
+  expected.set(Point(0), Point(2));
+  expected.set(Point(1), Point(1));
+  expected.set(Point(2), Point(1));
+  expected.set(Point(2), Point(2));
+
+  EXPECT_EQ(mcim, expected);
+}

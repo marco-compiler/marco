@@ -4,6 +4,7 @@
 #include "marco/Modeling/AccessFunctionGeneric.h"
 #include "marco/Modeling/DimensionAccessAdd.h"
 #include "marco/Modeling/DimensionAccessConstant.h"
+#include "marco/Modeling/DimensionAccessDimension.h"
 #include "marco/Modeling/DimensionAccessIndices.h"
 #include "marco/Modeling/DimensionAccessRange.h"
 #include "mlir/IR/MLIRContext.h"
@@ -294,4 +295,85 @@ TEST(AccessFunction, inverseMap_empty) {
 
   EXPECT_EQ(accessFunction->inverseMap(scalarSet, emptySet),
             reference(scalarSet, emptySet));
+}
+
+// [i0 - 1] and [i0 - 2].
+TEST(AccessFunction, isKnownDisjoint_constantOffset) {
+  mlir::MLIRContext ctx;
+  mlir::AffineExpr d0 = mlir::getAffineDimExpr(0, &ctx);
+
+  auto lhs = AccessFunction::build(mlir::AffineMap::get(1, 0, d0 - 1));
+  auto rhs = AccessFunction::build(mlir::AffineMap::get(1, 0, d0 - 2));
+
+  EXPECT_TRUE(lhs->isKnownDisjoint(*rhs));
+  EXPECT_TRUE(rhs->isKnownDisjoint(*lhs));
+}
+
+// [i0][0] and [i0][1].
+TEST(AccessFunction, isKnownDisjoint_constantOffsetInOneResult) {
+  mlir::MLIRContext ctx;
+  mlir::AffineExpr d0 = mlir::getAffineDimExpr(0, &ctx);
+  mlir::AffineExpr zero = mlir::getAffineConstantExpr(0, &ctx);
+  mlir::AffineExpr one = mlir::getAffineConstantExpr(1, &ctx);
+
+  auto lhs =
+      AccessFunction::build(mlir::AffineMap::get(1, 0, {d0, zero}, &ctx));
+
+  auto rhs = AccessFunction::build(mlir::AffineMap::get(1, 0, {d0, one}, &ctx));
+
+  EXPECT_TRUE(lhs->isKnownDisjoint(*rhs));
+}
+
+// [i0] and [i0].
+TEST(AccessFunction, isKnownDisjoint_sameAccess) {
+  mlir::MLIRContext ctx;
+  mlir::AffineExpr d0 = mlir::getAffineDimExpr(0, &ctx);
+
+  auto lhs = AccessFunction::build(mlir::AffineMap::get(1, 0, d0));
+  auto rhs = AccessFunction::build(mlir::AffineMap::get(1, 0, d0));
+
+  EXPECT_FALSE(lhs->isKnownDisjoint(*rhs));
+}
+
+// [i0] and [2 * i0], both accessing 0 for i0 = 0.
+TEST(AccessFunction, isKnownDisjoint_differentCoefficients) {
+  mlir::MLIRContext ctx;
+  mlir::AffineExpr d0 = mlir::getAffineDimExpr(0, &ctx);
+
+  auto lhs = AccessFunction::build(mlir::AffineMap::get(1, 0, d0));
+  auto rhs = AccessFunction::build(mlir::AffineMap::get(1, 0, d0 * 2));
+
+  EXPECT_FALSE(lhs->isKnownDisjoint(*rhs));
+}
+
+// [i0] and [3], both accessing 3 for i0 = 3.
+TEST(AccessFunction, isKnownDisjoint_constantAccess) {
+  mlir::MLIRContext ctx;
+  mlir::AffineExpr d0 = mlir::getAffineDimExpr(0, &ctx);
+  mlir::AffineExpr three = mlir::getAffineConstantExpr(3, &ctx);
+
+  auto lhs = AccessFunction::build(mlir::AffineMap::get(1, 0, d0));
+  auto rhs = AccessFunction::build(mlir::AffineMap::get(1, 0, three));
+
+  EXPECT_FALSE(lhs->isKnownDisjoint(*rhs));
+}
+
+// [i0][0:2] and [i0][3], which are disjoint but not detected as such.
+TEST(AccessFunction, isKnownDisjoint_rangeAccess) {
+  mlir::MLIRContext ctx;
+  mlir::AffineExpr d0 = mlir::getAffineDimExpr(0, &ctx);
+  mlir::AffineExpr three = mlir::getAffineConstantExpr(3, &ctx);
+
+  llvm::SmallVector<std::unique_ptr<DimensionAccess>, 2> rangeResults;
+  rangeResults.push_back(std::make_unique<DimensionAccessDimension>(&ctx, 0));
+  rangeResults.push_back(
+      std::make_unique<DimensionAccessRange>(&ctx, Range(0, 2)));
+
+  auto lhs = AccessFunction::build(&ctx, 1, rangeResults);
+
+  auto rhs =
+      AccessFunction::build(mlir::AffineMap::get(1, 0, {d0, three}, &ctx));
+
+  EXPECT_FALSE(lhs->isKnownDisjoint(*rhs));
+  EXPECT_FALSE(rhs->isKnownDisjoint(*lhs));
 }

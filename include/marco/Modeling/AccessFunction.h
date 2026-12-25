@@ -144,6 +144,12 @@ public:
   inverseMap(const IndexSet &accessedIndices,
              const IndexSet &parentIndices) const;
 
+  /// Check whether the two access functions are known to map every point to
+  /// different indices. A false result doesn't imply that some indices are
+  /// shared, as only the affine results differing by a non-zero constant are
+  /// detected (e.g. [i0 - 1] and [i0 - 2]).
+  [[nodiscard]] virtual bool isKnownDisjoint(const AccessFunction &other) const;
+
   [[nodiscard]] virtual std::unique_ptr<AccessFunction>
   getWithGivenDimensions(uint64_t requestedDims) const;
 

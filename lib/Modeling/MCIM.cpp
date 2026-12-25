@@ -350,35 +350,15 @@ MCIM &MCIM::operator-=(const MCIM &rhs) {
   std::vector<std::unique_ptr<MCIMGroup>> oldGroups;
   swap(oldGroups, groups);
 
+  // The points of the removed keys that are not removed themselves, as when
+  // the removed and the kept values of an equation have different access
+  // functions.
+  IndexSet keptPoints;
+
   for (auto &rhsGroup : rhs.groups) {
     for (auto &group : oldGroups) {
-      if (group->getAccessFunction() == rhsGroup->getAccessFunction()) {
-        group->removeKeys(rhsGroup->getKeys());
-      } else {
-        IndexSet commonValues =
-            rhsGroup->getValues().intersect(group->getValues());
-
-        if (commonValues.empty()) {
-          continue;
-        }
-
-        IndexSet lhsKeys = group->getAccessFunction().inverseMap(
-            commonValues, group->getKeys());
-
-        if (lhsKeys.empty()) {
-          continue;
-        }
-
-        IndexSet rhsKeys = rhsGroup->getAccessFunction().inverseMap(
-            commonValues, rhsGroup->getKeys());
-
-        if (rhsKeys.empty()) {
-          continue;
-        }
-
-        IndexSet commonKeys = lhsKeys.intersect(rhsKeys);
-        group->removeKeys(commonKeys);
-      }
+      keptPoints += group->removeKeysWithAccessedValues(
+          rhsGroup->getKeys(), rhsGroup->getAccessFunction());
     }
   }
 
@@ -393,11 +373,8 @@ MCIM &MCIM::operator-=(const MCIM &rhs) {
         MultidimensionalRange variables =
             range.takeLastDimensions(rhs.getVariableSpace().rank());
 
-        IndexSet inverseKeys = group->getAccessFunction().inverseMap(
-            IndexSet(variables), group->getKeys());
-
-        IndexSet keysIntersection = inverseKeys.intersect(equations);
-        group->removeKeys(keysIntersection);
+        keptPoints += group->removeKeysWithValues(IndexSet(equations),
+                                                  IndexSet(variables));
       }
     }
 
@@ -406,7 +383,26 @@ MCIM &MCIM::operator-=(const MCIM &rhs) {
     }
   }
 
+  // Keep the points of the removed keys. The ones belonging to the removed
+  // matrix are removed together with the other explicit points.
+  points += keptPoints;
   points -= rhs.points;
+
+  // Remove the points belonging to the groups of the removed matrix.
+  if (!rhs.groups.empty()) {
+    IndexSet removedPoints;
+
+    for (Point point : points) {
+      Point equation = point.takeFront(getEquationSpace().rank());
+      Point variable = point.takeBack(getVariableSpace().rank());
+
+      if (rhs.get(equation, variable)) {
+        removedPoints += point;
+      }
+    }
+
+    points -= removedPoints;
+  }
 
   assert(std::all_of(rhs.indicesBegin(), rhs.indicesEnd(),
                      [&](std::pair<Point, Point> coordinates) {
@@ -500,17 +496,22 @@ void MCIM::unset(const Point &equation, const Point &variable) {
   assert(getVariableSpace().contains(variable) &&
          "Variable indices don't belong to the variable ranges");
 
-  std::vector<std::unique_ptr<MCIMGroup>> newGroups;
+  std::vector<std::unique_ptr<MCIMGroup>> oldGroups;
+  swap(oldGroups, groups);
 
-  for (auto &group : groups) {
-    if (group->unset(equation, variable)) {
-      if (!group->empty()) {
-        newGroups.push_back(std::move(group));
-      }
+  // A group can't remove a single value of a key, so the keys accessing the
+  // variable are removed and their other values are kept as explicit points.
+  IndexSet keptPoints;
+
+  for (auto &group : oldGroups) {
+    keptPoints += group->unset(equation, variable);
+
+    if (!group->empty()) {
+      addGroup(std::move(group));
     }
   }
 
-  groups = std::move(newGroups);
+  points += keptPoints;
   points -= equation.append(variable);
 }
 
