@@ -28,6 +28,21 @@ func.func @tensorScalarProductInteger(%arg0 : tensor<3x4xi64>, %arg1 : i64) -> t
 
 // -----
 
+// CHECK-LABEL: @scalarTensorProductMixedTypes
+// CHECK-SAME:  (%[[arg0:.*]]: i64, %[[arg1:.*]]: tensor<3xf64>) -> tensor<3xf64>
+// CHECK:   %[[casted:.*]] = bmodelica.cast %[[arg0]] : i64 -> f64
+// CHECK:   %[[splat:.*]] = tensor.splat %[[casted]] : tensor<3xf64>
+// CHECK:   %[[destination:.*]] = tensor.empty() : tensor<3xf64>
+// CHECK:   %[[result:.*]] = linalg.mul ins(%[[arg1]], %[[splat]] : tensor<3xf64>, tensor<3xf64>) outs(%[[destination]] : tensor<3xf64>) -> tensor<3xf64>
+// CHECK:   return %[[result]]
+
+func.func @scalarTensorProductMixedTypes(%arg0 : i64, %arg1 : tensor<3xf64>) -> tensor<3xf64> {
+    %0 = bmodelica.mul %arg0, %arg1 : i64, tensor<3xf64> -> tensor<3xf64>
+    func.return %0 : tensor<3xf64>
+}
+
+// -----
+
 // CHECK-LABEL: @crossProductInteger
 // CHECK-SAME:  (%[[arg0:.*]]: tensor<3xi64>, %[[arg1:.*]]: tensor<3xi64>) -> i64
 // CHECK:   %[[destination:.*]] = tensor.empty() : tensor<i64>

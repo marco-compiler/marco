@@ -514,6 +514,11 @@ public:
           tensor.getLoc(), tensorType.clone(genericElementType), tensor);
     }
 
+    if (scalar.getType() != genericElementType) {
+      scalar =
+          rewriter.create<CastOp>(scalar.getLoc(), genericElementType, scalar);
+    }
+
     llvm::SmallVector<mlir::Value, 10> dynamicSizes;
 
     collectDynamicDimensionSizes(rewriter, tensor,
@@ -722,9 +727,9 @@ public:
     inputs.push_back(rhs);
 
     mlir::Value destination = rewriter.create<mlir::tensor::EmptyOp>(
-        loc, rhsTensorType, dynamicSizes);
+        loc, rhs.getType(), dynamicSizes);
 
-    auto subOp = rewriter.create<mlir::linalg::SubOp>(loc, rhsTensorType,
+    auto subOp = rewriter.create<mlir::linalg::SubOp>(loc, rhs.getType(),
                                                       inputs, destination);
 
     mlir::Value result = subOp.getResult(0);
@@ -785,9 +790,9 @@ public:
     inputs.push_back(splatOp);
 
     mlir::Value destination = rewriter.create<mlir::tensor::EmptyOp>(
-        loc, lhsTensorType, dynamicSizes);
+        loc, lhs.getType(), dynamicSizes);
 
-    auto subOp = rewriter.create<mlir::linalg::SubOp>(loc, lhsTensorType,
+    auto subOp = rewriter.create<mlir::linalg::SubOp>(loc, lhs.getType(),
                                                       inputs, destination);
 
     mlir::Value result = subOp.getResult(0);
@@ -833,6 +838,11 @@ public:
     if (tensorType.getElementType() != genericElementType) {
       tensor = rewriter.create<CastOp>(
           tensor.getLoc(), tensorType.clone(genericElementType), tensor);
+    }
+
+    if (scalar.getType() != genericElementType) {
+      scalar =
+          rewriter.create<CastOp>(scalar.getLoc(), genericElementType, scalar);
     }
 
     llvm::SmallVector<mlir::Value, 10> dynamicSizes;
@@ -1212,6 +1222,11 @@ public:
           tensor.getLoc(), tensorType.clone(genericElementType), tensor);
     }
 
+    if (scalar.getType() != genericElementType) {
+      scalar =
+          rewriter.create<CastOp>(scalar.getLoc(), genericElementType, scalar);
+    }
+
     llvm::SmallVector<mlir::Value, 10> dynamicSizes;
 
     collectDynamicDimensionSizes(rewriter, tensor,
@@ -1312,6 +1327,11 @@ public:
     if (tensorType.getElementType() != genericElementType) {
       tensor = rewriter.create<CastOp>(
           tensor.getLoc(), tensorType.clone(genericElementType), tensor);
+    }
+
+    if (scalar.getType() != genericElementType) {
+      scalar =
+          rewriter.create<CastOp>(scalar.getLoc(), genericElementType, scalar);
     }
 
     llvm::SmallVector<mlir::Value, 10> dynamicSizes;
@@ -1462,9 +1482,9 @@ public:
     inputs.push_back(rhs);
 
     mlir::Value destination = rewriter.create<mlir::tensor::EmptyOp>(
-        loc, rhsTensorType, dynamicSizes);
+        loc, rhs.getType(), dynamicSizes);
 
-    auto divOp = rewriter.create<mlir::linalg::DivOp>(loc, rhsTensorType,
+    auto divOp = rewriter.create<mlir::linalg::DivOp>(loc, rhs.getType(),
                                                       inputs, destination);
 
     mlir::Value result = divOp.getResult(0);
@@ -1525,9 +1545,9 @@ public:
     inputs.push_back(splatOp);
 
     mlir::Value destination = rewriter.create<mlir::tensor::EmptyOp>(
-        loc, lhsTensorType, dynamicSizes);
+        loc, lhs.getType(), dynamicSizes);
 
-    auto divOp = rewriter.create<mlir::linalg::DivOp>(loc, lhsTensorType,
+    auto divOp = rewriter.create<mlir::linalg::DivOp>(loc, lhs.getType(),
                                                       inputs, destination);
 
     mlir::Value result = divOp.getResult(0);
