@@ -10,6 +10,7 @@
 #include "mlir/Dialect/Arith/IR/Arith.h"
 #include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "llvm/ADT/MapVector.h"
+#include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/SetVector.h"
 #include "llvm/Support/Debug.h"
 
@@ -979,6 +980,17 @@ KINSOLInstance::initialize(mlir::RewriterBase &rewriter, mlir::Location loc,
 
   rewriter.create<mlir::func::CallOp>(loc, configureFuncOp);
 
+  // The function is left incomplete in case of failure, and thus erased. Its
+  // caller is erased together with the SCC being processed.
+  bool initialized = false;
+
+  auto eraseOnFailure = llvm::make_scope_exit([&]() {
+    if (!initialized) {
+      symbolTables.getSymbolTable(moduleOp).remove(configureFuncOp);
+      rewriter.eraseOp(configureFuncOp);
+    }
+  });
+
   mlir::OpBuilder::InsertionGuard guard(rewriter);
   rewriter.setInsertionPointToStart(&configureFuncOp.getBody().front());
 
@@ -998,6 +1010,7 @@ KINSOLInstance::initialize(mlir::RewriterBase &rewriter, mlir::Location loc,
   }
 
   rewriter.create<mlir::func::ReturnOp>(loc);
+  initialized = true;
   return mlir::success();
 }
 
@@ -1623,6 +1636,43 @@ mlir::LogicalResult SCCSolvingWithKINSOLPass::processSCC(
   auto scheduleBlockOp = rewriter.create<ScheduleBlockOp>(
       scc.getLoc(), false, writtenVariables, readVariables);
 
+  // The operations created for the SCC, which are erased if the SCC can't be
+  // solved, so that it is left unchanged and reported as unsolved. The
+  // functions created by the functions builder are cached and possibly shared
+  // with other SCCs, and thus they are kept.
+  llvm::SmallVector<mlir::Operation *> createdOps;
+  createdOps.push_back(scheduleBlockOp);
+  bool solved = false;
+
+  auto eraseOnFailure = llvm::make_scope_exit([&]() {
+    if (solved) {
+      return;
+    }
+
+    for (mlir::Operation *op : llvm::reverse(createdOps)) {
+      if (mlir::isa<mlir::SymbolOpInterface>(op) &&
+          op->getParentOp() == moduleOp) {
+        symbolTables.getSymbolTable(moduleOp).remove(op);
+      }
+
+      rewriter.eraseOp(op);
+    }
+  });
+
+  auto trackedCreateBeginFn = [&](mlir::OpBuilder &builder,
+                                  mlir::Location loc) -> mlir::Block * {
+    mlir::Block *block = createBeginFn(builder, loc);
+    createdOps.push_back(block->getParentOp());
+    return block;
+  };
+
+  auto trackedCreateEndFn = [&](mlir::OpBuilder &builder,
+                                mlir::Location loc) -> mlir::Block * {
+    mlir::Block *block = createEndFn(builder, loc);
+    createdOps.push_back(block->getParentOp());
+    return block;
+  };
+
   llvm::SmallVector<VariableOp> variables;
 
   // Determine the unwritten indices among the externalized variables.
@@ -1642,6 +1692,8 @@ mlir::LogicalResult SCCSolvingWithKINSOLPass::processSCC(
   // Create the instance of the solver.
   auto instanceOp =
       declareInstance(rewriter, symbolTables, modelOp.getLoc(), moduleOp);
+
+  createdOps.push_back(instanceOp);
 
   auto kinsolInstance = std::make_unique<KINSOLInstance>(
       instanceOp.getSymName(), symbolTables, reducedDerivatives,
@@ -1667,12 +1719,13 @@ mlir::LogicalResult SCCSolvingWithKINSOLPass::processSCC(
 
   if (mlir::failed(createBeginFunction(rewriter, moduleOp, modelOp,
                                        scc.getLoc(), kinsolInstance.get(),
-                                       variables, createBeginFn))) {
+                                       variables, trackedCreateBeginFn))) {
     return mlir::failure();
   }
 
   if (mlir::failed(createEndFunction(rewriter, moduleOp, modelOp.getLoc(),
-                                     kinsolInstance.get(), createEndFn))) {
+                                     kinsolInstance.get(),
+                                     trackedCreateEndFn))) {
     return mlir::failure();
   }
 
@@ -1684,6 +1737,7 @@ mlir::LogicalResult SCCSolvingWithKINSOLPass::processSCC(
     return mlir::failure();
   }
 
+  solved = true;
   return mlir::success();
 }
 
