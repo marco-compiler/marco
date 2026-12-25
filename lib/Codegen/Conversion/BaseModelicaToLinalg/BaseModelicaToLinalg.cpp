@@ -1773,8 +1773,12 @@ public:
       }
     }
 
+    // The destination has the element type of the converted matrix.
+    auto matrixTensorType = mlir::cast<mlir::TensorType>(matrix.getType());
+
     mlir::Value destination = rewriter.create<mlir::tensor::EmptyOp>(
-        loc, resultTensorType, dynamicSizes);
+        loc, resultTensorType.clone(matrixTensorType.getElementType()),
+        dynamicSizes);
 
     llvm::SmallVector<int64_t, 2> permutation;
     permutation.push_back(1);
