@@ -252,3 +252,42 @@ bmodelica.function @callOpDer {
 }
 
 bmodelica.der_function @callOpDer_x2 {derivedFunction = @callOpDer, independentVars = ["x2"]}
+
+// -----
+
+// COM: The inductions of the reductions have a zero derivative.
+
+// CHECK-LABEL: @pder_reductionWithInduction_0
+// CHECK:       %[[x:.*]] = bmodelica.variable.get @x
+// CHECK-NEXT:  %[[pder_x:.*]] = bmodelica.variable.get @pder_x_2
+// CHECK:       %[[range:.*]] = bmodelica.range.bounded
+// CHECK:       bmodelica.reduction "add", iterables = [%[[range]]], inductions = [%{{[a-z0-9]+}}: index] {
+// CHECK:       %[[der:.*]] = bmodelica.reduction "add", iterables = [%[[range]]], inductions = [%[[i:[a-z0-9]+]]: index] {
+// CHECK-NEXT:      %[[zero:.*]] = bmodelica.constant #bmodelica<real 0.000000e+00>
+// CHECK-NEXT:      bmodelica.mul %[[x]], %[[i]]
+// CHECK-NEXT:      %[[mul0:.*]] = bmodelica.mul %[[pder_x]], %[[i]]
+// CHECK-NEXT:      %[[mul1:.*]] = bmodelica.mul %[[x]], %[[zero]]
+// CHECK-NEXT:      %[[add:.*]] = bmodelica.add %[[mul0]], %[[mul1]]
+// CHECK-NEXT:      bmodelica.yield %[[add]]
+// CHECK-NEXT:  }
+// CHECK:       bmodelica.variable.set @pder_y_3, %[[der]]
+
+bmodelica.function @reductionWithInduction {
+    bmodelica.variable @x : !bmodelica.variable<!bmodelica.real, input>
+    bmodelica.variable @y : !bmodelica.variable<!bmodelica.real, output>
+
+    bmodelica.algorithm {
+        %0 = bmodelica.variable.get @x : !bmodelica.real
+        %1 = bmodelica.constant 1 : index
+        %2 = bmodelica.constant 3 : index
+        %3 = bmodelica.constant 1 : index
+        %4 = bmodelica.range.bounded %1, %2, %3 : index, index, index -> !bmodelica<range index>
+        %5 = bmodelica.reduction "add", iterables = [%4], inductions = [%i: index] {
+            %6 = bmodelica.mul %0, %i : !bmodelica.real, index -> !bmodelica.real
+            bmodelica.yield %6 : !bmodelica.real
+        } : (!bmodelica<range index>) -> !bmodelica.real
+        bmodelica.variable.set @y, %5 : !bmodelica.real
+    }
+}
+
+bmodelica.der_function @pder_reductionWithInduction {derivedFunction = @reductionWithInduction, independentVars = ["x"]}

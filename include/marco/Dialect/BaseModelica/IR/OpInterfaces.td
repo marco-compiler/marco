@@ -340,4 +340,34 @@ def DerivableOpInterface : BaseModelica_OpInterface<"DerivableOpInterface">
     ];
 }
 
+def BlockArgumentDerivableOpInterface
+    : BaseModelica_OpInterface<"BlockArgumentDerivableOpInterface">
+{
+    let description = [{
+        Interface to describe an operation whose regions have arguments that
+        can be derived while performing the automatic differentiation. The
+        operation defines the derivatives of the arguments, which are mapped
+        within the state of the differentiation.
+    }];
+
+    let methods = [
+        InterfaceMethod<
+            "Compute the partial derivative of a block argument.",
+            "::mlir::LogicalResult", "createBlockArgumentPartialDerivative",
+            (ins "::mlir::OpBuilder&":$builder,
+                 "mlir::SymbolTableCollection&":$symbolTables,
+                 "ad::forward::State&":$state,
+                 "::mlir::BlockArgument":$argument)
+        >,
+        InterfaceMethod<
+            "Compute the derivative of a block argument with respect to time.",
+            "::mlir::LogicalResult", "createBlockArgumentTimeDerivative",
+            (ins "::mlir::OpBuilder&":$builder,
+                 "mlir::SymbolTableCollection&":$symbolTables,
+                 "ad::forward::State&":$state,
+                 "::mlir::BlockArgument":$argument)
+        >
+    ];
+}
+
 #endif // MARCO_DIALECT_BASEMODELICA_IR_OPINTERFACES_TD

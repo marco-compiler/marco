@@ -16,6 +16,20 @@ mlir::FailureOr<mlir::Type> getDerivedType(mlir::Type type) {
   return derivableType.derive();
 }
 
+// Map the derivative of a block argument to zero, creating the constant at the
+// beginning of the block.
+mlir::LogicalResult createZeroDerivative(mlir::OpBuilder &builder, State &state,
+                                         mlir::BlockArgument argument) {
+  mlir::OpBuilder::InsertionGuard guard(builder);
+  builder.setInsertionPointToStart(argument.getOwner());
+
+  auto zero = builder.create<ConstantOp>(
+      argument.getLoc(), RealAttr::get(builder.getContext(), 0));
+
+  state.mapDerivative(argument, zero);
+  return mlir::success();
+}
+
 // The function is a wrapper to the State class method, but also emits an error
 // in case of failure.
 std::optional<mlir::Value> getDerivative(State &state, mlir::Value original) {
@@ -1952,7 +1966,13 @@ struct ReductionOpModel
                                               state);
     };
 
-    return createDerivative(op, builder, state, deriveFn);
+    auto deriveArgumentFn = [&](BlockArgumentDerivableOpInterface owner,
+                                mlir::BlockArgument argument) {
+      return owner.createBlockArgumentPartialDerivative(
+          builder, symbolTableCollection, state, argument);
+    };
+
+    return createDerivative(op, builder, state, deriveFn, deriveArgumentFn);
   }
 
   mlir::LogicalResult
@@ -1964,13 +1984,21 @@ struct ReductionOpModel
                                            state, deriveDependencies);
     };
 
-    return createDerivative(op, builder, state, deriveFn);
+    auto deriveArgumentFn = [&](BlockArgumentDerivableOpInterface owner,
+                                mlir::BlockArgument argument) {
+      return owner.createBlockArgumentTimeDerivative(
+          builder, symbolTableCollection, state, argument);
+    };
+
+    return createDerivative(op, builder, state, deriveFn, deriveArgumentFn);
   }
 
-  mlir::LogicalResult
-  createDerivative(mlir::Operation *op, mlir::OpBuilder &builder, State &state,
-                   llvm::function_ref<mlir::LogicalResult(DerivableOpInterface)>
-                       deriveFn) const {
+  mlir::LogicalResult createDerivative(
+      mlir::Operation *op, mlir::OpBuilder &builder, State &state,
+      llvm::function_ref<mlir::LogicalResult(DerivableOpInterface)> deriveFn,
+      llvm::function_ref<mlir::LogicalResult(BlockArgumentDerivableOpInterface,
+                                             mlir::BlockArgument)>
+          deriveArgumentFn) const {
     auto castedOp = mlir::cast<ReductionOp>(op);
 
     mlir::OpBuilder::InsertionGuard guard(builder);
@@ -2003,11 +2031,13 @@ struct ReductionOpModel
     }
 
     // Create the derivative for the induction variables.
-    for (mlir::Value inductionVar : derivedOp.getInductions()) {
-      mlir::Value derivedInductionVar = builder.create<ConstantOp>(
-          inductionVar.getLoc(), builder.getIndexAttr(0));
+    auto argumentsOwner =
+        mlir::cast<BlockArgumentDerivableOpInterface>(derivedOp.getOperation());
 
-      state.mapDerivative(inductionVar, derivedInductionVar);
+    for (mlir::BlockArgument inductionVar : derivedOp.getInductions()) {
+      if (mlir::failed(deriveArgumentFn(argumentsOwner, inductionVar))) {
+        return mlir::failure();
+      }
     }
 
     // Clone and derive the body.
@@ -3352,6 +3382,48 @@ struct AlgorithmOpInterface
 };
 } // namespace
 
+namespace {
+struct EquationTemplateOpBlockArgumentModel
+    : public BlockArgumentDerivableOpInterface::ExternalModel<
+          EquationTemplateOpBlockArgumentModel, EquationTemplateOp> {
+  mlir::LogicalResult createBlockArgumentPartialDerivative(
+      mlir::Operation *op, mlir::OpBuilder &builder,
+      mlir::SymbolTableCollection &symbolTables, State &state,
+      mlir::BlockArgument argument) const {
+    // The inductions are independent from the variables.
+    return createZeroDerivative(builder, state, argument);
+  }
+
+  mlir::LogicalResult createBlockArgumentTimeDerivative(
+      mlir::Operation *op, mlir::OpBuilder &builder,
+      mlir::SymbolTableCollection &symbolTables, State &state,
+      mlir::BlockArgument argument) const {
+    // The inductions don't depend on time.
+    return createZeroDerivative(builder, state, argument);
+  }
+};
+
+struct ReductionOpBlockArgumentModel
+    : public BlockArgumentDerivableOpInterface::ExternalModel<
+          ReductionOpBlockArgumentModel, ReductionOp> {
+  mlir::LogicalResult createBlockArgumentPartialDerivative(
+      mlir::Operation *op, mlir::OpBuilder &builder,
+      mlir::SymbolTableCollection &symbolTables, State &state,
+      mlir::BlockArgument argument) const {
+    // The inductions iterate over the iterables, which are not derived.
+    return createZeroDerivative(builder, state, argument);
+  }
+
+  mlir::LogicalResult createBlockArgumentTimeDerivative(
+      mlir::Operation *op, mlir::OpBuilder &builder,
+      mlir::SymbolTableCollection &symbolTables, State &state,
+      mlir::BlockArgument argument) const {
+    // The inductions iterate over the iterables, which are not derived.
+    return createZeroDerivative(builder, state, argument);
+  }
+};
+} // namespace
+
 namespace mlir::bmodelica {
 void registerDerivableOpInterfaceExternalModels(
     mlir::DialectRegistry &registry) {
@@ -3359,6 +3431,7 @@ void registerDerivableOpInterfaceExternalModels(
                             BaseModelicaDialect *dialect) {
     // clang-format off
     EquationSideOp::attachInterface<::EquationSideOpInterface>(*context);
+    EquationTemplateOp::attachInterface<::EquationTemplateOpBlockArgumentModel>(*context);
     TimeOp::attachInterface<::TimeOpInterface>(*context);
 
     // Tensor operations.
@@ -3402,6 +3475,7 @@ void registerDerivableOpInterfaceExternalModels(
     PowEWOp::attachInterface<::PowEWOpInterface>(*context);
 
     ReductionOp::attachInterface<::ReductionOpModel>(*context);
+    ReductionOp::attachInterface<::ReductionOpBlockArgumentModel>(*context);
 
     // Built-in operations.
     AcosOp::attachInterface<::AcosOpInterface>(*context);
