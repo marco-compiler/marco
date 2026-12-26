@@ -2018,6 +2018,15 @@ private:
         continue;
       }
 
+      if (getVertexVisibilityDegreeUpTo(v1, 1) == 0) {
+        // The current node had only one incident edge when it became a
+        // candidate, but the edge has been removed by the simplifications
+        // performed in the previous iterations, while the node still has
+        // unmatched indices. The matching then fails in the next phases.
+        LLVM_DEBUG(llvm::dbgs() << "First vertex without visible edges\n");
+        continue;
+      }
+
       EdgeDescriptor edgeDescriptor = getFirstOutVisibleEdge(v1);
       Edge &edge = getBaseGraph()[edgeDescriptor];
 
