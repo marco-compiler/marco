@@ -83,3 +83,46 @@ bmodelica.model @chainedBindings {
     // CHECK-NOT:       bmodelica.variable.get @n
     // CHECK:           bmodelica.tensor.extract
 }
+
+// -----
+
+// COM: The iterables of the reductions are considered as subscripts.
+
+// CHECK-LABEL: @reductionIterable
+
+bmodelica.model @reductionIterable {
+    bmodelica.variable @n : !bmodelica.variable<!bmodelica.int, parameter>
+    bmodelica.variable @x : !bmodelica.variable<3x!bmodelica.real>
+    bmodelica.variable @y : !bmodelica.variable<!bmodelica.real>
+
+    bmodelica.binding_equation @n {
+        %0 = bmodelica.constant #bmodelica<int 3>
+        bmodelica.yield %0 : !bmodelica.int
+    }
+
+    bmodelica.dynamic {
+        bmodelica.equation {
+            %0 = bmodelica.variable.get @y : !bmodelica.real
+            %1 = bmodelica.constant #bmodelica<int 1> : !bmodelica.int
+            %2 = bmodelica.variable.get @n : !bmodelica.int
+            %3 = bmodelica.range.bounded %1, %2, %1 : !bmodelica.int, !bmodelica.int, !bmodelica.int -> !bmodelica<range !bmodelica.int>
+            %4 = bmodelica.reduction "add", iterables = [%3], inductions = [%i: !bmodelica.int] {
+                %5 = bmodelica.variable.get @x : tensor<3x!bmodelica.real>
+                %6 = bmodelica.cast %i : !bmodelica.int -> index
+                %7 = bmodelica.constant 1 : index
+                %8 = bmodelica.sub %6, %7 : index, index -> index
+                %9 = bmodelica.tensor.extract %5[%8] : tensor<3x!bmodelica.real>
+                bmodelica.yield %9 : !bmodelica.real
+            } : (!bmodelica<range !bmodelica.int>) -> !bmodelica.real
+            %10 = bmodelica.equation_side %0 : tuple<!bmodelica.real>
+            %11 = bmodelica.equation_side %4 : tuple<!bmodelica.real>
+            bmodelica.equation_sides %10, %11 : tuple<!bmodelica.real>, tuple<!bmodelica.real>
+        }
+    }
+
+    // CHECK:       bmodelica.equation
+    // CHECK-NOT:       bmodelica.variable.get @n
+    // CHECK:           %[[n:.*]] = bmodelica.constant #bmodelica<int 3>
+    // CHECK-NOT:       bmodelica.variable.get @n
+    // CHECK:           bmodelica.range.bounded %{{.*}}, %[[n]], %{{.*}}
+}

@@ -45,7 +45,9 @@ private:
 } // namespace
 
 /// Check whether a value is used as a subscript, either directly or through
-/// the scalar operations computing the subscript.
+/// the scalar operations computing the subscript. The iterables of the
+/// reductions are considered as subscripts too, as their inductions usually
+/// index the reduced arrays.
 bool ReadOnlyVariablesPropagationPass::isUsedAsSubscript(
     mlir::Value value) const {
   llvm::SmallVector<mlir::Value> worklist;
@@ -68,6 +70,9 @@ bool ReadOnlyVariablesPropagationPass::isUsedAsSubscript(
                   })
               .Case<TensorViewOp, TensorInsertSliceOp>([&](auto op) {
                 return llvm::is_contained(op.getSubscriptions(), current);
+              })
+              .Case<ReductionOp>([&](ReductionOp op) {
+                return llvm::is_contained(op.getIterables(), current);
               })
               .Default([](mlir::Operation *) { return false; });
 
