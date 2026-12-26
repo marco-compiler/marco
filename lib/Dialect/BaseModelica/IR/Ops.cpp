@@ -7052,6 +7052,43 @@ mlir::OpFoldResult SinOp::fold(FoldAdaptor adaptor) {
 } // namespace mlir::bmodelica
 
 //===---------------------------------------------------------------------===//
+// SizeOp
+
+namespace mlir::bmodelica {
+mlir::OpFoldResult SizeOp::fold(FoldAdaptor adaptor) {
+  if (!hasDimension()) {
+    return {};
+  }
+
+  auto dimension = adaptor.getDimension();
+
+  if (!dimension || !isScalar(dimension) || !isScalarIntegerLike(dimension)) {
+    return {};
+  }
+
+  auto resultType = getResult().getType();
+
+  if (!isScalar(resultType)) {
+    return {};
+  }
+
+  auto tensorType = mlir::cast<mlir::RankedTensorType>(getTensor().getType());
+  int64_t dimensionValue = getScalarIntegerLikeValue(dimension);
+
+  // An out-of-range dimension is left to the runtime checks.
+  if (dimensionValue < 0 || dimensionValue >= tensorType.getRank()) {
+    return {};
+  }
+
+  if (tensorType.isDynamicDim(dimensionValue)) {
+    return {};
+  }
+
+  return getAttr(resultType, tensorType.getDimSize(dimensionValue));
+}
+} // namespace mlir::bmodelica
+
+//===---------------------------------------------------------------------===//
 // SinhOp
 
 namespace mlir::bmodelica {
