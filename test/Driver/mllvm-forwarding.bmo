@@ -1,0 +1,8 @@
+// RUN: marco %s -c -o /dev/null -mllvm -debug-pass=Structure 2>&1 | FileCheck %s
+
+// COM: The -mllvm options are forwarded to the backend.
+
+// CHECK: Pass Arguments:
+
+model M
+end M;
