@@ -513,8 +513,16 @@ llvm::LLVMContext &CodeGenAction::getLLVMContext() {
 
 bool CodeGenAction::generateMLIR() {
   CompilerInstance &ci = getInstance();
+  bool isMLIRInput =
+      getCurrentInputs()[0].getKind().getLanguage() == Language::MLIR;
 
-  if (getCurrentInputs()[0].getKind().getLanguage() == Language::MLIR) {
+  // The operations are printed within the notes of the diagnostics only if
+  // the input is MLIR, as they would refer to an IR the user has not written
+  // otherwise. The MLIR files can't be combined with other files, so the kind
+  // of the first input applies to all of them.
+  getMLIRContext().printOpOnDiagnostic(isMLIRInput);
+
+  if (isMLIRInput) {
     // If the input is an MLIR file, parse it.
     if (getCurrentInputs().size() > 1) {
       auto &diags = ci.getDiagnostics();
