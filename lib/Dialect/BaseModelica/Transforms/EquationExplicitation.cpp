@@ -352,7 +352,7 @@ EquationFunctionOp EquationExplicitationPass::createEquationFunction(
     const auto &iterationDirections = equation.getProperties().schedule;
 
     if (static_cast<int64_t>(iterationDirections.size()) != rank) {
-      equation.emitOpError() << "Incompatible schedule";
+      mlir::emitError(equation.getLoc()) << "Incompatible schedule";
       return nullptr;
     }
 

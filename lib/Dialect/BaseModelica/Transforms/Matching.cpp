@@ -187,7 +187,7 @@ mlir::LogicalResult MatchingPass::processModelOp(ModelOp modelOp) {
 
     if (mlir::failed(match(rewriter, modelOp, initialEquations,
                            symbolTableCollection, matchableIndicesFn))) {
-      modelOp.emitError()
+      mlir::emitError(modelOp.getLoc())
           << "Matching failed for the 'initial conditions' model";
       return mlir::failure();
     }
@@ -227,7 +227,8 @@ mlir::LogicalResult MatchingPass::processModelOp(ModelOp modelOp) {
 
     if (mlir::failed(match(rewriter, modelOp, mainEquations,
                            symbolTableCollection, matchableIndicesFn))) {
-      modelOp.emitError() << "Matching failed for the 'main' model";
+      mlir::emitError(modelOp.getLoc())
+          << "Matching failed for the 'main' model";
       return mlir::failure();
     }
   }
@@ -455,17 +456,19 @@ MatchingPass::match(mlir::IRRewriter &rewriter, ModelOp modelOp,
   auto numberOfScalarVariables = matchingGraph->getNumberOfScalarVariables();
 
   if (numberOfScalarEquations < numberOfScalarVariables) {
-    modelOp.emitError() << "Underdetermined model. Found "
-                        << numberOfScalarEquations << " scalar equations and "
-                        << numberOfScalarVariables << " scalar variables.";
+    mlir::emitError(modelOp.getLoc())
+        << "Underdetermined model. Found " << numberOfScalarEquations
+        << " scalar equations and " << numberOfScalarVariables
+        << " scalar variables.";
 
     return mlir::failure();
   }
 
   if (numberOfScalarEquations > numberOfScalarVariables) {
-    modelOp.emitError() << "Overdetermined model. Found "
-                        << numberOfScalarEquations << " scalar equations and "
-                        << numberOfScalarVariables << " scalar variables.";
+    mlir::emitError(modelOp.getLoc())
+        << "Overdetermined model. Found " << numberOfScalarEquations
+        << " scalar equations and " << numberOfScalarVariables
+        << " scalar variables.";
 
     return mlir::failure();
   }
@@ -480,7 +483,7 @@ MatchingPass::match(mlir::IRRewriter &rewriter, ModelOp modelOp,
   llvm::SmallVector<MatchingSolution> matchingSolutions;
 
   if (!matchingGraph->match(matchingSolutions, matchingOptions)) {
-    modelOp.emitError()
+    mlir::emitError(modelOp.getLoc())
         << "Matching algorithm could not solve the matching problem";
 
     printMatchingGraph(*matchingGraph);

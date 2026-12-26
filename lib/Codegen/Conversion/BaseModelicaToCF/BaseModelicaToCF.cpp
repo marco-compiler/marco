@@ -413,7 +413,8 @@ mlir::LogicalResult BaseModelicaToCFConversionPass::createCFG(
 mlir::LogicalResult BaseModelicaToCFConversionPass::createCFG(
     mlir::RewriterBase &rewriter, BreakOp op, mlir::Block *loopExitBlock) {
   if (!loopExitBlock) {
-    return op.emitOpError("must be within a for-loop or a while-loop");
+    return mlir::emitError(op.getLoc(),
+                           "must be within a for-loop or a while-loop");
   }
 
   mlir::OpBuilder::InsertionGuard guard(rewriter);

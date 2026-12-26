@@ -26,7 +26,7 @@ void SCCAbsenceVerification::runOnOperation() {
 
   if (!SCCs.empty()) {
     for (SCCOp scc : SCCs) {
-      scc.emitError() << "unsolved SCC";
+      mlir::emitError(scc.getLoc()) << "unsolved SCC";
     }
 
     signalPassFailure();

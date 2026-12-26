@@ -669,7 +669,8 @@ DerivativesMaterializationPass::collectDerivedIndicesInAlgorithmRegion(
     llvm::SmallVector<mlir::Value, 3> indices;
 
     if (mlir::failed(getAccess(derOp.getOperand(), symbols, indices))) {
-      derOp.emitOpError() << "Can't obtain the access to the variable";
+      mlir::emitError(derOp.getLoc())
+          << "Can't obtain the access to the variable";
       return mlir::failure();
     }
 

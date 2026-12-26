@@ -264,7 +264,8 @@ public:
 
   void runOnOperation() override {
     if (mlir::failed(convertOperations())) {
-      getOperation().emitError() << "Error in converting KINSOL to Func";
+      mlir::emitError(getOperation().getLoc())
+          << "Error in converting KINSOL to Func";
 
       return signalPassFailure();
     }

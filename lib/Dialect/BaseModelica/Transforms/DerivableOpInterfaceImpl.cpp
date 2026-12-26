@@ -2007,7 +2007,8 @@ struct ReductionOpModel
     auto action = castedOp.getAction();
 
     if (action != "add") {
-      castedOp.emitOpError() << "Can't derive '" << action << "' reduction";
+      mlir::emitError(castedOp.getLoc())
+          << "Can't derive '" << action << "' reduction";
       return mlir::failure();
     }
 
@@ -3322,8 +3323,9 @@ struct ExtremumOpModel
     // D[max(x, y)] = if x >= y then x' else y'
     // D[min(x, y)] = if x <= y then x' else y'
     if (!op.getSecond()) {
-      op.emitOpError() << "the derivative of the extremum of an array is not "
-                          "supported";
+      mlir::emitError(op.getLoc())
+          << "the derivative of the extremum of an array is not "
+             "supported";
 
       return mlir::failure();
     }
@@ -3413,8 +3415,9 @@ struct ProductOpInterface
     auto tensorType = mlir::cast<mlir::TensorType>(op.getTensor().getType());
 
     if (!tensorType.hasStaticShape()) {
-      op.emitOpError() << "the derivative of the product of an array with "
-                          "dynamic sizes is not supported";
+      mlir::emitError(op.getLoc())
+          << "the derivative of the product of an array with "
+             "dynamic sizes is not supported";
 
       return mlir::failure();
     }
@@ -3702,7 +3705,7 @@ struct CallOpInterface
         resolveSymbol(moduleOp, symbolTableCollection, castedOp.getCallee());
 
     if (!calleeOp) {
-      castedOp.emitOpError()
+      mlir::emitError(castedOp.getLoc())
           << "Can't get callee '" << castedOp.getCallee() << "' to be derived";
 
       return mlir::failure();
@@ -3711,7 +3714,7 @@ struct CallOpInterface
     auto functionOp = mlir::dyn_cast<FunctionOp>(calleeOp);
 
     if (!functionOp) {
-      castedOp.emitOpError()
+      mlir::emitError(castedOp.getLoc())
           << "Can't derive function call, " << castedOp.getCallee()
           << " is not a compatible function type";
 
@@ -3743,7 +3746,7 @@ struct CallOpInterface
     }
 
     if (!derivedFunctionOp) {
-      castedOp.emitOpError() << "Can't create callee derivative";
+      mlir::emitError(castedOp.getLoc()) << "Can't create callee derivative";
       return mlir::failure();
     }
 

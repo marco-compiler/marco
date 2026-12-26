@@ -532,7 +532,7 @@ mlir::LogicalResult SchedulingPass::addStartEquations(
         SCCOp firstWritingSCC = firstWritingSCCIt->getSecond();
 
         if (!lastDependency->isBeforeInBlock(firstWritingSCC)) {
-          startEquation->emitWarning()
+          mlir::emitWarning(startEquation->getLoc())
               << "the 'start' attribute will not be computed properly due to"
                  " cycles involving the its dependencies";
         }

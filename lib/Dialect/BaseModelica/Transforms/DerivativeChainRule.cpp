@@ -63,7 +63,8 @@ public:
 
       if (mlir::failed(
               mapClassVariables(classOp, *symbolTableCollection, state))) {
-        op.emitOpError() << "Can't map derivative variables of parent class";
+        mlir::emitError(op.getLoc())
+            << "Can't map derivative variables of parent class";
 
         return mlir::failure();
       }
