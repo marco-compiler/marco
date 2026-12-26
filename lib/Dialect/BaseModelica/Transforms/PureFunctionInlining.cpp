@@ -119,7 +119,9 @@ public:
 
   /// }
 
-  llvm::DenseSet<FunctionOp> getInlinableFunctions() const;
+  /// Get the functions that can be inlined, that is the ones not involved in
+  /// recursions. The callees come before their callers.
+  llvm::SmallVector<FunctionOp> getInlinableFunctions() const;
 
 private:
   llvm::DenseMap<mlir::Operation *, std::set<Node>> arcs;
@@ -201,8 +203,8 @@ struct GraphTraits<const ::CallGraph *> {
 };
 } // namespace llvm
 
-llvm::DenseSet<FunctionOp> CallGraph::getInlinableFunctions() const {
-  llvm::DenseSet<FunctionOp> result;
+llvm::SmallVector<FunctionOp> CallGraph::getInlinableFunctions() const {
+  llvm::SmallVector<FunctionOp> result;
 
   auto beginIt = llvm::scc_begin(this);
   auto endIt = llvm::scc_end(this);
@@ -214,7 +216,7 @@ llvm::DenseSet<FunctionOp> CallGraph::getInlinableFunctions() const {
 
     for (const Node &node : *it) {
       if (node != getEntryNode()) {
-        result.insert(mlir::cast<FunctionOp>(node.op));
+        result.push_back(mlir::cast<FunctionOp>(node.op));
       }
     }
   }
@@ -329,15 +331,40 @@ void PureFunctionInliningPass::runOnOperation() {
     return;
   }
 
+  // The position of each inlinable function, with the callees coming first.
+  llvm::DenseMap<FunctionOp, size_t> inliningOrder;
+
+  for (auto [position, functionOp] : llvm::enumerate(inlinableFunctions)) {
+    inliningOrder[functionOp] = position;
+  }
+
   llvm::SmallVector<CallOp> inlinedCalls;
 
   moduleOp.walk([&](CallOp callOp) {
     auto functionOp =
         mlir::cast<FunctionOp>(callOp.getFunction(moduleOp, symbolTables));
 
-    if (inlinableFunctions.contains(functionOp)) {
+    if (inliningOrder.contains(functionOp)) {
       inlinedCalls.push_back(callOp);
     }
+  });
+
+  // The calls within the body of an inlinable function are inlined before the
+  // body itself gets copied into the callers, starting from the callees, so
+  // that the copies don't contain calls to be inlined anymore. The other calls
+  // come last.
+  auto getCallerPosition = [&](CallOp callOp) {
+    if (auto callerOp = callOp->getParentOfType<FunctionOp>()) {
+      if (auto it = inliningOrder.find(callerOp); it != inliningOrder.end()) {
+        return it->second;
+      }
+    }
+
+    return inlinableFunctions.size();
+  };
+
+  llvm::stable_sort(inlinedCalls, [&](CallOp lhs, CallOp rhs) {
+    return getCallerPosition(lhs) < getCallerPosition(rhs);
   });
 
   for (CallOp callOp : inlinedCalls) {
