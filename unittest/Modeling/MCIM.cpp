@@ -1738,3 +1738,123 @@ TEST(MCIM_AccessFunctions, unsetMultipleGroupsAndPoints) {
 
   EXPECT_EQ(mcim, expected);
 }
+
+// The intersection of two groups with the same access function keeps their
+// common keys.
+TEST(MCIM_AccessFunctions, intersectSameAccess) {
+  mlir::MLIRContext context;
+  MultidimensionalRange eq(Range(0, 4));
+  MultidimensionalRange var(Range(0, 4));
+
+  // x[i]
+  auto access = AccessFunction::build(
+      mlir::AffineMap::get(1, 0, mlir::getAffineDimExpr(0, &context)));
+
+  MCIM lhs(eq, var);
+  lhs.apply(MultidimensionalRange(Range(0, 3)), *access);
+
+  MCIM rhs(eq, var);
+  rhs.apply(MultidimensionalRange(Range(1, 4)), *access);
+
+  MCIM expected(eq, var);
+  expected.apply(MultidimensionalRange(Range(1, 3)), *access);
+
+  EXPECT_EQ(lhs.intersect(rhs), expected);
+}
+
+// The intersection of the matrices of two access functions keeps the points
+// where they coincide.
+TEST(MCIM_AccessFunctions, intersectDifferentAccesses) {
+  mlir::MLIRContext context;
+  MultidimensionalRange eq(Range(0, 4));
+  MultidimensionalRange var(Range(0, 8));
+  mlir::AffineExpr d0 = mlir::getAffineDimExpr(0, &context);
+
+  // x[i] and x[2 * i], both accessing 0 for i = 0.
+  MCIM lhs(eq, var);
+  lhs.apply(*AccessFunction::build(mlir::AffineMap::get(1, 0, d0)));
+
+  MCIM rhs(eq, var);
+  rhs.apply(*AccessFunction::build(mlir::AffineMap::get(1, 0, d0 * 2)));
+
+  MCIM expected(eq, var);
+  expected.set(Point(0), Point(0));
+
+  EXPECT_EQ(lhs.intersect(rhs), expected);
+  EXPECT_EQ(rhs.intersect(lhs), expected);
+}
+
+// The intersection of the matrices of two shifted access functions is empty.
+TEST(MCIM_AccessFunctions, intersectShiftedAccesses) {
+  mlir::MLIRContext context;
+  MultidimensionalRange eq(Range(1, 4));
+  MultidimensionalRange var(Range(0, 4));
+  mlir::AffineExpr d0 = mlir::getAffineDimExpr(0, &context);
+
+  MCIM lhs(eq, var);
+  lhs.apply(*AccessFunction::build(mlir::AffineMap::get(1, 0, d0)));
+
+  MCIM rhs(eq, var);
+  rhs.apply(*AccessFunction::build(mlir::AffineMap::get(1, 0, d0 - 1)));
+
+  EXPECT_TRUE(lhs.intersect(rhs).empty());
+}
+
+// The intersection of a range access with another access keeps only the
+// indices accessed by both.
+TEST(MCIM_AccessFunctions, intersectRangeAccess) {
+  mlir::MLIRContext context;
+  MultidimensionalRange eq(Range(0, 2));
+  MultidimensionalRange var({Range(0, 2), Range(0, 3)});
+
+  // x[i, 0:3]
+  llvm::SmallVector<std::unique_ptr<DimensionAccess>, 2> rangeResults;
+  rangeResults.push_back(
+      std::make_unique<DimensionAccessDimension>(&context, 0));
+  rangeResults.push_back(
+      std::make_unique<DimensionAccessRange>(&context, Range(0, 3)));
+
+  MCIM lhs(eq, var);
+  lhs.apply(*AccessFunction::build(&context, 1, rangeResults));
+
+  // x[i, 1]
+  mlir::AffineExpr d0 = mlir::getAffineDimExpr(0, &context);
+  mlir::AffineExpr one = mlir::getAffineConstantExpr(1, &context);
+
+  MCIM rhs(eq, var);
+  rhs.apply(
+      *AccessFunction::build(mlir::AffineMap::get(1, 0, {d0, one}, &context)));
+
+  MCIM expected(eq, var);
+  expected.set(Point(0), {0, 1});
+  expected.set(Point(1), {1, 1});
+
+  EXPECT_EQ(lhs.intersect(rhs), expected);
+  EXPECT_EQ(rhs.intersect(lhs), expected);
+}
+
+// The explicit points are kept if they belong to the other matrix, either as
+// explicit points or within its groups.
+TEST(MCIM_AccessFunctions, intersectPoints) {
+  mlir::MLIRContext context;
+  MultidimensionalRange eq(Range(0, 3));
+  MultidimensionalRange var(Range(0, 3));
+
+  MCIM lhs(eq, var);
+  lhs.set(Point(0), Point(0));
+  lhs.set(Point(1), Point(2));
+  lhs.set(Point(2), Point(0));
+
+  // x[i] and an explicit point.
+  MCIM rhs(eq, var);
+  rhs.apply(*AccessFunction::build(
+      mlir::AffineMap::get(1, 0, mlir::getAffineDimExpr(0, &context))));
+  rhs.set(Point(2), Point(0));
+
+  MCIM expected(eq, var);
+  expected.set(Point(0), Point(0));
+  expected.set(Point(2), Point(0));
+
+  EXPECT_EQ(lhs.intersect(rhs), expected);
+  EXPECT_EQ(rhs.intersect(lhs), expected);
+}

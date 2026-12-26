@@ -66,6 +66,12 @@ public:
   removeKeysWithAccessedValues(const IndexSet &keys,
                                const AccessFunction &accessFunction);
 
+  /// Get the keys of the group, among the given ones, that may map to some of
+  /// the values the given access function maps them to. Some of the returned
+  /// keys may map to none of them.
+  IndexSet getCandidateKeys(const IndexSet &keys,
+                            const AccessFunction &accessFunction) const;
+
   /// Get a new group with only the keys, and the associated values, that are
   /// also part of the filter.
   virtual std::unique_ptr<MCIMGroup>

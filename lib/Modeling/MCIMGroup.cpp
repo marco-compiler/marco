@@ -53,12 +53,20 @@ IndexSet MCIMGroup::removeKeysWithValues(const IndexSet &keys,
 IndexSet
 MCIMGroup::removeKeysWithAccessedValues(const IndexSet &keys,
                                         const AccessFunction &accessFunction) {
-  const AccessFunction &access = getAccessFunction();
-
-  if (access == accessFunction) {
+  if (getAccessFunction() == accessFunction) {
     removeKeys(keys);
     return {};
   }
+
+  return removeKeysWithValuesPointwise(
+      getCandidateKeys(keys, accessFunction),
+      [&](const Point &key) { return accessFunction.map(key); });
+}
+
+IndexSet
+MCIMGroup::getCandidateKeys(const IndexSet &keys,
+                            const AccessFunction &accessFunction) const {
+  const AccessFunction &access = getAccessFunction();
 
   if (access.isKnownDisjoint(accessFunction)) {
     return {};
@@ -73,7 +81,6 @@ MCIMGroup::removeKeysWithAccessedValues(const IndexSet &keys,
     return {};
   }
 
-  // The keys that may map to the same values under both the access functions.
   // The inverse map keeps the keys whose values all belong to the given ones,
   // which are the keys mapping to some of them only when each key maps to a
   // single point, as for the affine access functions.
@@ -83,8 +90,7 @@ MCIMGroup::removeKeysWithAccessedValues(const IndexSet &keys,
     }
   }
 
-  return removeKeysWithValuesPointwise(
-      candidateKeys, [&](const Point &key) { return accessFunction.map(key); });
+  return candidateKeys;
 }
 
 IndexSet MCIMGroup::removeKeysWithValuesPointwise(

@@ -423,6 +423,71 @@ MCIM MCIM::operator-(const MCIM &rhs) const {
   return result;
 }
 
+MCIM MCIM::intersect(const MCIM &other) const {
+  assert(getEquationSpace() == other.getEquationSpace() &&
+         "Different equation ranges");
+
+  assert(getVariableSpace() == other.getVariableSpace() &&
+         "Different variable ranges");
+
+  MCIM result(equationSpace, variableSpace);
+
+  for (const auto &group : groups) {
+    const AccessFunction &access = group->getAccessFunction();
+
+    for (const auto &otherGroup : other.groups) {
+      IndexSet keys = group->getKeys().intersect(otherGroup->getKeys());
+
+      if (keys.empty()) {
+        continue;
+      }
+
+      const AccessFunction &otherAccess = otherGroup->getAccessFunction();
+
+      if (access == otherAccess) {
+        result.apply(keys, access);
+        continue;
+      }
+
+      for (Point key : group->getCandidateKeys(keys, otherAccess)) {
+        IndexSet values = access.map(key).intersect(otherAccess.map(key));
+        MultidimensionalRange keyRange(key);
+
+        for (const MultidimensionalRange &range :
+             llvm::make_range(values.rangesBegin(), values.rangesEnd())) {
+          result.points += keyRange.append(range);
+        }
+      }
+    }
+  }
+
+  // The explicit points belonging to the other matrix.
+  result.points += points.intersect(other.points);
+
+  auto belongsToGroups = [&](const MCIM &mcim, const Point &point) {
+    Point equation = point.takeFront(getEquationSpace().rank());
+    Point variable = point.takeBack(getVariableSpace().rank());
+
+    return llvm::any_of(mcim.groups, [&](const auto &group) {
+      return group->has(equation, variable);
+    });
+  };
+
+  for (Point point : points - other.points) {
+    if (belongsToGroups(other, point)) {
+      result.points += point;
+    }
+  }
+
+  for (Point point : other.points - points) {
+    if (belongsToGroups(*this, point)) {
+      result.points += point;
+    }
+  }
+
+  return result;
+}
+
 void MCIM::apply(const AccessFunction &access) {
   apply(getEquationSpace(), access);
 }

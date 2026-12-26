@@ -1485,10 +1485,21 @@ public:
   }
 
 protected:
+  /// The indices matched through an access function.
+  struct AccessMatch {
+    std::unique_ptr<AccessFunction> accessFunction;
+    IndexSet equationIndices;
+    IndexSet variableIndices;
+  };
+
+  /// The matches of each equation and variable, kept separate for each access
+  /// function. The indices matched through different access functions can't
+  /// be merged, as no access would then map the equation indices to the
+  /// variable ones.
   using MatchingSolutions =
       llvm::MapVector<typename Equation::Id::BaseId,
                       llvm::MapVector<typename Variable::Id::BaseId,
-                                      std::pair<IndexSet, IndexSet>>>;
+                                      llvm::SmallVector<AccessMatch, 1>>>;
 
 public:
   /// Compute a maximum matching between variables and equations.
@@ -1507,8 +1518,10 @@ public:
 
     for (const auto &equation : matchingSolutions) {
       for (const auto &variable : equation.second) {
-        result.emplace_back(equation.first, variable.second.first,
-                            variable.first, variable.second.second);
+        for (const AccessMatch &match : variable.second) {
+          result.emplace_back(equation.first, match.equationIndices,
+                              variable.first, match.variableIndices);
+        }
       }
     }
 
@@ -1601,9 +1614,37 @@ private:
       auto equationId = equation.getId().getBaseId();
       auto variableId = variable.getId().getBaseId();
 
-      auto &match = result[equationId][variableId];
-      match.first += edge.getMatched().flattenColumns();
-      match.second += edge.getMatched().flattenRows();
+      auto &matches = result[equationId][variableId];
+      MCIM remaining = edge.getMatched();
+
+      for (const AccessFunction &accessFunction : edge.getAccessFunctions()) {
+        // The matched indices that the access function relates.
+        MCIM incidence(remaining.getEquationSpace(),
+                       remaining.getVariableSpace());
+
+        incidence.apply(accessFunction);
+        MCIM related = remaining.intersect(incidence);
+
+        if (related.empty()) {
+          continue;
+        }
+
+        auto matchIt = llvm::find_if(matches, [&](const AccessMatch &match) {
+          return *match.accessFunction == accessFunction;
+        });
+
+        if (matchIt == matches.end()) {
+          matches.push_back({accessFunction.clone(), {}, {}});
+          matchIt = std::prev(matches.end());
+        }
+
+        matchIt->equationIndices += related.flattenColumns();
+        matchIt->variableIndices += related.flattenRows();
+        remaining -= related;
+      }
+
+      assert(remaining.empty() &&
+             "Matched indices not related by any access function");
     }
   }
 
