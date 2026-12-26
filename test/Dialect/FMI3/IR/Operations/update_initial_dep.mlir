@@ -98,3 +98,30 @@ bmodelica.model @Start der = [<@x, @der_x>] {
 fmi3.var_initial_deps "der_x" indices = {[0,1]} deps = [1 : i32, 2 : i32]
 fmi3.var_initial_deps "y" indices = {[0,0]} deps = [1 : i32, 2 : i32]
 fmi3.var_initial_deps "y" indices = {[1,1]} deps = [1 : i32]
+
+// -----
+
+// COM: Simple First Order System
+
+// CHECK:       fmi3.update_ic {
+// CHECK-NEXT:    fmi3.update_condition_list [1 : i32] {
+// CHECK-NEXT:      fmi3.equation_call "equation_3" indices = {}
+// CHECK-NEXT:    }
+// CHECK-NEXT:    fmi3.update_condition_list [1 : i32] {
+// CHECK-NEXT:      fmi3.equation_call "equation_4" indices = {[0,0]}
+// CHECK-NEXT:    }
+// CHECK-NEXT:  }
+
+bmodelica.model @Start der = [<@x, @der_x>] {
+  bmodelica.schedule @ic {
+      bmodelica.initial {
+        bmodelica.schedule_block writtenVariables = [<@der_x, {[0,0]}>], readVariables = [<@x, {[0,0]}>] {
+          bmodelica.equation_call @equation_3 {}
+        } {parallelizable = true}
+        bmodelica.schedule_block writtenVariables = [<@der_x, {[1,2]}>], readVariables = [<@x, {[1,2]}>] {
+          bmodelica.equation_call @equation_4 {[0,1]}
+        } {parallelizable = true}
+      }
+  }
+}
+fmi3.var_initial_deps "der_x" indices = {[0,1]} deps = [1 : i32]

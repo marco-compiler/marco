@@ -98,7 +98,7 @@ public:
       if(openTags.back()==">"){
         if(inlineTag){
           os << "/";
-          openTags.pop_back(); // extra pop for tag name stored at addTag timeù
+          openTags.pop_back(); // extra pop for tag name stored at addTag time
           level--;
         }
         os << ">\n";

@@ -116,39 +116,39 @@ mlir::LogicalResult UpdateFMI3InfoPass::processModelOp(ModelOp modelOp) {
                       }
                       break;
                     } 
-                    // else { 
+                    else { 
 
-                    //   IndexSet interestedIndices = varInitialDeps.getVarIndices().intersect(var.indices);
+                      IndexSet interestedIndices = varInitialDeps.getVarIndices().intersect(var.indices);
                       
-                    //   // check if intersection not empty
-                    //   // TODO : another possible case when vrUpdateOp have var indices containing only part of indices of the written var (not considered using array dep)
-                    //   if(!interestedIndices.empty()){
-                    //     builder.setInsertionPointToEnd(fmi3IC.getBody());
+                      // check if intersection not empty
+                      // TODO : another possible case when vrUpdateOp have var indices containing only part of indices of the written var (not considered using array dep)
+                      if(!interestedIndices.empty()){
+                        builder.setInsertionPointToEnd(fmi3IC.getBody());
 
-                    //     IndexSet eqIndices = findEquationIndices(eqOp.getIndices(), var.indices, interestedIndices);
+                        IndexSet eqIndices = findEquationIndices(eqOp.getIndices(), var.indices, interestedIndices);
 
-                    //     createEquationCallOp(builder, eqOp, eqIndices, fmi3IC, modelOp, varInitialDeps);
+                        createEquationCallOp(builder, eqOp, eqIndices, fmi3IC, modelOp, varInitialDeps);
 
-                    //     if(var.indices.contains(varInitialDeps.getVarIndices())){
-                    //       // llvm::errs() << "var.indices " << var.indices << " CONTAINS varInitialDeps.getVarIndices() " << varInitialDeps.getVarIndices() <<"\n";
-                    //       foundVar.indices += varInitialDeps.getVarIndices();
-                    //       varInitialDeps.erase();
-                    //       it = initialDeps.erase(it);
-                    //       if(var.indices == foundVar.indices){
-                    //         break;
-                    //       }
-                    //       continue;
-                    //     }else {
-                    //       // llvm::errs() << "var.indices " << var.indices << " NOT CONTAINS varInitialDeps.getVarIndices() " << varInitialDeps.getVarIndices() <<"\n";
-                    //       varInitialDeps.setVarIndices(varInitialDeps.getVarIndices() - interestedIndices);
-                    //       foundVar.indices += interestedIndices;
-                    //     }
-                    //     if(var.indices == foundVar.indices){
-                    //       break;
-                    //     }
-                    //   }
+                        if(var.indices.contains(varInitialDeps.getVarIndices())){
+                          // llvm::errs() << "var.indices " << var.indices << " CONTAINS varInitialDeps.getVarIndices() " << varInitialDeps.getVarIndices() <<"\n";
+                          foundVar.indices += varInitialDeps.getVarIndices();
+                          varInitialDeps.erase();
+                          it = initialDeps.erase(it);
+                          if(var.indices == foundVar.indices){
+                            break;
+                          }
+                          continue;
+                        }else {
+                          // llvm::errs() << "var.indices " << var.indices << " NOT CONTAINS varInitialDeps.getVarIndices() " << varInitialDeps.getVarIndices() <<"\n";
+                          varInitialDeps.setVarIndices(varInitialDeps.getVarIndices() - interestedIndices);
+                          foundVar.indices += interestedIndices;
+                        }
+                        if(var.indices == foundVar.indices){
+                          break;
+                        }
+                      }
                       
-                    // }
+                    }
                   } 
                   ++it;
                 
@@ -194,27 +194,27 @@ mlir::LogicalResult UpdateFMI3InfoPass::processModelOp(ModelOp modelOp) {
   return mlir::success();
 }
 
-// IndexSet UpdateFMI3InfoPass::findEquationIndices(IndexSet allEqIndices, IndexSet writtenVarIndices, IndexSet interestedVarIndices){
+IndexSet UpdateFMI3InfoPass::findEquationIndices(IndexSet allEqIndices, IndexSet writtenVarIndices, IndexSet interestedVarIndices){
   
-//   IndexSet eqIndices;
+  IndexSet eqIndices;
   
-//   if(interestedVarIndices.compare(writtenVarIndices)){
-//     auto varIt = interestedVarIndices.begin();
-//     for (auto [i, v] : llvm::enumerate(llvm::zip(writtenVarIndices, allEqIndices))){
-//       auto [varIndex, eqIndex] = v;
-//       if(varIndex == (*varIt)){
-//         eqIndices += eqIndex;
-//         ++varIt;
-//         if((*varIt).compare(*(interestedVarIndices.end()))){
-//           break;
-//         }
-//       }
-//     }
-//   } else {
-//     eqIndices = allEqIndices;
-//   }
-//   return eqIndices;
-// }
+  if(interestedVarIndices.compare(writtenVarIndices)){
+    auto varIt = interestedVarIndices.begin();
+    for (auto [i, v] : llvm::enumerate(llvm::zip(writtenVarIndices, allEqIndices))){
+      auto [varIndex, eqIndex] = v;
+      if(varIndex == (*varIt)){
+        eqIndices += eqIndex;
+        ++varIt;
+        if(varIt == interestedVarIndices.end()){
+          break;
+        }
+      }
+    }
+  } else {
+    eqIndices = allEqIndices;
+  }
+  return eqIndices;
+}
 
 void UpdateFMI3InfoPass::createEquationCallOp(mlir::OpBuilder &builder, EquationCallOp eqOp, IndexSet eqIndices,
   mlir::fmi3::UpdateICOp fmi3IC, ModelOp modelOp, mlir::fmi3::VariableInitialDepOp varInitialDeps){

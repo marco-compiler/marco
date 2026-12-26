@@ -103,7 +103,7 @@ namespace {
       // add variable in queue
       queue.push_back({var.varName.str(), var.indices});
       std::set<std::string> result;
-      // TODO : NEED TO BE CHECKED lookup(var.indices) lookup indices containing var.indices
+    
       auto depMap = lookupDeps(DepVar{var.varName, var.indices});
       // DEBUG PRINT
       // llvm::errs() << "VISITING variable " << var.varName << " " << var.indices << " \n";
@@ -134,7 +134,6 @@ namespace {
       return result;
     }
 
-    // TODO: should optimized
     llvm::StringMap<llvm::DenseMap<IndexSet, llvm::SmallVector<std::string>>> findAllInitialDependencies(llvm::SmallSetVector<llvm::StringRef, 1> &initialExactVars, bool timeDep) {
       llvm::StringMap<llvm::DenseMap<IndexSet, llvm::SmallVector<std::string>>> initialDepMap;
       for(auto &[k, v] : dependentDeps){
