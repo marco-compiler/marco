@@ -452,22 +452,12 @@ struct CallOpInterface
     auto moduleOp = op->getParentOfType<mlir::ModuleOp>();
     auto callee = moduleOp.lookupSymbol<FunctionOp>(castedOp.getCallee());
 
-    if (!callee->hasAttr("inverse")) {
-      mlir::emitError(castedOp.getLoc())
-          << "Function " << callee->getName().getStringRef()
-          << " is not invertible.";
-
-      return nullptr;
-    }
-
+    // A function without the inverse for the argument is not an error, as the
+    // equation may be solved in other ways (e.g., with KINSOL).
     auto inverseAnnotation =
         callee->getAttrOfType<InverseFunctionsAttr>("inverse");
 
-    if (!inverseAnnotation.isInvertible(argumentIndex)) {
-      mlir::emitError(castedOp.getLoc())
-          << "Function " << callee->getName().getStringRef()
-          << " is not invertible for argument " << argumentIndex << ".";
-
+    if (!inverseAnnotation || !inverseAnnotation.isInvertible(argumentIndex)) {
       return nullptr;
     }
 
