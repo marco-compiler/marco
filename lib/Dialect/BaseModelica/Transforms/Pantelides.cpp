@@ -153,6 +153,45 @@ verifyEquationAccesses(llvm::ArrayRef<EquationInstanceOp> equationOps,
   return mlir::success();
 }
 
+/// Check that each equation accesses at least one variable that is not
+/// read-only. The time derivatives of an equation that doesn't would not
+/// access any either, and the Pantelides algorithm would differentiate it
+/// endlessly.
+static mlir::LogicalResult
+verifyEquationUnknowns(ModelOp modelOp,
+                       llvm::ArrayRef<EquationInstanceOp> equationOps,
+                       mlir::SymbolTableCollection &symbolTableCollection) {
+  bool hasUnknowns = true;
+
+  for (EquationInstanceOp equationOp : equationOps) {
+    llvm::SmallVector<VariableAccess> accesses;
+
+    if (mlir::failed(equationOp.getAccesses(accesses, symbolTableCollection))) {
+      return mlir::failure();
+    }
+
+    bool accessesUnknowns =
+        llvm::any_of(accesses, [&](const VariableAccess &access) {
+          auto variableOp = symbolTableCollection.lookupSymbolIn<VariableOp>(
+              modelOp, access.getVariable().getRootReference());
+
+          return variableOp && !variableOp.isReadOnly();
+        });
+
+    if (!accessesUnknowns) {
+      // Not using emitOpError, which would attach the whole template as a
+      // note.
+      mlir::emitError(equationOp.getTemplate().getLoc())
+          << "the equation doesn't depend on any unknown variable: the model "
+             "is structurally singular";
+
+      hasUnknowns = false;
+    }
+  }
+
+  return mlir::success(hasUnknowns);
+}
+
 mlir::LogicalResult PantelidesPass::processModelOp(ModelOp modelOp) {
   mlir::IRRewriter rewriter(&getContext());
 
@@ -170,6 +209,11 @@ mlir::LogicalResult PantelidesPass::processModelOp(ModelOp modelOp) {
   mlir::SymbolTableCollection symbolTables;
 
   if (mlir::failed(verifyEquationAccesses(equationOps, symbolTables))) {
+    return mlir::failure();
+  }
+
+  if (mlir::failed(
+          verifyEquationUnknowns(modelOp, equationOps, symbolTables))) {
     return mlir::failure();
   }
 

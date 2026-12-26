@@ -254,20 +254,13 @@ private:
     return it->second;
   }
 
-  /// Check if the system is structurally singular.
-  bool isStructurallySingular() const {
-    // TODO Check for structural singularity.
-    return false;
-  }
-
 public:
+  /// Run the Pantelides algorithm.
+  /// The algorithm differentiates endlessly the equations that don't access
+  /// any unknown variable (states included), as their derivatives don't access
+  /// any either. The caller is responsible for rejecting them, as the states
+  /// are not part of the graph.
   bool run() {
-    if (isStructurallySingular()) {
-      // The Pantelides algorithm would not terminate.
-      LLVM_DEBUG(llvm::dbgs() << "The system is structurally singular\n");
-      return false;
-    }
-
     llvm::SmallVector<MatchingSolution> matchingSolutions;
 
     if (this->match(matchingSolutions)) {
