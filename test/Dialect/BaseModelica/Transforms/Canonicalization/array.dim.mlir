@@ -39,3 +39,20 @@ func.func @unknownDimension(%arg0: !bmodelica.array<7x?x9x!bmodelica.int>, %arg1
     // CHECK-DAG: %[[dim:.*]] = bmodelica.array.dim %[[arg0]], %[[arg1]]
     // CHECK: return %[[dim]]
 }
+
+// -----
+
+// COM: The out-of-range dimension is left to the runtime checks.
+
+// CHECK-LABEL: @outOfRangeDimension
+// CHECK-SAME: %[[arg0:.*]]: !bmodelica.array<7x?x9x!bmodelica.int>
+
+func.func @outOfRangeDimension(%arg0: !bmodelica.array<7x?x9x!bmodelica.int>) -> index {
+    %0 = bmodelica.constant 3 : index
+    %1 = bmodelica.array.dim %arg0, %0 : !bmodelica.array<7x?x9x!bmodelica.int>
+    return %1 : index
+
+    // CHECK-DAG: %[[cst_3:.*]] = bmodelica.constant 3 : index
+    // CHECK-DAG: %[[dim:.*]] = bmodelica.array.dim %[[arg0]], %[[cst_3]]
+    // CHECK: return %[[dim]]
+}

@@ -10,7 +10,9 @@
 #include "mlir/Transforms/GreedyPatternRewriteDriver.h"
 #include "llvm/ADT/MapVector.h"
 #include "llvm/ADT/ScopeExit.h"
+#include "llvm/Support/MathExtras.h"
 #include <cmath>
+#include <limits>
 
 using namespace ::mlir::bmodelica;
 
@@ -519,7 +521,17 @@ mlir::OpFoldResult RangeSizeOp::fold(FoldAdaptor adaptor) {
 
     // The division truncates toward zero, so empty ranges are handled apart.
     bool isEmpty = step > 0 ? endValue < beginValue : endValue > beginValue;
-    int64_t result = isEmpty ? 0 : 1 + (endValue - beginValue) / step;
+    int64_t result = 0;
+
+    if (!isEmpty) {
+      int64_t distance;
+
+      if (llvm::SubOverflow(endValue, beginValue, distance) ||
+          (distance == std::numeric_limits<int64_t>::min() && step == -1) ||
+          llvm::AddOverflow(distance / step, static_cast<int64_t>(1), result)) {
+        return {};
+      }
+    }
 
     return mlir::IntegerAttr::get(mlir::IndexType::get(getContext()), result);
   }
@@ -907,10 +919,22 @@ struct DimOpStaticDimensionPattern : public mlir::OpRewritePattern<DimOp> {
       return mlir::failure();
     }
 
-    ArrayType arrayType = op.getArray().getType();
+    auto dimensionAttr =
+        mlir::dyn_cast<mlir::IntegerAttr>(constantOp.getValue());
 
-    int64_t dimSize = arrayType.getDimSize(
-        mlir::cast<mlir::IntegerAttr>(constantOp.getValue()).getInt());
+    if (!dimensionAttr) {
+      return mlir::failure();
+    }
+
+    ArrayType arrayType = op.getArray().getType();
+    int64_t dimension = dimensionAttr.getInt();
+
+    // An out-of-range dimension is left to the runtime checks.
+    if (dimension < 0 || dimension >= arrayType.getRank()) {
+      return mlir::failure();
+    }
+
+    int64_t dimSize = arrayType.getDimSize(dimension);
 
     if (dimSize == ArrayType::kDynamic) {
       return mlir::failure();
@@ -1931,7 +1955,14 @@ mlir::OpFoldResult NegateOp::fold(FoldAdaptor adaptor) {
 
   if (isScalar(operand)) {
     if (isScalarIntegerLike(operand)) {
-      return getAttr(resultType, -1 * getScalarIntegerLikeValue(operand));
+      int64_t operandValue = getScalarIntegerLikeValue(operand);
+
+      // The overflow is left to the runtime.
+      if (operandValue == std::numeric_limits<int64_t>::min()) {
+        return {};
+      }
+
+      return getAttr(resultType, -operandValue);
     }
 
     if (isScalarFloatLike(operand)) {
@@ -2266,7 +2297,14 @@ mlir::OpFoldResult AddOp::fold(FoldAdaptor adaptor) {
     if (isScalarIntegerLike(lhs) && isScalarIntegerLike(rhs)) {
       int64_t lhsValue = getScalarIntegerLikeValue(lhs);
       int64_t rhsValue = getScalarIntegerLikeValue(rhs);
-      return getAttr(resultType, lhsValue + rhsValue);
+      int64_t result;
+
+      // The overflow is left to the runtime.
+      if (llvm::AddOverflow(lhsValue, rhsValue, result)) {
+        return {};
+      }
+
+      return getAttr(resultType, result);
     }
 
     if (isScalarFloatLike(lhs) && isScalarFloatLike(rhs)) {
@@ -2292,8 +2330,14 @@ mlir::OpFoldResult AddOp::fold(FoldAdaptor adaptor) {
       lhsRange && isScalar(rhs)) {
     if (isScalarIntegerLike(rhs)) {
       int64_t rhsValue = getScalarIntegerLikeValue(rhs);
-      int64_t lowerBound = lhsRange.getLowerBound() + rhsValue;
-      int64_t upperBound = lhsRange.getUpperBound() + rhsValue;
+      int64_t lowerBound;
+      int64_t upperBound;
+
+      if (llvm::AddOverflow(lhsRange.getLowerBound(), rhsValue, lowerBound) ||
+          llvm::AddOverflow(lhsRange.getUpperBound(), rhsValue, upperBound)) {
+        return {};
+      }
+
       int64_t step = lhsRange.getStep();
 
       return IntegerRangeAttr::get(getContext(), lhsRange.getType(), lowerBound,
@@ -2627,7 +2671,14 @@ mlir::OpFoldResult AddEWOp::fold(FoldAdaptor adaptor) {
     if (isScalarIntegerLike(lhs) && isScalarIntegerLike(rhs)) {
       int64_t lhsValue = getScalarIntegerLikeValue(lhs);
       int64_t rhsValue = getScalarIntegerLikeValue(rhs);
-      return getAttr(resultType, lhsValue + rhsValue);
+      int64_t result;
+
+      // The overflow is left to the runtime.
+      if (llvm::AddOverflow(lhsValue, rhsValue, result)) {
+        return {};
+      }
+
+      return getAttr(resultType, result);
     }
 
     if (isScalarFloatLike(lhs) && isScalarFloatLike(rhs)) {
@@ -2926,7 +2977,14 @@ mlir::OpFoldResult SubOp::fold(FoldAdaptor adaptor) {
     if (isScalarIntegerLike(lhs) && isScalarIntegerLike(rhs)) {
       int64_t lhsValue = getScalarIntegerLikeValue(lhs);
       int64_t rhsValue = getScalarIntegerLikeValue(rhs);
-      return getAttr(resultType, lhsValue - rhsValue);
+      int64_t result;
+
+      // The overflow is left to the runtime.
+      if (llvm::SubOverflow(lhsValue, rhsValue, result)) {
+        return {};
+      }
+
+      return getAttr(resultType, result);
     }
 
     if (isScalarFloatLike(lhs) && isScalarFloatLike(rhs)) {
@@ -2952,8 +3010,14 @@ mlir::OpFoldResult SubOp::fold(FoldAdaptor adaptor) {
       lhsRange && isScalar(rhs)) {
     if (isScalarIntegerLike(rhs)) {
       int64_t rhsValue = getScalarIntegerLikeValue(rhs);
-      int64_t lowerBound = lhsRange.getLowerBound() - rhsValue;
-      int64_t upperBound = lhsRange.getUpperBound() - rhsValue;
+      int64_t lowerBound;
+      int64_t upperBound;
+
+      if (llvm::SubOverflow(lhsRange.getLowerBound(), rhsValue, lowerBound) ||
+          llvm::SubOverflow(lhsRange.getUpperBound(), rhsValue, upperBound)) {
+        return {};
+      }
+
       int64_t step = lhsRange.getStep();
 
       return IntegerRangeAttr::get(getContext(), lhsRange.getType(), lowerBound,
@@ -3282,7 +3346,14 @@ mlir::OpFoldResult SubEWOp::fold(FoldAdaptor adaptor) {
     if (isScalarIntegerLike(lhs) && isScalarIntegerLike(rhs)) {
       int64_t lhsValue = getScalarIntegerLikeValue(lhs);
       int64_t rhsValue = getScalarIntegerLikeValue(rhs);
-      return getAttr(resultType, lhsValue - rhsValue);
+      int64_t result;
+
+      // The overflow is left to the runtime.
+      if (llvm::SubOverflow(lhsValue, rhsValue, result)) {
+        return {};
+      }
+
+      return getAttr(resultType, result);
     }
 
     if (isScalarFloatLike(lhs) && isScalarFloatLike(rhs)) {
@@ -3688,7 +3759,14 @@ mlir::OpFoldResult MulOp::fold(FoldAdaptor adaptor) {
     if (isScalarIntegerLike(lhs) && isScalarIntegerLike(rhs)) {
       int64_t lhsValue = getScalarIntegerLikeValue(lhs);
       int64_t rhsValue = getScalarIntegerLikeValue(rhs);
-      return getAttr(resultType, lhsValue * rhsValue);
+      int64_t result;
+
+      // The overflow is left to the runtime.
+      if (llvm::MulOverflow(lhsValue, rhsValue, result)) {
+        return {};
+      }
+
+      return getAttr(resultType, result);
     }
 
     if (isScalarFloatLike(lhs) && isScalarFloatLike(rhs)) {
@@ -4070,7 +4148,14 @@ mlir::OpFoldResult MulEWOp::fold(FoldAdaptor adaptor) {
     if (isScalarIntegerLike(lhs) && isScalarIntegerLike(rhs)) {
       int64_t lhsValue = getScalarIntegerLikeValue(lhs);
       int64_t rhsValue = getScalarIntegerLikeValue(rhs);
-      return getAttr(resultType, lhsValue * rhsValue);
+      int64_t result;
+
+      // The overflow is left to the runtime.
+      if (llvm::MulOverflow(lhsValue, rhsValue, result)) {
+        return {};
+      }
+
+      return getAttr(resultType, result);
     }
 
     if (isScalarFloatLike(lhs) && isScalarFloatLike(rhs)) {
@@ -5110,16 +5195,6 @@ mlir::OpFoldResult PowOp::fold(FoldAdaptor adaptor) {
 
       return getAttr(resultType, std::pow(baseValue, exponentValue));
     }
-  }
-
-  if (exponent && isScalar(exponent) &&
-      getScalarAttributeValue<double>(exponent) == 0) {
-    return getAttr(resultType, static_cast<int64_t>(0));
-  }
-
-  if (exponent && isScalar(exponent) &&
-      getScalarAttributeValue<double>(exponent) == 1) {
-    return base;
   }
 
   return {};
@@ -6173,6 +6248,12 @@ mlir::OpFoldResult AbsOp::fold(FoldAdaptor adaptor) {
   if (isScalar(operand)) {
     if (isScalarIntegerLike(operand)) {
       int64_t operandValue = getScalarIntegerLikeValue(operand);
+
+      // The overflow is left to the runtime.
+      if (operandValue == std::numeric_limits<int64_t>::min()) {
+        return {};
+      }
+
       return getAttr(resultType, std::abs(operandValue));
     }
 
@@ -6864,6 +6945,12 @@ mlir::OpFoldResult RemOp::fold(FoldAdaptor adaptor) {
     if (isScalarIntegerLike(x) && isScalarIntegerLike(y)) {
       int64_t xValue = getScalarIntegerLikeValue(x);
       int64_t yValue = getScalarIntegerLikeValue(y);
+
+      // Avoid the overflow of the division of the minimum value by -1.
+      if (yValue == -1) {
+        return getAttr(resultType, static_cast<int64_t>(0));
+      }
+
       return getAttr(resultType, xValue % yValue);
     }
 

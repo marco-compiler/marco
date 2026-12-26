@@ -84,3 +84,20 @@ func.func @DynamicMatrix(%0: tensor<?x?x!bmodelica.real>) -> (tensor<?x?x!bmodel
     // CHECK: %[[result:.*]] = bmodelica.identity %[[size]] : index -> tensor<?x?x!bmodelica.real>
     // CHECK: return %[[result]]
 }
+
+// -----
+
+// COM: The power of a matrix with a zero exponent is the identity matrix.
+
+// CHECK-LABEL: @constantMatrix
+
+func.func @constantMatrix() -> (tensor<2x2x!bmodelica.real>) {
+    %base = bmodelica.constant #bmodelica.dense_real<[1.0, 2.0, 3.0, 4.0]> : tensor<2x2x!bmodelica.real>
+    %cst = bmodelica.constant #bmodelica<int 0>
+    %result = bmodelica.pow %base, %cst : tensor<2x2x!bmodelica.real>, !bmodelica.int -> tensor<2x2x!bmodelica.real>
+    return %result : tensor<2x2x!bmodelica.real>
+
+    // CHECK-NOT: bmodelica.pow
+    // CHECK: %[[result:.*]] = bmodelica.identity
+    // CHECK: return %[[result]]
+}

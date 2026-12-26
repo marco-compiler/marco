@@ -64,3 +64,18 @@ func.func @emptyRange() -> (index) {
     // CHECK-NEXT: %[[result:.*]] = bmodelica.constant 0 : index
     // CHECK-NEXT: return %[[result]]
 }
+
+// -----
+
+// COM: The overflow is left to the runtime.
+
+// CHECK-LABEL: @IntegerOverflow
+
+func.func @IntegerOverflow() -> index {
+    %0 = bmodelica.constant #bmodelica.int_range<-9223372036854775808, 9223372036854775807, 1>
+    %1 = bmodelica.range.size %0 : !bmodelica<range !bmodelica.int>
+    return %1 : index
+
+    // CHECK: %[[result:.*]] = bmodelica.range.size
+    // CHECK: return %[[result]]
+}
