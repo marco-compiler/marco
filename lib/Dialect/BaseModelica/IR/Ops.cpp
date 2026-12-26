@@ -519,6 +519,11 @@ mlir::OpFoldResult RangeSizeOp::fold(FoldAdaptor adaptor) {
     int64_t endValue = intRange.getUpperBound();
     int64_t step = intRange.getStep();
 
+    // The null step is left to the runtime.
+    if (step == 0) {
+      return {};
+    }
+
     // The division truncates toward zero, so empty ranges are handled apart.
     bool isEmpty = step > 0 ? endValue < beginValue : endValue > beginValue;
     int64_t result = 0;
@@ -540,8 +545,20 @@ mlir::OpFoldResult RangeSizeOp::fold(FoldAdaptor adaptor) {
     double beginValue = realRange.getLowerBound().convertToDouble();
     double endValue = realRange.getUpperBound().convertToDouble();
     double step = realRange.getStep().convertToDouble();
+
+    // The null step is left to the runtime.
+    if (step == 0) {
+      return {};
+    }
+
     bool isEmpty = step > 0 ? endValue < beginValue : endValue > beginValue;
     double result = isEmpty ? 0 : 1 + (endValue - beginValue) / step;
+
+    // Sizes that can't be represented (including the ones of the ranges with
+    // NaN bounds) are left to the runtime.
+    if (!(result < 0x1p63)) {
+      return {};
+    }
 
     return mlir::IntegerAttr::get(mlir::IndexType::get(getContext()),
                                   static_cast<int64_t>(result));
