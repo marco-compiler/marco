@@ -452,6 +452,12 @@ struct CallOpInterface
     auto moduleOp = op->getParentOfType<mlir::ModuleOp>();
     auto callee = moduleOp.lookupSymbol<FunctionOp>(castedOp.getCallee());
 
+    // The callee may not be found among the functions of the module (e.g., if
+    // it is nested within the model).
+    if (!callee) {
+      return nullptr;
+    }
+
     // A function without the inverse for the argument is not an error, as the
     // equation may be solved in other ways (e.g., with KINSOL).
     auto inverseAnnotation =
