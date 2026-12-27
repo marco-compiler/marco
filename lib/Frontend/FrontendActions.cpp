@@ -692,6 +692,12 @@ void CodeGenAction::buildMLIRBaseModelicaGenerationPipeline(
     pm.addPass(mlir::modelica::createConversionPreparationPass());
     pm.addPass(mlir::modelica::createIfEquationToExpressionPass());
     pm.addPass(mlir::createModelicaToBaseModelicaConversionPass());
+
+    // Some errors of the user are detected only by the verifiers of the Base
+    // Modelica operations. Run them explicitly, as the verification between the
+    // passes is disabled in release builds.
+    pm.addPass(std::make_unique<VerifierPass>());
+
     modelName = getInstance().getSimulationOptions().modelName;
   }
 
