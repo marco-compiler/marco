@@ -820,6 +820,48 @@ struct MergeTensorViewIntoTensorExtractPattern
     return mlir::success();
   }
 };
+
+/// Replace the extraction of an element from a broadcasted scalar with the
+/// scalar itself. All the elements have the same value, so the tensor can be
+/// accessed through any chain of views, including the ones slicing it.
+/// The broadcast is intentionally never folded into a constant, as the whole
+/// tensor would have to be materialized.
+struct ExtractFromBroadcastPattern
+    : public mlir::OpRewritePattern<TensorExtractOp> {
+  using mlir::OpRewritePattern<TensorExtractOp>::OpRewritePattern;
+
+  mlir::LogicalResult
+  matchAndRewrite(TensorExtractOp op,
+                  mlir::PatternRewriter &rewriter) const override {
+    mlir::Value source = op.getTensor();
+
+    while (auto viewOp = source.getDefiningOp<TensorViewOp>()) {
+      source = viewOp.getSource();
+    }
+
+    auto broadcastOp = source.getDefiningOp<TensorBroadcastOp>();
+
+    if (!broadcastOp) {
+      return mlir::failure();
+    }
+
+    mlir::Value value = broadcastOp.getValue();
+    mlir::Type resultType = op.getResult().getType();
+
+    if (value.getType() == resultType) {
+      rewriter.replaceOp(op, value);
+      return mlir::success();
+    }
+
+    // The broadcast can also convert the scalar to the type of the elements.
+    if (!isScalar(value.getType()) || !isScalar(resultType)) {
+      return mlir::failure();
+    }
+
+    rewriter.replaceOpWithNewOp<CastOp>(op, resultType, value);
+    return mlir::success();
+  }
+};
 } // namespace
 
 namespace mlir::bmodelica {
@@ -875,7 +917,8 @@ mlir::LogicalResult TensorExtractOp::verify() {
 
 void TensorExtractOp::getCanonicalizationPatterns(
     mlir::RewritePatternSet &patterns, mlir::MLIRContext *context) {
-  patterns.add<MergeTensorViewIntoTensorExtractPattern>(context);
+  patterns.add<MergeTensorViewIntoTensorExtractPattern,
+               ExtractFromBroadcastPattern>(context);
 }
 } // namespace mlir::bmodelica
 
