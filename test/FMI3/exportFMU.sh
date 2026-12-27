@@ -1,87 +1,96 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-export PATH="$HOME/opt/patchelf/usr/bin:$PATH"
-MARCO=${MARCO:-"$HOME/MARCO/marco/marco/build/bin/marco"}
-OMC=${OMC:-omc}
-RUNTIME_DIR=${RUNTIME_DIR:-/opt/marco_rt/lib}
-SUNDIALS_LIB_DIR=${SUNDIALS_LIB_DIR:-/opt/sundials/lib}
-OUT_DIR=${OUT_DIR:-FMU}
-
 SOURCE=$(realpath -e -- "$1")
 MODEL=$2
-shift 2
+RUNTIME_DIR=$(realpath -e -- "$3")
 MODELNAME=${MODEL##*.}
-SOLVER_ARGS=()
-if (( $# )) && [[ $1 != --* ]]; then
-    MODELNAME=${1:-$MODELNAME}
-    shift
-fi
-case ${1:-} in
-    --solver) SOLVER_ARGS=("--solver=${2:?Missing solver name}"); shift 2 ;;
-    --solver=) exit 2 ;;
-    --solver=*) SOLVER_ARGS=("$1"); shift ;;
-esac
-[[ $# == 0 ]] || exit 2
-[[ "$MODELNAME" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || exit 2
+OUT_DIR=FMU
 
-mkdir -p -- "$OUT_DIR"
-OUT_DIR=$(realpath -- "$OUT_DIR")
-RUNTIME_DIR=$(realpath -e -- "$RUNTIME_DIR")
-MARCO=$(command -v "$MARCO")
-OMC=$(command -v "$OMC")
-MARCO=$(realpath -e -- "$MARCO")
-OMC=$(realpath -e -- "$OMC")
+shift 3
+
+SOLVER_ARGS=()
+if [[ $# -gt 0 ]]; then
+    SOLVER_ARGS=("$1")
+fi
+
+mkdir -p "$OUT_DIR"
+OUT_DIR=$(realpath -e -- "$OUT_DIR")
 
 export LD_LIBRARY_PATH="$RUNTIME_DIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-if [[ -d "$SUNDIALS_LIB_DIR" ]]; then
-    export LD_LIBRARY_PATH="$(realpath -- "$SUNDIALS_LIB_DIR"):$LD_LIBRARY_PATH"
-fi
 
 WORK_DIR=$(mktemp -d)
 trap 'rm -rf -- "$WORK_DIR"' EXIT
 cd "$WORK_DIR"
 
+MODELFILE=model_flat.mo
 OUTPUT="$MODELNAME.so"
-BIN_DIR="package/binaries/x86_64-linux"
-DEPS_FILE="$MODELNAME.dependencies.txt"
+PACK_DIR="$WORK_DIR/package"
+BIN_DIR="$PACK_DIR/binaries/x86_64-linux"
+DEPS_FILE="$WORK_DIR/$MODELNAME.dependencies.txt"
 
-"$OMC" --baseModelica -d=nonfScalarize,arrayConnect,vectorizeBindings \
-    -i="$MODEL" "$SOURCE" | sed '1,2d;$d' > model_flat.mo
+# Generate Base Modelica
+omc --baseModelica -d=nonfScalarize,arrayConnect,vectorizeBindings \
+    -i="$MODEL" "$SOURCE" > base_modelica_raw.mo
 
-"$MARCO" "--model=$MODELNAME" --omc-bypass -O2 \
+sed '1,2d;$d' base_modelica_raw.mo > "$MODELFILE"
+
+# Generate the shared library and model description
+marco \
+    "--model=$MODELNAME" \
+    --omc-bypass \
+    -O2 \
     -Xmarco=-no-multithreading \
     -Xmarco=-no-equations-runtime-scheduling \
-    model_flat.mo -fmu "${SOLVER_ARGS[@]}" "-L$RUNTIME_DIR" \
-    -Wl,--whole-archive -lMARCORuntimeFMI3_static -lMARCORuntimePrinterDummy \
-    -Wl,--no-whole-archive '-Wl,-rpath,$ORIGIN/lib' \
-    -no-link-runtime-main -shared -o "$OUTPUT" \
+    "$MODELFILE" \
+    -fmu \
+    "${SOLVER_ARGS[@]}" \
+    "-L$RUNTIME_DIR" \
+    -Wl,--whole-archive \
+    -lMARCORuntimeFMI3_static \
+    -lMARCORuntimePrinterDummy \
+    -Wl,--no-whole-archive \
+    '-Wl,-rpath,$ORIGIN/lib' \
+    -no-link-runtime-main \
+    -shared \
+    -o "$OUTPUT" \
     -Xmarco=-no-read-only-variables-propagation
 
+# Prepare the FMU directory
 mkdir -p "$BIN_DIR/lib"
-cp "$MODELNAME/modelDescription.xml" package/
+
+cp "$MODELNAME/modelDescription.xml" "$PACK_DIR/"
 cp "$OUTPUT" "$BIN_DIR/"
+
+# Collect shared library dependencies
 ldd "$OUTPUT" > "$DEPS_FILE"
-if grep 'not found' "$DEPS_FILE" >&2; then
+
+if grep -q 'not found' "$DEPS_FILE"; then
+    cat "$DEPS_FILE" >&2
     exit 1
 fi
 
-awk '$2 == "=>" && $3 ~ /^\// {print $1, $3}' "$DEPS_FILE" |
 while read -r soname library_path; do
     case "$soname" in
         libMARCORuntime*.so*|libsundials_*.so*|\
         libklu.so*|libamd.so*|libcolamd.so*|\
         libbtf.so*|libsuitesparseconfig.so*|libopenblas*.so*|\
         libblas.so*|liblapack.so*|libgfortran.so*|libquadmath.so*|libgomp.so*)
-            cp -L -- "$library_path" "$BIN_DIR/lib/$soname"
-            patchelf --set-rpath '$ORIGIN' "$BIN_DIR/lib/$soname"
+            cp -L "$library_path" "$BIN_DIR/lib/$soname"
             ;;
     esac
+done < <(awk '$2 == "=>" && $3 ~ /^\// {print $1, $3}' "$DEPS_FILE")
+
+# Set relative library search paths
+for library in "$BIN_DIR/lib/"*.so*; do
+    [[ -f "$library" ]] || continue
+    patchelf --set-rpath '$ORIGIN' "$library"
 done
+
 patchelf --set-rpath '$ORIGIN/lib' "$BIN_DIR/$OUTPUT"
 
-(
-    cd package
-    zip -qr "../$MODELNAME.fmu" modelDescription.xml binaries
-)
-mv -f -- "$MODELNAME.fmu" "$DEPS_FILE" "$OUT_DIR/"
+# Create the FMU archive
+cd "$PACK_DIR"
+zip -q -r "$WORK_DIR/$MODELNAME.fmu" modelDescription.xml binaries
+
+mv "$WORK_DIR/$MODELNAME.fmu" "$OUT_DIR/"

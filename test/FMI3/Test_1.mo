@@ -1,4 +1,4 @@
-// RUN: bash %S/exportFMU.sh %S/Test_1.mo Test_1
+// RUN: bash %S/exportFMU.sh %S/Test_1.mo Test_1 %runtime_lib_dir
 // RUN: python3 %S/run_all_test.py %S/stateModeTest.py  FMU/Test_1.fmu | FileCheck %s --check-prefix="STATE"
 // STATE: PASS: Instantiated → InitializationMode → StepMode
 // STATE: PASS: Instantiated → InitializationMode → StepMode→ Terminated 
@@ -35,7 +35,7 @@
 // FMU_STATE: Passed: 6/6
 // FMU_STATE: Failed: 0/6
 
-// RUN: bash %S/exportFMU.sh %S/Test_1.mo Test_1 --solver=ida
+// RUN: bash %S/exportFMU.sh %S/Test_1.mo Test_1 %runtime_lib_dir --solver=ida
 // RUN: python3 %S/run_all_test.py %S/doStepIDATest.py  FMU/Test_1.fmu | FileCheck %s --check-prefix="STEP_IDA"
 // STEP_IDA-NOT: FAIL:
 // STEP_IDA: Passed: 4/4

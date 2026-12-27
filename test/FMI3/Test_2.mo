@@ -1,4 +1,4 @@
-// RUN: bash %S/exportFMU.sh %S/Test_2.mo Test_2
+// RUN: bash %S/exportFMU.sh %S/Test_2.mo Test_2 %runtime_lib_dir
 // RUN: python3 %S/run_all_test.py %S/stateModeTest.py  FMU/Test_2.fmu | FileCheck %s --check-prefix="STATE"
 // STATE: PASS: Instantiated → InitializationMode → StepMode
 // STATE: PASS: Instantiated → InitializationMode → StepMode→ Terminated 
