@@ -2537,6 +2537,8 @@ def BaseModelica_SizeOp : BaseModelica_Op<"size", [
             return getNumOperands() == 2;
         }
     }];
+
+    let hasFolder = 1;
 }
 
 def BaseModelica_SqrtOp : BaseModelica_Op<"sqrt", [

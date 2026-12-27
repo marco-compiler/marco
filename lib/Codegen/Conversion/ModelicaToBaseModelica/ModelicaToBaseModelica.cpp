@@ -489,7 +489,7 @@ void Converter::collectVariables(mlir::Block &body) {
 mlir::LogicalResult Converter::convertModel(mlir::modelica::ModelOp modelOp) {
   for (mlir::Operation &op : modelOp.getBody()->getOperations()) {
     if (mlir::isa<mlir::modelica::InstanceOp>(op)) {
-      return op.emitError()
+      return mlir::emitError(op.getLoc())
              << "the model must be flattened before being converted to "
                 "Base Modelica";
     }
@@ -784,7 +784,7 @@ Converter::convertFunctionAnnotation(mlir::modelica::FunctionOp functionOp,
         dictionary ? dictionary.get("$value") : derivative);
 
     if (!name) {
-      return functionOp.emitError()
+      return mlir::emitError(functionOp.getLoc())
              << "the derivative must be the name of a function";
     }
 
@@ -831,7 +831,7 @@ Converter::convertFunctionAnnotation(mlir::modelica::FunctionOp functionOp,
       auto inverted = indices.find(entry.getName().getValue());
 
       if (!callee || inverted == indices.end()) {
-        return functionOp.emitError()
+        return mlir::emitError(functionOp.getLoc())
                << "invalid inverse of '" << entry.getName().getValue() << "'";
       }
 
@@ -843,7 +843,7 @@ Converter::convertFunctionAnnotation(mlir::modelica::FunctionOp functionOp,
           auto it = argName ? indices.find(argName.getValue()) : indices.end();
 
           if (it == indices.end()) {
-            return functionOp.emitError()
+            return mlir::emitError(functionOp.getLoc())
                    << "the arguments of an inverse must be inputs or outputs "
                       "of the function";
           }
@@ -1076,7 +1076,7 @@ Converter::declareVariable(mlir::modelica::VariableOp variableOp,
   }
 
   if (!inFunction && !constraints.empty()) {
-    return variableOp.emitError()
+    return mlir::emitError(variableOp.getLoc())
            << "the dimensions of the variables of models must be known at "
               "compile time";
   }
@@ -1123,7 +1123,7 @@ Converter::createModificationOp(mlir::modelica::VariableOp variableOp,
   mlir::Block &modificationBlock = variableOp.getModificationRegion().front();
 
   if (modificationBlock.getNumArguments() != 0) {
-    return variableOp.emitError()
+    return mlir::emitError(variableOp.getLoc())
            << "the model must be flattened before being converted to "
               "Base Modelica";
   }
@@ -1216,7 +1216,7 @@ Converter::convertStartAttribute(mlir::modelica::VariableOp variableOp) {
         evaluator->evaluate(fixedValue));
 
     if (!fixedAttr) {
-      return variableOp.emitError()
+      return mlir::emitError(variableOp.getLoc())
              << "the 'fixed' attribute must be known at compile time";
     }
 
@@ -1238,8 +1238,9 @@ Converter::convertExternal(mlir::modelica::ExternalOp externalOp,
   llvm::StringRef language = externalOp.getLanguage();
 
   if (language != "C" && language != "FORTRAN 77") {
-    return externalOp.emitError() << "external functions with language '"
-                                  << language << "' are not supported";
+    return mlir::emitError(externalOp.getLoc())
+           << "external functions with language '" << language
+           << "' are not supported";
   }
 
   mlir::OpBuilder::InsertionGuard guard(builder);
@@ -1279,7 +1280,7 @@ Converter::convertExternal(mlir::modelica::ExternalOp externalOp,
     }
 
     if (outputs.size() > 1) {
-      return externalOp.emitError()
+      return mlir::emitError(externalOp.getLoc())
              << "external functions with multiple outputs require an "
                 "explicit external call";
     }
@@ -1402,9 +1403,10 @@ mlir::LogicalResult Converter::convertEquations(mlir::Block &block) {
     }
 
     if (mlir::isa<mlir::modelica::IfEquationOp>(op)) {
-      return op.emitError() << "the if-equations must be replaced by "
-                               "equations before the conversion to Base "
-                               "Modelica";
+      return mlir::emitError(op.getLoc())
+             << "the if-equations must be replaced by "
+                "equations before the conversion to Base "
+                "Modelica";
     }
 
     if (mlir::isa<mlir::modelica::AssertOp>(op)) {
@@ -1415,17 +1417,20 @@ mlir::LogicalResult Converter::convertEquations(mlir::Block &block) {
     }
 
     if (mlir::isa<mlir::modelica::WhenEquationOp>(op)) {
-      return op.emitError() << "when-equations are not supported yet";
+      return mlir::emitError(op.getLoc())
+             << "when-equations are not supported yet";
     }
 
     if (mlir::isa<mlir::modelica::ConnectOp>(op)) {
-      return op.emitError() << "the connections must be expanded before the "
-                               "conversion to Base Modelica";
+      return mlir::emitError(op.getLoc())
+             << "the connections must be expanded before the "
+                "conversion to Base Modelica";
     }
 
-    return op.emitError() << "'" << op.getName()
-                          << "' is not supported by the conversion to Base "
-                             "Modelica";
+    return mlir::emitError(op.getLoc())
+           << "'" << op.getName()
+           << "' is not supported by the conversion to Base "
+              "Modelica";
   }
 
   return mlir::success();
@@ -1447,8 +1452,9 @@ Converter::convertForEquation(mlir::modelica::ForEquationOp op) {
   }
 
   if (!progression) {
-    return op.emitError() << "the for-equations must be expanded before the "
-                             "conversion to Base Modelica";
+    return mlir::emitError(op.getLoc())
+           << "the for-equations must be expanded before the "
+              "conversion to Base Modelica";
   }
 
   // Base Modelica iterates with a positive step.
@@ -1657,12 +1663,14 @@ mlir::LogicalResult Converter::convertStatement(mlir::Operation *op) {
   }
 
   if (mlir::isa<mlir::modelica::WhenOp>(op)) {
-    return op->emitError() << "when-statements are not supported yet";
+    return mlir::emitError(op->getLoc())
+           << "when-statements are not supported yet";
   }
 
-  return op->emitError() << "'" << op->getName()
-                         << "' is not supported by the conversion to Base "
-                            "Modelica";
+  return mlir::emitError(op->getLoc())
+         << "'" << op->getName()
+         << "' is not supported by the conversion to Base "
+            "Modelica";
 }
 
 /// Collect the operations computing the component reference of the
@@ -2002,13 +2010,14 @@ mlir::LogicalResult Converter::convertForStatement(mlir::modelica::ForOp op) {
           evaluator->evaluate(rangeStep));
 
       if (!stepValue) {
-        return op.emitError()
+        return mlir::emitError(op.getLoc())
                << "the step of the range of a for-statement must be known at "
                   "compile time";
       }
 
       if (stepValue.getValue() == 0) {
-        return op.emitError() << "the step of a range can't be zero";
+        return mlir::emitError(op.getLoc())
+               << "the step of a range can't be zero";
       }
 
       decreasing = stepValue.getValue() < 0;
@@ -2018,7 +2027,7 @@ mlir::LogicalResult Converter::convertForStatement(mlir::modelica::ForOp op) {
 
     if (!mlir::isa<mlir::bmodelica::IntegerType, mlir::IndexType>(
             lowerBound.getType())) {
-      return op.emitError()
+      return mlir::emitError(op.getLoc())
              << "for-statements are supported only on Integer ranges";
     }
 
@@ -2269,7 +2278,8 @@ mlir::LogicalResult Converter::convertExpression(mlir::Operation *op) {
 
   if (auto refOp = mlir::dyn_cast<mlir::modelica::RefOp>(op)) {
     if (!refOp.hasSimpleName() || !variables.contains(refOp.getSimpleName())) {
-      return refOp.emitError() << "unknown variable " << refOp.getName();
+      return mlir::emitError(refOp.getLoc())
+             << "unknown variable " << refOp.getName();
     }
 
     mlir::Type type = convertType(refOp.getResult().getType(), loc);
@@ -2398,7 +2408,8 @@ mlir::LogicalResult Converter::convertExpression(mlir::Operation *op) {
       }
 
       if (mlir::isa<mlir::RankedTensorType>(value.getType())) {
-        return op->emitError() << "fill of arrays is not supported";
+        return mlir::emitError(op->getLoc())
+               << "fill of arrays is not supported";
       }
 
       value = castTo(value, elementType, loc);
@@ -2481,7 +2492,7 @@ mlir::LogicalResult Converter::convertExpression(mlir::Operation *op) {
           (!sizeOp.getDim() &&
            mlir::modelica::getShape(leaves.front().second).size() !=
                mlir::modelica::getShape(sizeOp.getArray().getType()).size())) {
-        return sizeOp.emitError()
+        return mlir::emitError(sizeOp.getLoc())
                << "the sizes of arrays of records with array elements can "
                   "only be computed one dimension at a time";
       }
@@ -2542,8 +2553,9 @@ mlir::LogicalResult Converter::convertExpression(mlir::Operation *op) {
     }
 
     if (!resultType.hasStaticShape()) {
-      return op->emitError() << "promote of arrays with dimensions not known "
-                                "at compile time is not supported";
+      return mlir::emitError(op->getLoc())
+             << "promote of arrays with dimensions not known "
+                "at compile time is not supported";
     }
 
     llvm::SmallVector<mlir::Value> elements;
@@ -2572,7 +2584,8 @@ mlir::LogicalResult Converter::convertExpression(mlir::Operation *op) {
     }
 
     if (mlir::isa<mlir::RankedTensorType>(resultType)) {
-      return op->emitError() << "semiLinear of arrays is not supported";
+      return mlir::emitError(op->getLoc())
+             << "semiLinear of arrays is not supported";
     }
 
     llvm::SmallVector<mlir::Value, 3> operands;
@@ -2755,9 +2768,10 @@ mlir::LogicalResult Converter::convertExpression(mlir::Operation *op) {
       .Case<mlir::modelica::DerOp>(
           [&](auto) { return convertOneToOne<mlir::bmodelica::DerOp>(op); })
       .Default([&](mlir::Operation *) {
-        return op->emitError() << "'" << op->getName()
-                               << "' is not supported by the conversion to "
-                                  "Base Modelica";
+        return mlir::emitError(op->getLoc())
+               << "'" << op->getName()
+               << "' is not supported by the conversion to "
+                  "Base Modelica";
       });
 }
 
@@ -3083,14 +3097,16 @@ Converter::convertSubscript(mlir::modelica::SubscriptOp op) {
 
     if (llvm::is_contained(op.getColons(), true) ||
         op.getIndices().size() != shape.size()) {
-      return op.emitError() << "slices of arrays of records within records "
-                               "are not supported yet";
+      return mlir::emitError(op.getLoc())
+             << "slices of arrays of records within records "
+                "are not supported yet";
     }
 
     for (mlir::Value index : op.getIndices()) {
       if (mlir::isa<mlir::RankedTensorType>(index.getType())) {
-        return op.emitError() << "slices of arrays of records within records "
-                                 "are not supported yet";
+        return mlir::emitError(op.getLoc())
+               << "slices of arrays of records within records "
+                  "are not supported yet";
       }
 
       mlir::Value converted = convertScalarIndex(index, loc);
@@ -3219,7 +3235,7 @@ mlir::LogicalResult Converter::convertIfExpr(mlir::modelica::IfExprOp op) {
 
   if (mlir::isa<mlir::bmodelica::RecordType>(
           mlir::getElementTypeOrSelf(resultType))) {
-    return op.emitError()
+    return mlir::emitError(op.getLoc())
            << "if-expressions selecting arrays of records are not supported";
   }
 
@@ -3286,8 +3302,9 @@ mlir::LogicalResult Converter::convertArray(mlir::modelica::ArrayOp op) {
   }
 
   if (!resultType.hasStaticShape()) {
-    return op.emitError() << "arrays with dimensions not known at compile "
-                             "time are not supported";
+    return mlir::emitError(op.getLoc())
+           << "arrays with dimensions not known at compile "
+              "time are not supported";
   }
 
   llvm::SmallVector<mlir::Value> elements;
@@ -3344,8 +3361,9 @@ mlir::LogicalResult Converter::convertArrayFor(mlir::modelica::ArrayForOp op) {
     auto values = evaluator->evaluateVector(range);
 
     if (!values) {
-      return op.emitError() << "the iteration ranges of array constructors "
-                               "must be known at compile time";
+      return mlir::emitError(op.getLoc())
+             << "the iteration ranges of array constructors "
+                "must be known at compile time";
     }
 
     ranges.push_back(std::move(*values));
@@ -3400,8 +3418,9 @@ mlir::LogicalResult Converter::convertArrayFor(mlir::modelica::ArrayForOp op) {
 
     if (yieldedType) {
       if (!yieldedType.hasStaticShape()) {
-        return op.emitError() << "arrays with dimensions not known at "
-                                 "compile time are not supported";
+        return mlir::emitError(op.getLoc())
+               << "arrays with dimensions not known at "
+                  "compile time are not supported";
       }
 
       llvm::append_range(shape, yieldedType.getShape());
@@ -3429,7 +3448,8 @@ Converter::convertReduction(mlir::modelica::ReductionOp op) {
   }
 
   if (mlir::isa<mlir::RankedTensorType>(resultType)) {
-    return op.emitError() << "reductions of arrays are not supported";
+    return mlir::emitError(op.getLoc())
+           << "reductions of arrays are not supported";
   }
 
   llvm::StringRef action;
@@ -3575,7 +3595,7 @@ Converter::orderCallArguments(mlir::Operation *op, mlir::SymbolRefAttr callee,
       functions.lookup(callee.getRootReference());
 
   if (!functionOp) {
-    return op->emitError() << "unknown function " << callee;
+    return mlir::emitError(op->getLoc()) << "unknown function " << callee;
   }
 
   llvm::SmallVector<llvm::StringRef> inputs;
@@ -3602,7 +3622,7 @@ Converter::orderCallArguments(mlir::Operation *op, mlir::SymbolRefAttr callee,
     auto it = llvm::find(inputs, name);
 
     if (it == inputs.end()) {
-      return op->emitError()
+      return mlir::emitError(op->getLoc())
              << "unknown input " << name << " of function " << callee;
     }
 
@@ -3631,7 +3651,7 @@ Converter::orderCallArguments(mlir::Operation *op, mlir::SymbolRefAttr callee,
         value ? convertAttribute(value, op->getLoc()) : nullptr;
 
     if (!attr) {
-      return op->emitError()
+      return mlir::emitError(op->getLoc())
              << "the default value of the input " << inputOp.getSymName()
              << " of function " << callee
              << " must be known at compile time, as it is followed by named "

@@ -49,3 +49,63 @@ func.func @LogTest3() -> (!bmodelica.real) {
     // CHECK: %[[cst:.*]] = bmodelica.constant #bmodelica<real -1.000000
     // CHECK: return %[[cst]]
 }
+
+// -----
+
+// COM: The argument outside of the domain is left to the runtime checks.
+
+// CHECK-LABEL: @IntegerZeroArgument
+
+func.func @IntegerZeroArgument() -> (!bmodelica.real) {
+    %x = bmodelica.constant #bmodelica<int 0>
+    %result = bmodelica.log %x : !bmodelica.int -> !bmodelica.real
+    return %result : !bmodelica.real
+
+    // CHECK: %[[result:.*]] = bmodelica.log
+    // CHECK: return %[[result]]
+}
+
+// -----
+
+// COM: The argument outside of the domain is left to the runtime checks.
+
+// CHECK-LABEL: @RealZeroArgument
+
+func.func @RealZeroArgument() -> (!bmodelica.real) {
+    %x = bmodelica.constant #bmodelica<real 0.0>
+    %result = bmodelica.log %x : !bmodelica.real -> !bmodelica.real
+    return %result : !bmodelica.real
+
+    // CHECK: %[[result:.*]] = bmodelica.log
+    // CHECK: return %[[result]]
+}
+
+// -----
+
+// COM: The argument outside of the domain is left to the runtime checks.
+
+// CHECK-LABEL: @IntegerNegativeArgument
+
+func.func @IntegerNegativeArgument() -> (!bmodelica.real) {
+    %x = bmodelica.constant #bmodelica<int -1>
+    %result = bmodelica.log %x : !bmodelica.int -> !bmodelica.real
+    return %result : !bmodelica.real
+
+    // CHECK: %[[result:.*]] = bmodelica.log
+    // CHECK: return %[[result]]
+}
+
+// -----
+
+// COM: The argument outside of the domain is left to the runtime checks.
+
+// CHECK-LABEL: @RealNegativeArgument
+
+func.func @RealNegativeArgument() -> (!bmodelica.real) {
+    %x = bmodelica.constant #bmodelica<real -1.0>
+    %result = bmodelica.log %x : !bmodelica.real -> !bmodelica.real
+    return %result : !bmodelica.real
+
+    // CHECK: %[[result:.*]] = bmodelica.log
+    // CHECK: return %[[result]]
+}

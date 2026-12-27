@@ -63,8 +63,8 @@ IndexSet AccessFunctionEmpty::map(const IndexSet &indices) const { return {}; }
 
 IndexSet AccessFunctionEmpty::inverseMap(const IndexSet &accessedIndices,
                                          const IndexSet &parentIndices) const {
-  assert(accessedIndices.empty());
-  assert(parentIndices.empty());
+  assert((parentIndices.empty() || parentIndices.rank() != 0) &&
+         "Non-empty rank-0 index sets are not supported");
   return {};
 }
 } // namespace marco::modeling

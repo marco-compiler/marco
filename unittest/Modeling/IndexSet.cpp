@@ -124,6 +124,142 @@ TEST(IndexSet, removeRange) {
   }
 }
 
+TEST(IndexSet, addRangeMergingObjectsOfRelocationLeaves) {
+  // The insertion leads to the collapse of a leaf node, whose objects are
+  // relocated into other leaf nodes. Merging the relocated objects with the
+  // existing ones reduces the fan-out of the destination leaf nodes, which
+  // are then scheduled for collapse. The same leaf node receives multiple
+  // relocated objects, and is scheduled for collapse only once.
+  llvm::SmallVector<MultidimensionalRange> ranges;
+  ranges.push_back(MultidimensionalRange({Range(2, 6), Range(4, 6)}));
+  ranges.push_back(MultidimensionalRange({Range(6, 10), Range(15, 19)}));
+  ranges.push_back(MultidimensionalRange({Range(0, 3), Range(9, 12)}));
+  ranges.push_back(MultidimensionalRange({Range(1, 4), Range(13, 17)}));
+  ranges.push_back(MultidimensionalRange({Range(2, 3), Range(3, 6)}));
+  ranges.push_back(MultidimensionalRange({Range(5, 8), Range(4, 8)}));
+  ranges.push_back(MultidimensionalRange({Range(2, 3), Range(12, 13)}));
+  ranges.push_back(MultidimensionalRange({Range(2, 3), Range(17, 18)}));
+  ranges.push_back(MultidimensionalRange({Range(2, 4), Range(6, 7)}));
+  ranges.push_back(MultidimensionalRange({Range(2, 5), Range(7, 9)}));
+  ranges.push_back(MultidimensionalRange({Range(2, 6), Range(0, 2)}));
+  ranges.push_back(MultidimensionalRange({Range(3, 4), Range(12, 13)}));
+  ranges.push_back(MultidimensionalRange({Range(3, 5), Range(2, 3)}));
+  ranges.push_back(MultidimensionalRange({Range(3, 5), Range(18, 22)}));
+  ranges.push_back(MultidimensionalRange({Range(4, 5), Range(9, 10)}));
+  ranges.push_back(MultidimensionalRange({Range(4, 5), Range(12, 15)}));
+  ranges.push_back(MultidimensionalRange({Range(4, 5), Range(16, 17)}));
+  ranges.push_back(MultidimensionalRange({Range(4, 5), Range(17, 18)}));
+  ranges.push_back(MultidimensionalRange({Range(5, 6), Range(17, 19)}));
+  ranges.push_back(MultidimensionalRange({Range(5, 6), Range(19, 20)}));
+  ranges.push_back(MultidimensionalRange({Range(6, 7), Range(10, 13)}));
+  ranges.push_back(MultidimensionalRange({Range(6, 7), Range(17, 20)}));
+  ranges.push_back(MultidimensionalRange({Range(6, 9), Range(0, 4)}));
+  ranges.push_back(MultidimensionalRange({Range(7, 8), Range(14, 17)}));
+  ranges.push_back(MultidimensionalRange({Range(7, 8), Range(10, 14)}));
+  ranges.push_back(MultidimensionalRange({Range(8, 9), Range(4, 5)}));
+  ranges.push_back(MultidimensionalRange({Range(8, 9), Range(5, 6)}));
+  ranges.push_back(MultidimensionalRange({Range(8, 9), Range(10, 12)}));
+  ranges.push_back(MultidimensionalRange({Range(8, 9), Range(14, 18)}));
+  ranges.push_back(MultidimensionalRange({Range(9, 11), Range(11, 12)}));
+
+  IndexSet indices(ranges);
+  ASSERT_EQ(indices.size(), 122);
+
+  MultidimensionalRange added({Range(7, 11), Range(10, 14)});
+  indices += added;
+
+  for (const MultidimensionalRange &range : ranges) {
+    EXPECT_TRUE(indices.contains(range));
+  }
+
+  EXPECT_TRUE(indices.contains(added));
+  EXPECT_EQ(indices.size(), 130);
+}
+
+TEST(IndexSet, removeRangeMergingObjectsOfRelocationLeaves) {
+  // The removal leads to the collapse of a leaf node, whose objects are
+  // relocated into other leaf nodes. Merging the relocated objects with the
+  // existing ones reduces the fan-out of the destination leaf nodes, which
+  // are then collapsed as well, including the ones that still contain points
+  // to be removed and thus are collected again.
+  llvm::SmallVector<MultidimensionalRange> ranges;
+  ranges.push_back(MultidimensionalRange({Range(17, 18), Range(18, 22)}));
+  ranges.push_back(MultidimensionalRange({Range(10, 14), Range(8, 12)}));
+  ranges.push_back(MultidimensionalRange({Range(19, 22), Range(18, 21)}));
+  ranges.push_back(MultidimensionalRange({Range(10, 14), Range(8, 10)}));
+  ranges.push_back(MultidimensionalRange({Range(0, 1), Range(6, 10)}));
+  ranges.push_back(MultidimensionalRange({Range(0, 1), Range(11, 14)}));
+  ranges.push_back(MultidimensionalRange({Range(1, 3), Range(8, 9)}));
+  ranges.push_back(MultidimensionalRange({Range(19, 22), Range(19, 23)}));
+  ranges.push_back(MultidimensionalRange({Range(1, 3), Range(19, 21)}));
+  ranges.push_back(MultidimensionalRange({Range(1, 4), Range(13, 16)}));
+  ranges.push_back(MultidimensionalRange({Range(1, 4), Range(16, 17)}));
+  ranges.push_back(MultidimensionalRange({Range(19, 23), Range(8, 11)}));
+  ranges.push_back(MultidimensionalRange({Range(1, 5), Range(9, 11)}));
+  ranges.push_back(MultidimensionalRange({Range(2, 4), Range(2, 3)}));
+  ranges.push_back(MultidimensionalRange({Range(3, 4), Range(4, 5)}));
+  ranges.push_back(MultidimensionalRange({Range(3, 4), Range(6, 9)}));
+  ranges.push_back(MultidimensionalRange({Range(3, 4), Range(17, 20)}));
+  ranges.push_back(MultidimensionalRange({Range(3, 5), Range(11, 12)}));
+  ranges.push_back(MultidimensionalRange({Range(3, 6), Range(5, 6)}));
+  ranges.push_back(MultidimensionalRange({Range(4, 5), Range(8, 9)}));
+  ranges.push_back(MultidimensionalRange({Range(5, 6), Range(0, 2)}));
+  ranges.push_back(MultidimensionalRange({Range(5, 7), Range(6, 8)}));
+  ranges.push_back(MultidimensionalRange({Range(5, 8), Range(19, 21)}));
+  ranges.push_back(MultidimensionalRange({Range(6, 7), Range(8, 9)}));
+  ranges.push_back(MultidimensionalRange({Range(6, 8), Range(0, 2)}));
+  ranges.push_back(MultidimensionalRange({Range(7, 9), Range(3, 7)}));
+  ranges.push_back(MultidimensionalRange({Range(8, 9), Range(1, 3)}));
+  ranges.push_back(MultidimensionalRange({Range(8, 10), Range(7, 8)}));
+  ranges.push_back(MultidimensionalRange({Range(8, 10), Range(9, 11)}));
+  ranges.push_back(MultidimensionalRange({Range(8, 11), Range(17, 18)}));
+  ranges.push_back(MultidimensionalRange({Range(9, 10), Range(1, 2)}));
+  ranges.push_back(MultidimensionalRange({Range(9, 10), Range(2, 4)}));
+  ranges.push_back(MultidimensionalRange({Range(9, 10), Range(4, 7)}));
+  ranges.push_back(MultidimensionalRange({Range(10, 11), Range(1, 2)}));
+  ranges.push_back(MultidimensionalRange({Range(10, 11), Range(5, 7)}));
+  ranges.push_back(MultidimensionalRange({Range(10, 11), Range(19, 22)}));
+  ranges.push_back(MultidimensionalRange({Range(11, 12), Range(4, 5)}));
+  ranges.push_back(MultidimensionalRange({Range(11, 12), Range(6, 7)}));
+  ranges.push_back(MultidimensionalRange({Range(11, 13), Range(17, 18)}));
+  ranges.push_back(MultidimensionalRange({Range(11, 14), Range(1, 4)}));
+  ranges.push_back(MultidimensionalRange({Range(12, 13), Range(16, 17)}));
+  ranges.push_back(MultidimensionalRange({Range(12, 14), Range(4, 7)}));
+  ranges.push_back(MultidimensionalRange({Range(13, 14), Range(15, 16)}));
+  ranges.push_back(MultidimensionalRange({Range(14, 15), Range(5, 6)}));
+  ranges.push_back(MultidimensionalRange({Range(14, 15), Range(6, 7)}));
+  ranges.push_back(MultidimensionalRange({Range(14, 15), Range(10, 13)}));
+  ranges.push_back(MultidimensionalRange({Range(14, 18), Range(0, 4)}));
+  ranges.push_back(MultidimensionalRange({Range(16, 17), Range(13, 15)}));
+  ranges.push_back(MultidimensionalRange({Range(16, 17), Range(15, 16)}));
+  ranges.push_back(MultidimensionalRange({Range(16, 17), Range(18, 23)}));
+  ranges.push_back(MultidimensionalRange({Range(16, 18), Range(8, 11)}));
+  ranges.push_back(MultidimensionalRange({Range(17, 18), Range(21, 23)}));
+  ranges.push_back(MultidimensionalRange({Range(17, 19), Range(13, 14)}));
+  ranges.push_back(MultidimensionalRange({Range(17, 19), Range(14, 16)}));
+  ranges.push_back(MultidimensionalRange({Range(17, 19), Range(18, 21)}));
+  ranges.push_back(MultidimensionalRange({Range(18, 19), Range(8, 12)}));
+  ranges.push_back(MultidimensionalRange({Range(18, 19), Range(16, 17)}));
+  ranges.push_back(MultidimensionalRange({Range(18, 19), Range(21, 23)}));
+  ranges.push_back(MultidimensionalRange({Range(18, 22), Range(1, 4)}));
+  ranges.push_back(MultidimensionalRange({Range(19, 20), Range(18, 19)}));
+  ranges.push_back(MultidimensionalRange({Range(19, 22), Range(15, 17)}));
+
+  IndexSet indices(3, 7);
+  indices.setFromRanges(ranges);
+  ASSERT_EQ(indices.size(), 234);
+
+  MultidimensionalRange removed({Range(17, 21), Range(19, 23)});
+  indices -= removed;
+
+  for (const MultidimensionalRange &range : ranges) {
+    for (Point point : range) {
+      EXPECT_EQ(indices.contains(point), !removed.contains(point));
+    }
+  }
+  EXPECT_EQ(indices.size(), 218);
+}
+
 TEST(IndexSet, complement) {
   llvm::SmallVector<MultidimensionalRange, 3> ranges;
   ranges.push_back(MultidimensionalRange({Range(1, 5), Range(3, 7)}));
@@ -435,4 +571,143 @@ TEST(IndexSet, randomInsertionAndRemovalOfRanges) {
 
   llvm::SmallVector<Point> actualPoints(indices.begin(), indices.end());
   EXPECT_THAT(actualPoints, testing::UnorderedElementsAreArray(expectedPoints));
+}
+
+TEST(IndexSet, constructorWithOverlappingNonConsecutiveRanges) {
+  // The first and the last ranges overlap, while the middle one shares no
+  // dimension with the last one.
+  MultidimensionalRange range1({Range(0, 10), Range(0, 1)});
+  MultidimensionalRange range2({Range(1, 2), Range(5, 6)});
+  MultidimensionalRange range3({Range(2, 3), Range(0, 1)});
+
+  IndexSet indices({range1, range2, range3});
+
+  EXPECT_EQ(indices.size(), 11);
+
+  size_t numOfPoints = 0;
+
+  for (Point point : indices) {
+    EXPECT_TRUE(range1.contains(point) || range2.contains(point));
+    ++numOfPoints;
+  }
+
+  EXPECT_EQ(numOfPoints, 11);
+}
+
+TEST(IndexSet, constructorWithManyRanges) {
+  // 68 ranges are grouped into 17 leaf nodes, which do not fit into a single
+  // node with the default maximum fan-out of 16.
+  llvm::SmallVector<MultidimensionalRange> ranges;
+
+  for (Point::data_type i = 0; i < 68; ++i) {
+    ranges.push_back(MultidimensionalRange(Range(i * 2, i * 2 + 1)));
+  }
+
+  IndexSet indices(ranges);
+  EXPECT_EQ(indices.size(), 68);
+
+  for (Point::data_type i = 0; i < 68; ++i) {
+    EXPECT_TRUE(indices.contains(Point(i * 2)));
+    EXPECT_FALSE(indices.contains(Point(i * 2 + 1)));
+  }
+}
+
+TEST(IndexSet, removeRangeSplittingManyRanges) {
+  IndexSet indices;
+
+  for (Point::data_type i = 0; i < 16; ++i) {
+    indices += MultidimensionalRange(
+        {Range(i * 2, i * 2 + 1), Range(0, 3), Range(0, 3)});
+  }
+
+  // Each range is split into four ranges, so that the leaf node containing
+  // them exceeds the maximum fan-out by more than one element.
+  indices -= MultidimensionalRange({Range(0, 32), Range(1, 2), Range(1, 2)});
+
+  EXPECT_EQ(indices.size(), 128);
+
+  for (Point::data_type i = 0; i < 16; ++i) {
+    EXPECT_TRUE(indices.contains(Point({i * 2, 0, 0})));
+    EXPECT_FALSE(indices.contains(Point({i * 2, 1, 1})));
+    EXPECT_TRUE(indices.contains(Point({i * 2, 2, 2})));
+  }
+
+  // Further modifications rely on the tree invariants.
+  for (Point::data_type i = 0; i < 16; ++i) {
+    indices -= MultidimensionalRange(
+        {Range(i * 2, i * 2 + 1), Range(0, 1), Range(0, 3)});
+  }
+
+  EXPECT_EQ(indices.size(), 80);
+}
+
+TEST(IndexSet, removeRangeAfterNodesRelocation) {
+  // Small fan-out values make the tree restructure itself during the removal.
+  IndexSet indices(2, 4);
+
+  indices += MultidimensionalRange({Range(16, 18), Range(12, 17)});
+  indices += MultidimensionalRange({Range(18, 23), Range(5, 8)});
+  indices += MultidimensionalRange({Range(9, 11), Range(1, 2)});
+  indices -= MultidimensionalRange({Range(17, 18), Range(13, 17)});
+  indices += MultidimensionalRange({Range(3, 8), Range(17, 21)});
+  indices -= MultidimensionalRange({Range(20, 24), Range(7, 12)});
+  indices += MultidimensionalRange({Range(16, 21), Range(18, 19)});
+  indices += MultidimensionalRange({Range(23, 24), Range(17, 19)});
+  indices += MultidimensionalRange({Range(18, 21), Range(7, 8)});
+  indices += MultidimensionalRange({Range(10, 15), Range(22, 23)});
+  indices += MultidimensionalRange({Range(18, 20), Range(21, 24)});
+  indices += MultidimensionalRange({Range(19, 21), Range(17, 22)});
+  indices += MultidimensionalRange({Range(21, 22), Range(13, 17)});
+  indices += MultidimensionalRange({Range(17, 18), Range(14, 15)});
+  indices += MultidimensionalRange({Range(20, 24), Range(16, 17)});
+  indices += MultidimensionalRange({Range(10, 15), Range(12, 16)});
+  indices -= MultidimensionalRange({Range(19, 23), Range(11, 15)});
+
+  size_t sizeBeforeRemoval = indices.size();
+  MultidimensionalRange removed({Range(21, 24), Range(14, 19)});
+
+  size_t numOfRemovedPoints = 0;
+
+  for (Point point : removed) {
+    if (indices.contains(point)) {
+      ++numOfRemovedPoints;
+    }
+  }
+
+  indices -= removed;
+
+  for (Point point : removed) {
+    EXPECT_FALSE(indices.contains(point));
+  }
+
+  EXPECT_EQ(indices.size(), sizeBeforeRemoval - numOfRemovedPoints);
+}
+
+TEST(IndexSet, emptySetsWithDifferentRanksAreEqual) {
+  IndexSet indices(MultidimensionalRange({Range(0, 2), Range(0, 2)}));
+  indices -= MultidimensionalRange({Range(0, 2), Range(0, 2)});
+
+  ASSERT_TRUE(indices.empty());
+  EXPECT_EQ(indices, IndexSet());
+  EXPECT_EQ(IndexSet(), indices);
+}
+
+TEST(IndexSet, setFromRangesWithMoreRemainingRangesThanGroups) {
+  // With a minimum fan-out of 5 and 14 ranges, the bulk load creates 2 leaf
+  // nodes and has 4 remaining ranges to distribute among them.
+  llvm::SmallVector<MultidimensionalRange> ranges;
+
+  for (Point::data_type i = 0; i < 14; ++i) {
+    ranges.push_back(MultidimensionalRange(Range(i * 2, i * 2 + 1)));
+  }
+
+  IndexSet indices(5, 10);
+  indices.setFromRanges(ranges);
+
+  EXPECT_EQ(indices.size(), 14);
+
+  for (Point::data_type i = 0; i < 14; ++i) {
+    EXPECT_TRUE(indices.contains(Point(i * 2)));
+    EXPECT_FALSE(indices.contains(Point(i * 2 + 1)));
+  }
 }

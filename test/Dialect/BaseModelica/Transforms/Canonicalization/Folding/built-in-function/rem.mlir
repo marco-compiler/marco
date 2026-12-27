@@ -151,3 +151,49 @@ func.func @IntegerReal() -> (!bmodelica.real) {
     // CHECK: %[[cst:.*]] = bmodelica.constant #bmodelica<real 2.500000e+00>
     // CHECK: return %[[cst]]
 }
+
+// -----
+
+// COM: The division by zero is left to the runtime checks.
+
+// CHECK-LABEL: @IntegerZeroDivisor
+
+func.func @IntegerZeroDivisor() -> (!bmodelica.real) {
+    %x = bmodelica.constant #bmodelica<int 5>
+    %y = bmodelica.constant #bmodelica<int 0>
+    %result = bmodelica.rem %x, %y : !bmodelica.int, !bmodelica.int -> !bmodelica.real
+    return %result : !bmodelica.real
+
+    // CHECK: %[[result:.*]] = bmodelica.rem
+    // CHECK: return %[[result]]
+}
+
+// -----
+
+// COM: The division by zero is left to the runtime checks.
+
+// CHECK-LABEL: @RealZeroDivisor
+
+func.func @RealZeroDivisor() -> (!bmodelica.real) {
+    %x = bmodelica.constant #bmodelica<real 5.0>
+    %y = bmodelica.constant #bmodelica<real 0.0>
+    %result = bmodelica.rem %x, %y : !bmodelica.real, !bmodelica.real -> !bmodelica.real
+    return %result : !bmodelica.real
+
+    // CHECK: %[[result:.*]] = bmodelica.rem
+    // CHECK: return %[[result]]
+}
+
+// -----
+
+// CHECK-LABEL: @IntegerMinusOneDivisor
+
+func.func @IntegerMinusOneDivisor() -> (!bmodelica.int) {
+    %x = bmodelica.constant #bmodelica<int -9223372036854775808>
+    %y = bmodelica.constant #bmodelica<int -1>
+    %result = bmodelica.rem %x, %y : !bmodelica.int, !bmodelica.int -> !bmodelica.int
+    return %result : !bmodelica.int
+
+    // CHECK: %[[cst:.*]] = bmodelica.constant #bmodelica<int 0>
+    // CHECK: return %[[cst]]
+}

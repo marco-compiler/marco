@@ -204,7 +204,7 @@ SCCSolvingBySubstitutionPass::processModelOp(ModelOp modelOp) {
   if (!initialSCCs.empty()) {
     if (mlir::failed(solveCycles(rewriter, symbolTableCollection, modelOp,
                                  initialSCCs, *storage))) {
-      modelOp.emitError()
+      mlir::emitError(modelOp.getLoc())
           << "Cycles solving failed for the 'initial conditions' model";
 
       return mlir::failure();
@@ -215,7 +215,8 @@ SCCSolvingBySubstitutionPass::processModelOp(ModelOp modelOp) {
   if (!mainSCCs.empty()) {
     if (mlir::failed(solveCycles(rewriter, symbolTableCollection, modelOp,
                                  mainSCCs, *storage))) {
-      modelOp.emitError() << "Cycles solving failed for the 'main' model";
+      mlir::emitError(modelOp.getLoc())
+          << "Cycles solving failed for the 'main' model";
       return mlir::failure();
     }
   }

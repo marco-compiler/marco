@@ -715,14 +715,14 @@ mlir::LogicalResult Instantiator::emitConnect(ConnectOp op, Scope *scope,
         names.push_back(refOp.getSimpleName());
         break;
       } else {
-        return op.emitError("invalid connector reference");
+        return mlir::emitError(op.getLoc(), "invalid connector reference");
       }
     }
 
     std::reverse(names.begin(), names.end());
 
     if (names.empty()) {
-      return op.emitError("invalid connector reference");
+      return mlir::emitError(op.getLoc(), "invalid connector reference");
     }
 
     Element *element = lookupSimple(scope, names.front());
@@ -732,7 +732,8 @@ mlir::LogicalResult Instantiator::emitConnect(ConnectOp op, Scope *scope,
         return mlir::success();
       }
 
-      return op.emitError("unknown connector '") << names.front() << "'";
+      return mlir::emitError(op.getLoc(), "unknown connector '")
+             << names.front() << "'";
     }
 
     Component *component = getComponent(element);
@@ -781,7 +782,8 @@ mlir::LogicalResult Instantiator::emitConnect(ConnectOp op, Scope *scope,
           return mlir::success();
         }
 
-        return op.emitError("unknown connector '") << names[i + 1] << "'";
+        return mlir::emitError(op.getLoc(), "unknown connector '")
+               << names[i + 1] << "'";
       }
 
       component = getComponent(member);
@@ -857,7 +859,8 @@ mlir::LogicalResult Instantiator::emitForEquation(ForEquationOp op,
                                                   mlir::OpBuilder &builder,
                                                   mlir::IRMapping &mapping) {
   if (op.hasImplicitRange()) {
-    return op.emitError("implicit iteration ranges are not supported yet");
+    return mlir::emitError(op.getLoc(),
+                           "implicit iteration ranges are not supported yet");
   }
 
   bool hasConnects = containsConnect(op);
@@ -867,8 +870,9 @@ mlir::LogicalResult Instantiator::emitForEquation(ForEquationOp op,
   // The ranges of the for-equations containing connect-equations must be
   // parameter expressions.
   if (hasConnects && !rangeValue) {
-    return op.emitError("the range of a for-equation containing "
-                        "connect-equations must be evaluable");
+    return mlir::emitError(op.getLoc(),
+                           "the range of a for-equation containing "
+                           "connect-equations must be evaluable");
   }
 
   llvm::SmallVector<mlir::Attribute> values = getConstantElements(rangeValue);
@@ -965,8 +969,9 @@ mlir::LogicalResult Instantiator::emitIfEquation(IfEquationOp op, Scope *scope,
                                indices.size(), mapping));
 
   if (!condition) {
-    return op.emitError("the condition of an if-equation containing "
-                        "connect-equations must be evaluable");
+    return mlir::emitError(op.getLoc(),
+                           "the condition of an if-equation containing "
+                           "connect-equations must be evaluable");
   }
 
   mlir::Region &region = *condition ? op.getThenRegion() : op.getElseRegion();

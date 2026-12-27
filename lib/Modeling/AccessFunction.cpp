@@ -6,6 +6,7 @@
 #include "marco/Modeling/AccessFunctionRotoTranslation.h"
 #include "marco/Modeling/DimensionAccessConstant.h"
 #include "marco/Modeling/DimensionAccessDimension.h"
+#include "mlir/IR/AffineExpr.h"
 #include "llvm/Support/raw_ostream.h"
 
 using namespace ::marco::modeling;
@@ -203,6 +204,8 @@ std::unique_ptr<AccessFunction> AccessFunction::inverse() const {
 
 IndexSet AccessFunction::inverseMap(const IndexSet &accessedIndices,
                                     const IndexSet &parentIndices) const {
+  assert((parentIndices.empty() || parentIndices.rank() != 0) &&
+         "Non-empty rank-0 index sets are not supported");
   llvm::SmallVector<Point> mapped;
 
   for (const Point &point : parentIndices) {
@@ -212,6 +215,34 @@ IndexSet AccessFunction::inverseMap(const IndexSet &accessedIndices,
   }
 
   return {mapped};
+}
+
+bool AccessFunction::isKnownDisjoint(const AccessFunction &other) const {
+  assert(getNumOfDims() == other.getNumOfDims() &&
+         "Different number of dimensions");
+
+  assert(getNumOfResults() == other.getNumOfResults() &&
+         "Different number of results");
+
+  if (!isAffine() || !other.isAffine()) {
+    return false;
+  }
+
+  mlir::AffineMap lhsMap = getAffineMap();
+  mlir::AffineMap rhsMap = other.getAffineMap();
+
+  for (auto [lhsResult, rhsResult] :
+       llvm::zip(lhsMap.getResults(), rhsMap.getResults())) {
+    mlir::AffineExpr difference =
+        mlir::simplifyAffineExpr(lhsResult - rhsResult, lhsMap.getNumDims(), 0);
+
+    if (auto constant = mlir::dyn_cast<mlir::AffineConstantExpr>(difference);
+        constant && constant.getValue() != 0) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 std::unique_ptr<AccessFunction>

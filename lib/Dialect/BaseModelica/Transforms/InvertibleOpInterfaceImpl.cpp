@@ -27,13 +27,14 @@ struct NegateOpInterface
     mlir::OpBuilder::InsertionGuard guard(builder);
 
     if (argumentIndex > 0) {
-      castedOp.emitOpError() << "Index out of bounds: " << argumentIndex << ".";
+      mlir::emitError(castedOp.getLoc())
+          << "Index out of bounds: " << argumentIndex << ".";
 
       return nullptr;
     }
 
     if (size_t size = currentResult.size(); size != 1) {
-      castedOp.emitOpError()
+      mlir::emitError(castedOp.getLoc())
           << "Invalid amount of values to be nested: " << size
           << " (expected 1).";
 
@@ -59,7 +60,7 @@ struct AddOpInterface
     mlir::OpBuilder::InsertionGuard guard(builder);
 
     if (size_t size = currentResult.size(); size != 1) {
-      castedOp.emitOpError()
+      mlir::emitError(castedOp.getLoc())
           << "Invalid amount of values to be nested: " << size
           << " (expected 1).";
 
@@ -88,8 +89,9 @@ struct AddOpInterface
       return right.getResult();
     }
 
-    castedOp.emitOpError() << "Can't invert the operand #" << argumentIndex
-                           << ". The operation has 2 operands.";
+    mlir::emitError(castedOp.getLoc())
+        << "Can't invert the operand #" << argumentIndex
+        << ". The operation has 2 operands.";
 
     return nullptr;
   }
@@ -104,7 +106,7 @@ struct AddEWOpInterface
     mlir::OpBuilder::InsertionGuard guard(builder);
 
     if (size_t size = currentResult.size(); size != 1) {
-      castedOp.emitOpError()
+      mlir::emitError(castedOp.getLoc())
           << "Invalid amount of values to be nested: " << size
           << " (expected 1).";
     }
@@ -131,8 +133,9 @@ struct AddEWOpInterface
       return right.getResult();
     }
 
-    castedOp.emitOpError() << "Can't invert the operand #" << argumentIndex
-                           << ". The operation has 2 operands.";
+    mlir::emitError(castedOp.getLoc())
+        << "Can't invert the operand #" << argumentIndex
+        << ". The operation has 2 operands.";
 
     return nullptr;
   }
@@ -147,7 +150,7 @@ struct SubOpInterface
     mlir::OpBuilder::InsertionGuard guard(builder);
 
     if (size_t size = currentResult.size(); size != 1) {
-      castedOp.emitOpError()
+      mlir::emitError(castedOp.getLoc())
           << "Invalid amount of values to be nested: " << size
           << " (expected 1).";
 
@@ -176,8 +179,9 @@ struct SubOpInterface
       return right.getResult();
     }
 
-    castedOp.emitOpError() << "Can't invert the operand #" << argumentIndex
-                           << ". The operation has 2 operands.";
+    mlir::emitError(castedOp.getLoc())
+        << "Can't invert the operand #" << argumentIndex
+        << ". The operation has 2 operands.";
 
     return nullptr;
   }
@@ -192,7 +196,7 @@ struct SubEWOpInterface
     mlir::OpBuilder::InsertionGuard guard(builder);
 
     if (size_t size = currentResult.size(); size != 1) {
-      castedOp.emitOpError()
+      mlir::emitError(castedOp.getLoc())
           << "Invalid amount of values to be nested: " << size
           << " (expected 1).";
 
@@ -221,8 +225,9 @@ struct SubEWOpInterface
       return right.getResult();
     }
 
-    castedOp.emitOpError() << "Can't invert the operand #" << argumentIndex
-                           << ". The operation has 2 operands.";
+    mlir::emitError(castedOp.getLoc())
+        << "Can't invert the operand #" << argumentIndex
+        << ". The operation has 2 operands.";
 
     return nullptr;
   }
@@ -237,7 +242,7 @@ struct MulOpInterface
     mlir::OpBuilder::InsertionGuard guard(builder);
 
     if (size_t size = currentResult.size(); size != 1) {
-      castedOp.emitOpError()
+      mlir::emitError(castedOp.getLoc())
           << "Invalid amount of values to be nested: " << size
           << " (expected 1).";
 
@@ -266,8 +271,9 @@ struct MulOpInterface
       return right.getResult();
     }
 
-    castedOp.emitOpError() << "Can't invert the operand #" << argumentIndex
-                           << ". The operation has 2 operands.";
+    mlir::emitError(castedOp.getLoc())
+        << "Can't invert the operand #" << argumentIndex
+        << ". The operation has 2 operands.";
 
     return nullptr;
   }
@@ -282,7 +288,7 @@ struct MulEWOpInterface
     mlir::OpBuilder::InsertionGuard guard(builder);
 
     if (size_t size = currentResult.size(); size != 1) {
-      castedOp.emitOpError()
+      mlir::emitError(castedOp.getLoc())
           << "Invalid amount of values to be nested: " << size
           << " (expected 1).";
 
@@ -311,8 +317,9 @@ struct MulEWOpInterface
       return right.getResult();
     }
 
-    castedOp.emitOpError() << "Can't invert the operand #" << argumentIndex
-                           << ". The operation has 2 operands.";
+    mlir::emitError(castedOp.getLoc())
+        << "Can't invert the operand #" << argumentIndex
+        << ". The operation has 2 operands.";
 
     return nullptr;
   }
@@ -327,7 +334,7 @@ struct DivOpInterface
     mlir::OpBuilder::InsertionGuard guard(builder);
 
     if (size_t size = currentResult.size(); size != 1) {
-      castedOp.emitOpError()
+      mlir::emitError(castedOp.getLoc())
           << "Invalid amount of values to be nested: " << size
           << " (expected 1).";
 
@@ -356,8 +363,9 @@ struct DivOpInterface
       return right.getResult();
     }
 
-    castedOp.emitOpError() << "Can't invert the operand #" << argumentIndex
-                           << ". The operation has 2 operands.";
+    mlir::emitError(castedOp.getLoc())
+        << "Can't invert the operand #" << argumentIndex
+        << ". The operation has 2 operands.";
 
     return nullptr;
   }
@@ -372,7 +380,7 @@ struct DivEWOpInterface
     mlir::OpBuilder::InsertionGuard guard(builder);
 
     if (size_t size = currentResult.size(); size != 1) {
-      castedOp.emitOpError()
+      mlir::emitError(castedOp.getLoc())
           << "Invalid amount of values to be nested: " << size
           << " (expected 1)";
 
@@ -401,8 +409,9 @@ struct DivEWOpInterface
       return right.getResult();
     }
 
-    castedOp.emitOpError() << "Can't invert the operand #" << argumentIndex
-                           << ". The operation has 2 operands.";
+    mlir::emitError(castedOp.getLoc())
+        << "Can't invert the operand #" << argumentIndex
+        << ". The operation has 2 operands.";
 
     return nullptr;
   }
@@ -417,19 +426,21 @@ struct CallOpInterface
     mlir::OpBuilder::InsertionGuard guard(builder);
 
     if (castedOp.getNumResults() != 1) {
-      castedOp.emitOpError() << "The callee must have one and only one result.";
+      mlir::emitError(castedOp.getLoc())
+          << "The callee must have one and only one result.";
 
       return nullptr;
     }
 
     if (argumentIndex >= castedOp.getArgs().size()) {
-      castedOp.emitOpError() << "Index out of bounds: " << argumentIndex << ".";
+      mlir::emitError(castedOp.getLoc())
+          << "Index out of bounds: " << argumentIndex << ".";
 
       return nullptr;
     }
 
     if (size_t size = currentResult.size(); size != 1) {
-      castedOp.emitOpError()
+      mlir::emitError(castedOp.getLoc())
           << "Invalid amount of values to be nested: " << size
           << " (expected 1).";
 
@@ -441,21 +452,18 @@ struct CallOpInterface
     auto moduleOp = op->getParentOfType<mlir::ModuleOp>();
     auto callee = moduleOp.lookupSymbol<FunctionOp>(castedOp.getCallee());
 
-    if (!callee->hasAttr("inverse")) {
-      castedOp.emitOpError() << "Function " << callee->getName().getStringRef()
-                             << " is not invertible.";
-
+    // The callee may not be found among the functions of the module (e.g., if
+    // it is nested within the model).
+    if (!callee) {
       return nullptr;
     }
 
+    // A function without the inverse for the argument is not an error, as the
+    // equation may be solved in other ways (e.g., with KINSOL).
     auto inverseAnnotation =
         callee->getAttrOfType<InverseFunctionsAttr>("inverse");
 
-    if (!inverseAnnotation.isInvertible(argumentIndex)) {
-      castedOp.emitOpError()
-          << "Function " << callee->getName().getStringRef()
-          << " is not invertible for argument " << argumentIndex << ".";
-
+    if (!inverseAnnotation || !inverseAnnotation.isInvertible(argumentIndex)) {
       return nullptr;
     }
 

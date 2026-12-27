@@ -134,3 +134,26 @@ TEST(Range, subtraction) {
   EXPECT_THAT(c.subtract(d), testing::UnorderedElementsAre(Range(5, 11)));
   EXPECT_THAT(c.subtract(e), testing::UnorderedElementsAre(Range(2, 7)));
 }
+
+TEST(Range, denseMapSentinels) {
+  Range emptyKey = llvm::DenseMapInfo<Range>::getEmptyKey();
+  Range tombstoneKey = llvm::DenseMapInfo<Range>::getTombstoneKey();
+
+  EXPECT_LT(emptyKey.getBegin(), emptyKey.getEnd());
+  EXPECT_LT(tombstoneKey.getBegin(), tombstoneKey.getEnd());
+  EXPECT_NE(emptyKey, tombstoneKey);
+}
+
+TEST(Range, equalityWithValue) {
+  EXPECT_TRUE(Range(3, 4) == 3);
+  EXPECT_FALSE(Range(3, 4) != 3);
+
+  EXPECT_FALSE(Range(3, 5) == 3);
+  EXPECT_TRUE(Range(3, 5) != 3);
+
+  EXPECT_FALSE(Range(2, 4) == 3);
+  EXPECT_TRUE(Range(2, 4) != 3);
+
+  EXPECT_FALSE(Range(5, 6) == 3);
+  EXPECT_TRUE(Range(5, 6) != 3);
+}

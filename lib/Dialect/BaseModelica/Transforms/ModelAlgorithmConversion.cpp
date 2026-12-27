@@ -1,6 +1,7 @@
 #include "marco/Dialect/BaseModelica/Transforms/ModelAlgorithmConversion.h"
 #include "marco/Dialect/BaseModelica/IR/Dialect.h"
 #include "mlir/Transforms/DialectConversion.h"
+#include "llvm/ADT/SetVector.h"
 
 namespace mlir::bmodelica {
 #define GEN_PASS_DEF_MODELALGORITHMCONVERSIONPASS
@@ -25,8 +26,8 @@ public:
     auto modelOp = op->getParentOfType<ModelOp>();
 
     // Determine the read and written variables.
-    llvm::DenseSet<VariableOp> readVariables;
-    llvm::DenseSet<VariableOp> writtenVariables;
+    llvm::SetVector<VariableOp> readVariables;
+    llvm::SetVector<VariableOp> writtenVariables;
 
     op.walk([&](VariableGetOp getOp) {
       auto variableOp = symbolTables->lookupSymbolIn<VariableOp>(

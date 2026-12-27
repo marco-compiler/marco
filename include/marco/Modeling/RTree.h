@@ -547,6 +547,11 @@ public:
   RTreeCRTP &operator=(RTreeCRTP &&other) noexcept = default;
 
   virtual bool operator==(const RTreeCRTP &other) const {
+    // Empty trees are equal regardless of the rank they have been used with.
+    if (empty() || other.empty()) {
+      return empty() && other.empty();
+    }
+
     if (rank() != other.rank()) {
       return false;
     }
@@ -821,8 +826,10 @@ protected:
         node->recalcBoundary();
       }
 
+      // Distribute the remaining objects among the nodes. The remaining
+      // objects may be more than the nodes.
       for (size_t i = 0; i < remainingElements; ++i) {
-        nodes[i]->objects.push_back(
+        nodes[i % numOfGroups]->objects.push_back(
             std::move(objects[numOfGroups * minElements + i]));
       }
 
@@ -839,21 +846,34 @@ protected:
     }
 
     while (nodes.size() > maxElements) {
-      llvm::SmallVector<std::unique_ptr<Node>> newNodes;
+      // Group the nodes in chunks of the maximum size. If the last chunk has
+      // less than the minimum amount of nodes, it is completed with nodes
+      // taken from the previous chunk.
+      llvm::SmallVector<size_t> groupSizes(nodes.size() / maxElements,
+                                           maxElements);
 
-      for (size_t i = 0, e = nodes.size(); i < e; i += maxElements) {
+      if (size_t remaining = nodes.size() % maxElements; remaining != 0) {
+        groupSizes.push_back(remaining);
+
+        if (remaining < minElements) {
+          groupSizes[groupSizes.size() - 2] -= minElements - remaining;
+          groupSizes.back() = minElements;
+        }
+      }
+
+      llvm::SmallVector<std::unique_ptr<Node>> newNodes;
+      size_t i = 0;
+
+      for (size_t groupSize : groupSizes) {
         auto &parent = newNodes.emplace_back(
             std::make_unique<Node>(nullptr, nodes[i]->getBoundary()));
 
-        for (size_t j = 0; j < maxElements; ++j) {
-          if (i + j >= e) {
-            break;
-          }
-
+        for (size_t j = 0; j < groupSize; ++j) {
           parent->add(std::move(nodes[i + j]));
         }
 
         parent->recalcBoundary();
+        i += groupSize;
       }
 
       nodes = std::move(newNodes);
@@ -877,6 +897,12 @@ protected:
   }
 
   bool isInitialized() const { return initialized; }
+
+  /// Check whether a node has less than the minimum amount of children, and
+  /// thus is collapsed when adjusting the tree.
+  bool needsCollapse(const Node &node) const {
+    return !node.isRoot() && node.fanOut() < minElements;
+  }
 
   Node *getRoot() { return root.get(); }
 
@@ -973,42 +999,59 @@ protected:
 
   /// Split a node and its ancestors, if needed.
   void splitNodeAndPropagate(Node *node) {
-    // Propagate node splits.
-    while (node->fanOut() > maxElements) {
-      auto newNodes = splitNode(*node);
+    // A node may exceed the maximum fan-out by more than one element, in which
+    // case the nodes resulting from its split may need to be split again.
+    // Splitting a node never deallocates it, so the nodes to be visited stay
+    // valid. Children are visited before their parent.
+    llvm::SmallVector<Node *> nodesToSplit;
+    nodesToSplit.push_back(node);
 
-      if (node->isRoot()) {
-        // If node split propagation caused the root to split, then
-        // create a new root whose children are the two resulting nodes.
+    while (!nodesToSplit.empty()) {
+      Node *current = nodesToSplit.pop_back_val();
 
-        auto rootBoundary = getMBR(newNodes.first->getBoundary(),
-                                   newNodes.second->getBoundary());
-
-        node = setRoot(std::make_unique<Node>(nullptr, rootBoundary));
-        node->add(std::move(newNodes.first));
-        node->add(std::move(newNodes.second));
-        break;
+      if (current->fanOut() <= maxElements) {
+        continue;
       }
 
-      *node = std::move(*newNodes.first);
+      auto newNodes = splitNode(*current);
+      Node *first = newNodes.first.get();
+      Node *second = newNodes.second.get();
 
-      for (auto &child : node->children) {
-        child->setParent(node);
+      if (current->isRoot()) {
+        // If node split propagation caused the root to split, then the root
+        // becomes the parent of the two resulting nodes.
+        current->children.clear();
+        current->objects.clear();
+        current->add(std::move(newNodes.first));
+        current->add(std::move(newNodes.second));
+        current->recalcBoundary();
+      } else {
+        *current = std::move(*newNodes.first);
+        first = current;
+
+        for (auto &child : current->children) {
+          child->setParent(current);
+        }
+
+        Node *parent = current->getParent();
+        parent->add(std::move(newNodes.second));
+
+        if (parent->fanOut() <= maxElements) {
+          parent->recalcBoundary();
+        }
+
+        // Propagate changes upward.
+        nodesToSplit.push_back(parent);
       }
 
-      node->getParent()->add(std::move(newNodes.second));
-
-      if (node->getParent()->fanOut() <= maxElements) {
-        node->getParent()->recalcBoundary();
-      }
-
-      // Propagate changes upward.
-      node = node->getParent();
+      nodesToSplit.push_back(second);
+      nodesToSplit.push_back(first);
     }
 
     // Fix the boundaries.
-    if (!node->isRoot()) {
-      updateBoundaries(node->getParent());
+    for (Node *ancestor = node->getParent(); ancestor;
+         ancestor = ancestor->getParent()) {
+      ancestor->recalcBoundary();
     }
   }
 
@@ -1057,8 +1100,14 @@ protected:
 
       // Move the objects out of the node being removed.
       // This is done only once, as the nodes that will be possibly visited
-      // later will not be leaves.
-      llvm::SmallVector<Object> objectsToRelocate = std::move(node->objects);
+      // later will not be leaves. A node scheduled for removal may have
+      // received enough objects to not need a collapse anymore, in which case
+      // its objects are kept.
+      llvm::SmallVector<Object> objectsToRelocate;
+
+      if (needsCollapse(*node)) {
+        objectsToRelocate = std::move(node->objects);
+      }
 
       while (!node->isRoot() && node->fanOut() < minElements) {
         // The nodes to be relocated.
@@ -1090,8 +1139,12 @@ protected:
               // Split the node.
               splitNodeAndPropagate(destination);
             } else if (destination->fanOut() < minElements) {
-              // Schedule the node for removal.
-              nodesToCollapse.push_back(destination);
+              // The objects of the destination may have been merged, thus
+              // reducing its fan-out. Schedule the node for removal, unless it
+              // has already been scheduled by a previous relocation.
+              if (!llvm::is_contained(nodesToCollapse, destination)) {
+                nodesToCollapse.push_back(destination);
+              }
             } else {
               updateBoundaries(destination);
             }

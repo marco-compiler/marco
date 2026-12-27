@@ -234,7 +234,7 @@ mlir::LogicalResult AutomaticDifferentiationPass::convertPartialDerFunction(
       auto argType = templateFunctionArgTypes[visitedTemplateArgs++];
 
       if (seed == 1 && mlir::isa<mlir::ShapedType>(argType)) {
-        derFunctionOp.emitOpError()
+        mlir::emitError(derFunctionOp.getLoc())
             << "Can't compute a derivative with respect to an array";
 
         return mlir::failure();
@@ -260,7 +260,7 @@ mlir::LogicalResult AutomaticDifferentiationPass::convertPartialDerFunction(
                 tensorType.getElementType());
 
         if (!constantMaterializableType) {
-          derFunctionOp.emitOpError()
+          mlir::emitError(derFunctionOp.getLoc())
               << "Can't create seed with type " << tensorType.getElementType();
 
           return mlir::failure();
@@ -279,7 +279,7 @@ mlir::LogicalResult AutomaticDifferentiationPass::convertPartialDerFunction(
             mlir::dyn_cast<ConstantMaterializableTypeInterface>(argType);
 
         if (!constantMaterializableType) {
-          derFunctionOp.emitOpError()
+          mlir::emitError(derFunctionOp.getLoc())
               << "Can't create seed with type " << argType;
 
           return mlir::failure();

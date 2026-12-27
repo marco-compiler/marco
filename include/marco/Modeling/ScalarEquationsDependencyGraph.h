@@ -5,6 +5,7 @@
 #include "marco/Modeling/SingleEntryWeaklyConnectedDigraph.h"
 #include "mlir/IR/Threading.h"
 #include "llvm/ADT/PostOrderIterator.h"
+#include "llvm/ADT/SCCIterator.h"
 #include <mutex>
 #include <set>
 #include <type_traits>
@@ -53,7 +54,7 @@ private:
 /// computations is therefore given by a post-order visit of the graph.
 template <typename VariableProperty, typename EquationProperty,
           typename Graph =
-              internal::dependency ::SingleEntryWeaklyConnectedDigraph<
+              internal::dependency::SingleEntryWeaklyConnectedDigraph<
                   internal::dependency::ScalarEquation<EquationProperty>>>
 class ScalarEquationsDependencyGraph {
 public:
@@ -140,6 +141,33 @@ public:
       // Ignore the entry node.
       if (equation != graph->getEntryNode()) {
         result.push_back(equation);
+      }
+    }
+
+    return result;
+  }
+
+  /// Get the strongly connected components of the scalar equations, ordered
+  /// so that each component comes after the ones it depends on (the same
+  /// order of the post-order visit).
+  llvm::SmallVector<llvm::SmallVector<ScalarEquationDescriptor>>
+  getSCCs() const {
+    llvm::SmallVector<llvm::SmallVector<ScalarEquationDescriptor>> result;
+
+    for (auto scc = llvm::scc_begin(&static_cast<const Graph &>(*graph)),
+              end = llvm::scc_end(&static_cast<const Graph &>(*graph));
+         scc != end; ++scc) {
+      llvm::SmallVector<ScalarEquationDescriptor> equations;
+
+      for (const auto &equation : *scc) {
+        // Ignore the entry node.
+        if (equation != graph->getEntryNode()) {
+          equations.push_back(equation);
+        }
+      }
+
+      if (!equations.empty()) {
+        result.push_back(std::move(equations));
       }
     }
 

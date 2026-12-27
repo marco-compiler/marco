@@ -3,6 +3,7 @@
 
 #include "marco/IO/InputFile.h"
 #include "marco/VariableFilter/VariableFilter.h"
+#include "llvm/ADT/SmallVector.h"
 #include <string>
 
 namespace marco::frontend {
@@ -62,6 +63,10 @@ struct FrontendOptions {
   std::string printIRBeforePass = "";
   std::string printIRAfterPass = "";
   bool printIROnFailure = false;
+
+  /// Arguments to be forwarded to the MLIR command-line options parser
+  /// (-mmlir).
+  llvm::SmallVector<std::string> mlirArgs;
 
   // Emit the IR needed for the verification of the simulation data.
   std::string verificationModelPath = "";

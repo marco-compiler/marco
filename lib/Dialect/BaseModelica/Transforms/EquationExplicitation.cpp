@@ -5,6 +5,7 @@
 #include "mlir/Dialect/SCF/IR/SCF.h"
 #include "mlir/Transforms/DialectConversion.h"
 #include "mlir/Transforms/GreedyPatternRewriteDriver.h"
+#include "llvm/ADT/MapVector.h"
 
 namespace mlir::bmodelica {
 #define GEN_PASS_DEF_EQUATIONEXPLICITATIONPASS
@@ -351,7 +352,7 @@ EquationFunctionOp EquationExplicitationPass::createEquationFunction(
     const auto &iterationDirections = equation.getProperties().schedule;
 
     if (static_cast<int64_t>(iterationDirections.size()) != rank) {
-      equation.emitOpError() << "Incompatible schedule";
+      mlir::emitError(equation.getLoc()) << "Incompatible schedule";
       return nullptr;
     }
 
@@ -386,13 +387,18 @@ EquationFunctionOp EquationExplicitationPass::createEquationFunction(
       } else {
         assert(iterationDirections[i] == Schedule::Backward);
 
+        // The upper bound is excluded, so the indices are visited from
+        // ub - 1 down to lb.
         mlir::Value offset = rewriter.create<mlir::arith::SubIOp>(
             induction.getLoc(), rewriter.getIndexType(), induction,
             lowerBounds[i]);
 
-        mlir::Value mappedInduction = rewriter.create<mlir::arith::SubIOp>(
+        mlir::Value lastIndex = rewriter.create<mlir::arith::SubIOp>(
             induction.getLoc(), rewriter.getIndexType(), upperBounds[i],
-            offset);
+            oneValue);
+
+        mlir::Value mappedInduction = rewriter.create<mlir::arith::SubIOp>(
+            induction.getLoc(), rewriter.getIndexType(), lastIndex, offset);
 
         shiftedInductions.push_back(mappedInduction);
       }
@@ -542,7 +548,8 @@ mlir::LogicalResult EquationExplicitationPass::getAccessAttrs(
     return mlir::failure();
   }
 
-  llvm::DenseMap<mlir::SymbolRefAttr, IndexSet> readVariablesIndices;
+  // The read variables are listed in the order of their first access.
+  llvm::MapVector<mlir::SymbolRefAttr, IndexSet> readVariablesIndices;
 
   for (const VariableAccess &readAccess : readAccesses) {
     const AccessFunction &accessFunction = readAccess.getAccessFunction();
@@ -551,7 +558,7 @@ mlir::LogicalResult EquationExplicitationPass::getAccessAttrs(
   }
 
   for (const auto &entry : readVariablesIndices) {
-    readVariables.emplace_back(entry.getFirst(), entry.getSecond());
+    readVariables.emplace_back(entry.first, entry.second);
   }
 
   return mlir::success();

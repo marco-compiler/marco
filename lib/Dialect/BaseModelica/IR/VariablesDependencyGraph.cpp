@@ -5,11 +5,12 @@
 using namespace ::mlir::bmodelica;
 
 namespace mlir::bmodelica {
-VariablesDependencyGraph::Node::Node() : graph(nullptr), variable(nullptr) {}
+VariablesDependencyGraph::Node::Node()
+    : graph(nullptr), variable(nullptr), index(0) {}
 
 VariablesDependencyGraph::Node::Node(const VariablesDependencyGraph *graph,
-                                     mlir::Operation *variable)
-    : graph(graph), variable(variable) {}
+                                     mlir::Operation *variable, size_t index)
+    : graph(graph), variable(variable), index(index) {}
 
 bool VariablesDependencyGraph::Node::operator==(const Node &other) const {
   return graph == other.graph && variable == other.variable;
@@ -20,15 +21,7 @@ bool VariablesDependencyGraph::Node::operator!=(const Node &other) const {
 }
 
 bool VariablesDependencyGraph::Node::operator<(const Node &other) const {
-  if (variable == nullptr) {
-    return true;
-  }
-
-  if (other.variable == nullptr) {
-    return false;
-  }
-
-  return variable < other.variable;
+  return index < other.index;
 }
 
 VariablesDependencyGraph::VariablesDependencyGraph() {
@@ -47,7 +40,7 @@ void VariablesDependencyGraph::addVariables(
   for (VariableOp variable : variables) {
     assert(variable != nullptr);
 
-    Node node(this, variable.getOperation());
+    Node node(this, variable.getOperation(), nodes.size());
     nodes.push_back(node);
     nodesByName[variable.getSymName()] = node;
   }

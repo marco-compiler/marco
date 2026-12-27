@@ -10,16 +10,22 @@ public:
   struct Node {
     Node();
 
-    Node(const VariablesDependencyGraph *graph, mlir::Operation *variable);
+    Node(const VariablesDependencyGraph *graph, mlir::Operation *variable,
+         size_t index = 0);
 
     bool operator==(const Node &other) const;
 
     bool operator!=(const Node &other) const;
 
+    /// Order the nodes according to their insertion index.
     bool operator<(const Node &other) const;
 
     const VariablesDependencyGraph *graph;
     mlir::Operation *variable;
+
+    /// Position of the node in the graph, following the insertion order of
+    /// the variables.
+    size_t index;
   };
 
   VariablesDependencyGraph();

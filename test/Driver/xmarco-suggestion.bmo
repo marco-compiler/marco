@@ -1,0 +1,8 @@
+// RUN: not marco %s -c -o /dev/null --print-statistics 2>&1 | FileCheck %s
+
+// COM: The options of the frontend are suggested to be passed with -Xmarco.
+
+// CHECK: error: unknown argument '--print-statistics'; did you mean '-Xmarco --print-statistics'?
+
+model M
+end M;

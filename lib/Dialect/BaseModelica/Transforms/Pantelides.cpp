@@ -27,6 +27,9 @@ class State {
   llvm::DenseMap<EquationInstanceOp, EquationBridge::Id> equationIds;
   llvm::DenseMap<EquationInstanceOp, EquationInstanceOp> equationDerivatives;
 
+  // The differentiated equations, in the order of creation.
+  llvm::SmallVector<EquationInstanceOp> createdEquationDerivatives;
+
 public:
   PantelidesGraph &getGraph() {
     assert(graph && "Graph not set");
@@ -87,6 +90,11 @@ public:
   void setEquationDerivative(EquationInstanceOp equationOp,
                              EquationInstanceOp derivativeEquationOp) {
     equationDerivatives[equationOp] = derivativeEquationOp;
+    createdEquationDerivatives.push_back(derivativeEquationOp);
+  }
+
+  llvm::ArrayRef<EquationInstanceOp> getCreatedEquationDerivatives() const {
+    return createdEquationDerivatives;
   }
 };
 } // namespace
@@ -124,6 +132,66 @@ void PantelidesPass::runOnOperation() {
   }
 }
 
+/// Check that the variable accesses of the equations can be computed, as the
+/// graphs built on the equations rely on them.
+static mlir::LogicalResult
+verifyEquationAccesses(llvm::ArrayRef<EquationInstanceOp> equationOps,
+                       mlir::SymbolTableCollection &symbolTableCollection) {
+  for (EquationInstanceOp equationOp : equationOps) {
+    llvm::SmallVector<VariableAccess> accesses;
+
+    if (mlir::failed(equationOp.getAccesses(accesses, symbolTableCollection))) {
+      // Not using emitOpError, which would attach the whole template as a
+      // note.
+      mlir::emitError(equationOp.getTemplate().getLoc())
+          << "the variable accesses of the equation can't be computed";
+
+      return mlir::failure();
+    }
+  }
+
+  return mlir::success();
+}
+
+/// Check that each equation accesses at least one variable that is not
+/// read-only. The time derivatives of an equation that doesn't would not
+/// access any either, and the Pantelides algorithm would differentiate it
+/// endlessly.
+static mlir::LogicalResult
+verifyEquationUnknowns(ModelOp modelOp,
+                       llvm::ArrayRef<EquationInstanceOp> equationOps,
+                       mlir::SymbolTableCollection &symbolTableCollection) {
+  bool hasUnknowns = true;
+
+  for (EquationInstanceOp equationOp : equationOps) {
+    llvm::SmallVector<VariableAccess> accesses;
+
+    if (mlir::failed(equationOp.getAccesses(accesses, symbolTableCollection))) {
+      return mlir::failure();
+    }
+
+    bool accessesUnknowns =
+        llvm::any_of(accesses, [&](const VariableAccess &access) {
+          auto variableOp = symbolTableCollection.lookupSymbolIn<VariableOp>(
+              modelOp, access.getVariable().getRootReference());
+
+          return variableOp && !variableOp.isReadOnly();
+        });
+
+    if (!accessesUnknowns) {
+      // Not using emitOpError, which would attach the whole template as a
+      // note.
+      mlir::emitError(equationOp.getTemplate().getLoc())
+          << "the equation doesn't depend on any unknown variable: the model "
+             "is structurally singular";
+
+      hasUnknowns = false;
+    }
+  }
+
+  return mlir::success(hasUnknowns);
+}
+
 mlir::LogicalResult PantelidesPass::processModelOp(ModelOp modelOp) {
   mlir::IRRewriter rewriter(&getContext());
 
@@ -140,6 +208,15 @@ mlir::LogicalResult PantelidesPass::processModelOp(ModelOp modelOp) {
 
   mlir::SymbolTableCollection symbolTables;
 
+  if (mlir::failed(verifyEquationAccesses(equationOps, symbolTables))) {
+    return mlir::failure();
+  }
+
+  if (mlir::failed(
+          verifyEquationUnknowns(modelOp, equationOps, symbolTables))) {
+    return mlir::failure();
+  }
+
   // Run the Pantelides algorithm.
   auto state = buildPantelidesGraph(rewriter, symbolTables, modelOp,
                                     variableOps, equationOps);
@@ -148,7 +225,37 @@ mlir::LogicalResult PantelidesPass::processModelOp(ModelOp modelOp) {
     return mlir::failure();
   }
 
-  // TODO: Apply the dummy derivatives algorithm to obtain a square system.
+  // The differentiated equations hold also at the initial time, and provide
+  // the equations for the derivatives introduced by the index reduction.
+  // They are thus added to the initial conditions model too.
+  if (llvm::ArrayRef<EquationInstanceOp> derivedEquations =
+          state->getCreatedEquationDerivatives();
+      !derivedEquations.empty()) {
+    // TODO: Apply the dummy derivatives algorithm to obtain a square system.
+    // Until then, the states constrained by the differentiated equations are
+    // still integrated, and the dynamic model is overdetermined.
+    mlir::emitWarning(modelOp.getLoc())
+        << "the index of the model has been reduced, but the dummy "
+           "derivatives method is not supported yet: the model may result "
+           "overdetermined";
+
+    auto initialOps = llvm::to_vector(modelOp.getOps<InitialOp>());
+    InitialOp initialOp;
+
+    if (initialOps.empty()) {
+      rewriter.setInsertionPointToEnd(modelOp.getBody());
+      initialOp = rewriter.create<InitialOp>(modelOp.getLoc());
+      rewriter.createBlock(&initialOp.getBodyRegion());
+    } else {
+      initialOp = initialOps.front();
+    }
+
+    rewriter.setInsertionPointToEnd(initialOp.getBody());
+
+    for (EquationInstanceOp derivedEquation : derivedEquations) {
+      rewriter.clone(*derivedEquation.getOperation());
+    }
+  }
 
   return mlir::success();
 }
@@ -303,8 +410,13 @@ EquationBridge *differentiateEquation(mlir::RewriterBase &rewriter,
           rewriter, symbolTables, state.getADState(),
           equation->getOp().getTemplate());
 
-  assert(derivedTemplateOp != nullptr &&
-         "Can't create time derivative of equation");
+  if (!derivedTemplateOp) {
+    // Not using emitOpError, which would attach the whole template as a note.
+    mlir::emitError(equation->getOp().getTemplate().getLoc())
+        << "the time derivative of the equation can't be computed";
+
+    return nullptr;
+  }
 
   // Create the equation instance.
   rewriter.setInsertionPointAfter(equation->getOp());

@@ -62,3 +62,18 @@ func.func @mlirFloat() -> (f64) {
     // CHECK: %[[cst:.*]] = bmodelica.constant -3.000000e+00 : f64
     // CHECK: return %[[cst]]
 }
+
+// -----
+
+// COM: The overflow is left to the runtime.
+
+// CHECK-LABEL: @IntegerOverflow
+
+func.func @IntegerOverflow() -> (!bmodelica.int) {
+    %x = bmodelica.constant #bmodelica<int -9223372036854775808>
+    %result = bmodelica.neg %x : !bmodelica.int -> !bmodelica.int
+    return %result : !bmodelica.int
+
+    // CHECK: %[[result:.*]] = bmodelica.neg
+    // CHECK: return %[[result]]
+}

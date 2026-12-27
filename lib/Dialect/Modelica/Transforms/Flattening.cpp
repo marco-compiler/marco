@@ -545,7 +545,7 @@ mlir::LogicalResult ModelFlattener::expandRecordEquations() {
       }
 
       if (!lhsRecord || !rhsRecord) {
-        return sidesOp->emitError()
+        return mlir::emitError(sidesOp->getLoc())
                << "a record can be equal only to a record, but got "
                << lhsValue.getType() << " and " << rhsValue.getType();
       }
@@ -562,7 +562,7 @@ mlir::LogicalResult ModelFlattener::expandRecordEquations() {
         for (VariableOp element : elements) {
           if (!mlir::SymbolTable::lookupSymbolIn(records.first,
                                                  element.getSymName())) {
-            return sidesOp->emitError()
+            return mlir::emitError(sidesOp->getLoc())
                    << "the records '" << lhsRecord.getSymName() << "' and '"
                    << rhsRecord.getSymName()
                    << "' have different elements: the record '"
@@ -593,8 +593,9 @@ mlir::LogicalResult ModelFlattener::expandRecordEquations() {
     };
 
     if (lhsValues.size() != rhsValues.size()) {
-      return sidesOp->emitError() << "records can't be the results of "
-                                     "functions with multiple outputs yet";
+      return mlir::emitError(sidesOp->getLoc())
+             << "records can't be the results of "
+                "functions with multiple outputs yet";
     }
 
     for (auto [lhsValue, rhsValue] : llvm::zip_equal(lhsValues, rhsValues)) {
@@ -919,7 +920,7 @@ mlir::LogicalResult ModelFlattener::flattenReferences() {
     }
 
     if (!refOp.hasSimpleName()) {
-      return memberOp.emitError("invalid reference");
+      return mlir::emitError(memberOp.getLoc(), "invalid reference");
     }
 
     // The flattened variable has the dimensions of the enclosing arrays of
@@ -973,7 +974,8 @@ mlir::LogicalResult ModelFlattener::flattenReferences() {
       level = mlir::SymbolTable::lookupSymbolIn(container, levelName);
 
       if (!level) {
-        return op->emitError("unknown component '") << levelName << "'";
+        return mlir::emitError(op->getLoc(), "unknown component '")
+               << levelName << "'";
       }
 
       name += (name.empty() ? "" : ".") + levelName.str();
@@ -1008,7 +1010,7 @@ mlir::LogicalResult ModelFlattener::flattenReferences() {
     auto variableOp = mlir::dyn_cast<VariableOp>(level);
 
     if (!variableOp) {
-      return memberOp.emitError("invalid reference");
+      return mlir::emitError(memberOp.getLoc(), "invalid reference");
     }
 
     mlir::OpBuilder builder(memberOp);
@@ -1051,8 +1053,9 @@ mlir::LogicalResult ModelFlattener::flattenReferences() {
 mlir::LogicalResult ModelFlattener::run() {
   if (modelOp.walk([](ConnectOp) { return mlir::WalkResult::interrupt(); })
           .wasInterrupted()) {
-    return modelOp.emitError("the connect-equations must be expanded before "
-                             "flattening");
+    return mlir::emitError(modelOp.getLoc(),
+                           "the connect-equations must be expanded before "
+                           "flattening");
   }
 
   llvm::SmallVector<mlir::Operation *> path;
@@ -1096,7 +1099,8 @@ mlir::LogicalResult ModelFlattener::run() {
     for (mlir::Value value : op->getResults()) {
       if (mlir::isa<ObjectType>(mlir::getElementTypeOrSelf(value.getType())) &&
           isInstanceReference(value)) {
-        op->emitError("unsupported use of an instance as a value");
+        mlir::emitError(op->getLoc(),
+                        "unsupported use of an instance as a value");
         return mlir::WalkResult::interrupt();
       }
     }

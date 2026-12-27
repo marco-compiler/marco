@@ -117,7 +117,7 @@ mlir::LogicalResult EquationExpander::expand(mlir::Block &block,
 mlir::FailureOr<mlir::Operation *>
 EquationExpander::expandForEquation(ForEquationOp op) {
   if (op.hasImplicitRange()) {
-    return op.emitError()
+    return mlir::emitError(op.getLoc())
            << "for-equations with implicit iteration range are not supported";
   }
 
@@ -136,12 +136,14 @@ EquationExpander::expandForEquation(ForEquationOp op) {
 
       if ((integerStep && integerStep.getValue() == 0) ||
           (realStep && realStep.getValue().isZero())) {
-        return op.emitError() << "the step of a range can't be zero";
+        return mlir::emitError(op.getLoc())
+               << "the step of a range can't be zero";
       }
     }
 
-    return op.emitError() << "the iteration range of the for-equation must be "
-                             "known at compile time";
+    return mlir::emitError(op.getLoc())
+           << "the iteration range of the for-equation must be "
+              "known at compile time";
   }
 
   auto values = llvm::to_vector(rangeValue.getElements());

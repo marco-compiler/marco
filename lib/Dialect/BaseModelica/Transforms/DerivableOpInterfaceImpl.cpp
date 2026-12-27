@@ -16,6 +16,20 @@ mlir::FailureOr<mlir::Type> getDerivedType(mlir::Type type) {
   return derivableType.derive();
 }
 
+// Map the derivative of a block argument to zero, creating the constant at the
+// beginning of the block.
+mlir::LogicalResult createZeroDerivative(mlir::OpBuilder &builder, State &state,
+                                         mlir::BlockArgument argument) {
+  mlir::OpBuilder::InsertionGuard guard(builder);
+  builder.setInsertionPointToStart(argument.getOwner());
+
+  auto zero = builder.create<ConstantOp>(
+      argument.getLoc(), RealAttr::get(builder.getContext(), 0));
+
+  state.mapDerivative(argument, zero);
+  return mlir::success();
+}
+
 // The function is a wrapper to the State class method, but also emits an error
 // in case of failure.
 std::optional<mlir::Value> getDerivative(State &state, mlir::Value original) {
@@ -1952,7 +1966,13 @@ struct ReductionOpModel
                                               state);
     };
 
-    return createDerivative(op, builder, state, deriveFn);
+    auto deriveArgumentFn = [&](BlockArgumentDerivableOpInterface owner,
+                                mlir::BlockArgument argument) {
+      return owner.createBlockArgumentPartialDerivative(
+          builder, symbolTableCollection, state, argument);
+    };
+
+    return createDerivative(op, builder, state, deriveFn, deriveArgumentFn);
   }
 
   mlir::LogicalResult
@@ -1964,13 +1984,21 @@ struct ReductionOpModel
                                            state, deriveDependencies);
     };
 
-    return createDerivative(op, builder, state, deriveFn);
+    auto deriveArgumentFn = [&](BlockArgumentDerivableOpInterface owner,
+                                mlir::BlockArgument argument) {
+      return owner.createBlockArgumentTimeDerivative(
+          builder, symbolTableCollection, state, argument);
+    };
+
+    return createDerivative(op, builder, state, deriveFn, deriveArgumentFn);
   }
 
-  mlir::LogicalResult
-  createDerivative(mlir::Operation *op, mlir::OpBuilder &builder, State &state,
-                   llvm::function_ref<mlir::LogicalResult(DerivableOpInterface)>
-                       deriveFn) const {
+  mlir::LogicalResult createDerivative(
+      mlir::Operation *op, mlir::OpBuilder &builder, State &state,
+      llvm::function_ref<mlir::LogicalResult(DerivableOpInterface)> deriveFn,
+      llvm::function_ref<mlir::LogicalResult(BlockArgumentDerivableOpInterface,
+                                             mlir::BlockArgument)>
+          deriveArgumentFn) const {
     auto castedOp = mlir::cast<ReductionOp>(op);
 
     mlir::OpBuilder::InsertionGuard guard(builder);
@@ -1979,7 +2007,8 @@ struct ReductionOpModel
     auto action = castedOp.getAction();
 
     if (action != "add") {
-      castedOp.emitOpError() << "Can't derive '" << action << "' reduction";
+      mlir::emitError(castedOp.getLoc())
+          << "Can't derive '" << action << "' reduction";
       return mlir::failure();
     }
 
@@ -2003,11 +2032,13 @@ struct ReductionOpModel
     }
 
     // Create the derivative for the induction variables.
-    for (mlir::Value inductionVar : derivedOp.getInductions()) {
-      mlir::Value derivedInductionVar = builder.create<ConstantOp>(
-          inductionVar.getLoc(), builder.getIndexAttr(0));
+    auto argumentsOwner =
+        mlir::cast<BlockArgumentDerivableOpInterface>(derivedOp.getOperation());
 
-      state.mapDerivative(inductionVar, derivedInductionVar);
+    for (mlir::BlockArgument inductionVar : derivedOp.getInductions()) {
+      if (mlir::failed(deriveArgumentFn(argumentsOwner, inductionVar))) {
+        return mlir::failure();
+      }
     }
 
     // Clone and derive the body.
@@ -3009,6 +3040,484 @@ struct TanhOpInterface
   }
 };
 
+/// Create the derivative of a value whose derivative is zero. The result has
+/// the shape of the value.
+std::optional<mlir::Value> createZeroDerivative(mlir::OpBuilder &builder,
+                                                mlir::Value value) {
+  mlir::Location loc = value.getLoc();
+  auto derivedType = getDerivedType(value.getType());
+
+  if (mlir::failed(derivedType)) {
+    return std::nullopt;
+  }
+
+  mlir::Type derivedBaseType = *derivedType;
+  auto derivedTensorType = mlir::dyn_cast<mlir::TensorType>(*derivedType);
+
+  if (derivedTensorType) {
+    derivedBaseType = derivedTensorType.getElementType();
+  }
+
+  auto materializableType =
+      mlir::dyn_cast<ConstantMaterializableTypeInterface>(derivedBaseType);
+
+  if (!materializableType) {
+    return std::nullopt;
+  }
+
+  mlir::Value zero = materializableType.materializeIntConstant(builder, loc, 0);
+
+  if (!derivedTensorType) {
+    return zero;
+  }
+
+  if (derivedTensorType.hasStaticShape()) {
+    return builder.create<TensorBroadcastOp>(loc, derivedTensorType, zero)
+        .getResult();
+  }
+
+  // Multiply the value by zero in order to keep its dynamic sizes.
+  return builder.create<MulEWOp>(loc, derivedTensorType, value, zero)
+      .getResult();
+}
+
+/// Base model for the operations whose derivative depends only on the
+/// derivatives of the operands returned by `getDerivedOperands` of the
+/// concrete model, which also provides `createDerivative`.
+template <typename ConcreteModel, typename Op>
+struct OperandsDerivableOpModel
+    : public DerivableOpInterface::ExternalModel<ConcreteModel, Op> {
+  mlir::LogicalResult
+  createPartialDerivative(mlir::Operation *op, mlir::OpBuilder &builder,
+                          mlir::SymbolTableCollection &symbolTableCollection,
+                          State &state) const {
+    return static_cast<const ConcreteModel *>(this)->createDerivative(
+        mlir::cast<Op>(op), builder, state);
+  }
+
+  mlir::LogicalResult
+  createTimeDerivative(mlir::Operation *op, mlir::OpBuilder &builder,
+                       mlir::SymbolTableCollection &symbolTableCollection,
+                       State &state, bool deriveDependencies) const {
+    auto castedOp = mlir::cast<Op>(op);
+
+    if (deriveDependencies) {
+      for (mlir::Value operand : ConcreteModel::getDerivedOperands(castedOp)) {
+        if (mlir::failed(createValueTimeDerivative(
+                builder, symbolTableCollection, state, operand))) {
+          return mlir::failure();
+        }
+      }
+    }
+
+    return static_cast<const ConcreteModel *>(this)->createDerivative(
+        castedOp, builder, state);
+  }
+};
+
+/// Model for the operations whose results have no derivative, such as the
+/// comparisons and the logical operations.
+template <typename Op>
+struct NonDifferentiableOpModel
+    : public OperandsDerivableOpModel<NonDifferentiableOpModel<Op>, Op> {
+  static llvm::SmallVector<mlir::Value> getDerivedOperands(Op op) { return {}; }
+
+  mlir::LogicalResult createDerivative(Op op, mlir::OpBuilder &builder,
+                                       State &state) const {
+    return mlir::success();
+  }
+};
+
+/// Model for the operations whose results are piecewise constant, and thus
+/// have a zero derivative.
+template <typename Op>
+struct PiecewiseConstantOpModel
+    : public OperandsDerivableOpModel<PiecewiseConstantOpModel<Op>, Op> {
+  static llvm::SmallVector<mlir::Value> getDerivedOperands(Op op) { return {}; }
+
+  mlir::LogicalResult createDerivative(Op op, mlir::OpBuilder &builder,
+                                       State &state) const {
+    mlir::OpBuilder::InsertionGuard guard(builder);
+    builder.setInsertionPointAfter(op);
+
+    auto derivedOp = createZeroDerivative(builder, op.getResult());
+
+    if (!derivedOp) {
+      return mlir::failure();
+    }
+
+    state.mapDerivative(op.getResult(), *derivedOp);
+    return mlir::success();
+  }
+};
+
+struct SelectOpInterface
+    : public OperandsDerivableOpModel<SelectOpInterface, SelectOp> {
+  static llvm::SmallVector<mlir::Value> getDerivedOperands(SelectOp op) {
+    llvm::SmallVector<mlir::Value> result(op.getTrueValues());
+    llvm::append_range(result, op.getFalseValues());
+    return result;
+  }
+
+  mlir::LogicalResult createDerivative(SelectOp op, mlir::OpBuilder &builder,
+                                       State &state) const {
+    // D[if c then x else y] = if c then x' else y'
+    mlir::OpBuilder::InsertionGuard guard(builder);
+    builder.setInsertionPointAfter(op);
+
+    llvm::SmallVector<mlir::Type> resultTypes;
+    llvm::SmallVector<mlir::Value> derivedTrueValues;
+    llvm::SmallVector<mlir::Value> derivedFalseValues;
+
+    for (mlir::Value result : op.getResults()) {
+      auto resultType = getDerivedType(result.getType());
+
+      if (mlir::failed(resultType)) {
+        return mlir::failure();
+      }
+
+      resultTypes.push_back(*resultType);
+    }
+
+    for (mlir::Value value : op.getTrueValues()) {
+      auto derivedValue = getDerivative(state, value);
+
+      if (!derivedValue) {
+        return mlir::failure();
+      }
+
+      derivedTrueValues.push_back(*derivedValue);
+    }
+
+    for (mlir::Value value : op.getFalseValues()) {
+      auto derivedValue = getDerivative(state, value);
+
+      if (!derivedValue) {
+        return mlir::failure();
+      }
+
+      derivedFalseValues.push_back(*derivedValue);
+    }
+
+    auto derivedOp =
+        builder.create<SelectOp>(op.getLoc(), resultTypes, op.getCondition(),
+                                 derivedTrueValues, derivedFalseValues);
+
+    for (auto [result, derivedResult] :
+         llvm::zip(op.getResults(), derivedOp.getResults())) {
+      state.mapDerivative(result, derivedResult);
+    }
+
+    return mlir::success();
+  }
+};
+
+struct AbsOpInterface : public OperandsDerivableOpModel<AbsOpInterface, AbsOp> {
+  static llvm::SmallVector<mlir::Value> getDerivedOperands(AbsOp op) {
+    return {op.getOperand()};
+  }
+
+  mlir::LogicalResult createDerivative(AbsOp op, mlir::OpBuilder &builder,
+                                       State &state) const {
+    // D[abs(x)] = sign(x) * x'
+    mlir::OpBuilder::InsertionGuard guard(builder);
+    builder.setInsertionPointAfter(op);
+
+    mlir::Location loc = op.getLoc();
+    auto derivedOperand = getDerivative(state, op.getOperand());
+
+    if (!derivedOperand) {
+      return mlir::failure();
+    }
+
+    auto resultType = getDerivedType(op.getResult().getType());
+
+    if (mlir::failed(resultType)) {
+      return mlir::failure();
+    }
+
+    mlir::Value sign =
+        builder.create<SignOp>(loc, *resultType, op.getOperand());
+
+    auto derivedOp =
+        builder.create<MulEWOp>(loc, *resultType, sign, *derivedOperand);
+
+    state.mapDerivative(op, derivedOp);
+    return mlir::success();
+  }
+};
+
+/// Model for the `mod` and `rem` operations, which are computed as
+/// `x - quotient(x, y) * y` with a piecewise constant quotient.
+template <typename Op, typename QuotientOp>
+struct RemainderOpModel
+    : public OperandsDerivableOpModel<RemainderOpModel<Op, QuotientOp>, Op> {
+  static llvm::SmallVector<mlir::Value> getDerivedOperands(Op op) {
+    return {op.getX(), op.getY()};
+  }
+
+  mlir::LogicalResult createDerivative(Op op, mlir::OpBuilder &builder,
+                                       State &state) const {
+    // D[x - quotient(x, y) * y] = x' - quotient(x, y) * y'
+    mlir::OpBuilder::InsertionGuard guard(builder);
+    builder.setInsertionPointAfter(op);
+
+    mlir::Location loc = op.getLoc();
+    auto derivedX = getDerivative(state, op.getX());
+
+    if (!derivedX) {
+      return mlir::failure();
+    }
+
+    auto derivedY = getDerivative(state, op.getY());
+
+    if (!derivedY) {
+      return mlir::failure();
+    }
+
+    auto resultType = getDerivedType(op.getResult().getType());
+
+    if (mlir::failed(resultType)) {
+      return mlir::failure();
+    }
+
+    mlir::Value quotient = createQuotient(builder, loc, *resultType, op);
+
+    mlir::Value mul =
+        builder.create<MulEWOp>(loc, *resultType, quotient, *derivedY);
+
+    auto derivedOp = builder.create<SubEWOp>(loc, *resultType, *derivedX, mul);
+
+    state.mapDerivative(op, derivedOp);
+    return mlir::success();
+  }
+
+  static mlir::Value createQuotient(mlir::OpBuilder &builder,
+                                    mlir::Location loc, mlir::Type type,
+                                    Op op) {
+    if constexpr (std::is_same_v<QuotientOp, FloorOp>) {
+      mlir::Value div =
+          builder.create<DivEWOp>(loc, type, op.getX(), op.getY());
+      return builder.create<FloorOp>(loc, type, div);
+    } else {
+      return builder.create<QuotientOp>(loc, type, op.getX(), op.getY());
+    }
+  }
+};
+
+/// Model for the `min` and `max` operations, whose derivative is the one of
+/// the selected operand.
+template <typename Op, typename ComparisonOp>
+struct ExtremumOpModel
+    : public OperandsDerivableOpModel<ExtremumOpModel<Op, ComparisonOp>, Op> {
+  static llvm::SmallVector<mlir::Value> getDerivedOperands(Op op) {
+    if (!op.getSecond()) {
+      return {op.getFirst()};
+    }
+
+    return {op.getFirst(), op.getSecond()};
+  }
+
+  mlir::LogicalResult createDerivative(Op op, mlir::OpBuilder &builder,
+                                       State &state) const {
+    // D[max(x, y)] = if x >= y then x' else y'
+    // D[min(x, y)] = if x <= y then x' else y'
+    if (!op.getSecond()) {
+      mlir::emitError(op.getLoc())
+          << "the derivative of the extremum of an array is not "
+             "supported";
+
+      return mlir::failure();
+    }
+
+    mlir::OpBuilder::InsertionGuard guard(builder);
+    builder.setInsertionPointAfter(op);
+
+    mlir::Location loc = op.getLoc();
+    auto derivedFirst = getDerivative(state, op.getFirst());
+
+    if (!derivedFirst) {
+      return mlir::failure();
+    }
+
+    auto derivedSecond = getDerivative(state, op.getSecond());
+
+    if (!derivedSecond) {
+      return mlir::failure();
+    }
+
+    auto resultType = getDerivedType(op.getResult().getType());
+
+    if (mlir::failed(resultType)) {
+      return mlir::failure();
+    }
+
+    mlir::Value condition = builder.create<ComparisonOp>(
+        loc, BooleanType::get(builder.getContext()), op.getFirst(),
+        op.getSecond());
+
+    llvm::SmallVector<mlir::Type, 1> resultTypes{*resultType};
+    llvm::SmallVector<mlir::Value, 1> derivedTrueValues{*derivedFirst};
+    llvm::SmallVector<mlir::Value, 1> derivedFalseValues{*derivedSecond};
+
+    auto derivedOp = builder.create<SelectOp>(
+        loc, resultTypes, condition, derivedTrueValues, derivedFalseValues);
+
+    state.mapDerivative(op.getResult(), derivedOp.getResult(0));
+    return mlir::success();
+  }
+};
+
+/// Model for the operations whose derivative is the same operation applied to
+/// the derivative of the operand.
+template <typename Op>
+struct LinearUnaryOpModel
+    : public OperandsDerivableOpModel<LinearUnaryOpModel<Op>, Op> {
+  static llvm::SmallVector<mlir::Value> getDerivedOperands(Op op) {
+    return {op->getOperand(0)};
+  }
+
+  mlir::LogicalResult createDerivative(Op op, mlir::OpBuilder &builder,
+                                       State &state) const {
+    // D[f(x)] = f(x'), with f linear.
+    mlir::OpBuilder::InsertionGuard guard(builder);
+    builder.setInsertionPointAfter(op);
+
+    auto derivedOperand = getDerivative(state, op->getOperand(0));
+
+    if (!derivedOperand) {
+      return mlir::failure();
+    }
+
+    auto resultType = getDerivedType(op.getResult().getType());
+
+    if (mlir::failed(resultType)) {
+      return mlir::failure();
+    }
+
+    auto derivedOp =
+        builder.create<Op>(op.getLoc(), *resultType, *derivedOperand);
+
+    state.mapDerivative(op, derivedOp);
+    return mlir::success();
+  }
+};
+
+struct ProductOpInterface
+    : public OperandsDerivableOpModel<ProductOpInterface, ProductOp> {
+  static llvm::SmallVector<mlir::Value> getDerivedOperands(ProductOp op) {
+    return {op.getTensor()};
+  }
+
+  mlir::LogicalResult createDerivative(ProductOp op, mlir::OpBuilder &builder,
+                                       State &state) const {
+    // D[x[1] * ... * x[n]] = sum_i x[1] * ... * x'[i] * ... * x[n]
+    auto tensorType = mlir::cast<mlir::TensorType>(op.getTensor().getType());
+
+    if (!tensorType.hasStaticShape()) {
+      mlir::emitError(op.getLoc())
+          << "the derivative of the product of an array with "
+             "dynamic sizes is not supported";
+
+      return mlir::failure();
+    }
+
+    mlir::OpBuilder::InsertionGuard guard(builder);
+    builder.setInsertionPointAfter(op);
+
+    mlir::Location loc = op.getLoc();
+    auto derivedTensor = getDerivative(state, op.getTensor());
+
+    if (!derivedTensor) {
+      return mlir::failure();
+    }
+
+    auto resultType = getDerivedType(op.getResult().getType());
+
+    if (mlir::failed(resultType)) {
+      return mlir::failure();
+    }
+
+    // Extract the elements and their derivatives, in row-major order.
+    llvm::SmallVector<mlir::Value> elements;
+    llvm::SmallVector<mlir::Value> derivedElements;
+    llvm::SmallVector<int64_t> position(tensorType.getRank(), 0);
+
+    for (int64_t i = 0, e = tensorType.getNumElements(); i < e; ++i) {
+      llvm::SmallVector<mlir::Value> indices;
+
+      for (int64_t index : position) {
+        indices.push_back(
+            builder.create<ConstantOp>(loc, builder.getIndexAttr(index)));
+      }
+
+      elements.push_back(
+          builder.create<TensorExtractOp>(loc, op.getTensor(), indices));
+
+      derivedElements.push_back(
+          builder.create<TensorExtractOp>(loc, *derivedTensor, indices));
+
+      for (int64_t dim = tensorType.getRank() - 1; dim >= 0; --dim) {
+        if (++position[dim] < tensorType.getDimSize(dim)) {
+          break;
+        }
+
+        position[dim] = 0;
+      }
+    }
+
+    // The products of the elements before and after each position.
+    size_t numOfElements = elements.size();
+    llvm::SmallVector<mlir::Value> prefixes(numOfElements);
+    llvm::SmallVector<mlir::Value> suffixes(numOfElements);
+
+    for (size_t i = 1; i < numOfElements; ++i) {
+      prefixes[i] = elements[i - 1];
+
+      if (prefixes[i - 1]) {
+        prefixes[i] = builder.create<MulOp>(loc, *resultType, prefixes[i - 1],
+                                            prefixes[i]);
+      }
+    }
+
+    for (size_t i = numOfElements - 1; i-- > 0;) {
+      suffixes[i] = elements[i + 1];
+
+      if (suffixes[i + 1]) {
+        suffixes[i] = builder.create<MulOp>(loc, *resultType, suffixes[i],
+                                            suffixes[i + 1]);
+      }
+    }
+
+    mlir::Value result;
+
+    for (size_t i = 0; i < numOfElements; ++i) {
+      mlir::Value term = derivedElements[i];
+
+      if (prefixes[i]) {
+        term = builder.create<MulOp>(loc, *resultType, prefixes[i], term);
+      }
+
+      if (suffixes[i]) {
+        term = builder.create<MulOp>(loc, *resultType, term, suffixes[i]);
+      }
+
+      if (result) {
+        result = builder.create<AddOp>(loc, *resultType, result, term);
+      } else {
+        result = term;
+      }
+    }
+
+    if (result.getType() != *resultType) {
+      result = builder.create<CastOp>(loc, *resultType, result);
+    }
+
+    state.mapDerivative(op.getResult(), result);
+    return mlir::success();
+  }
+};
+
 struct IfOpInterface
     : public DerivableOpInterface::ExternalModel<IfOpInterface, IfOp> {
   mlir::LogicalResult
@@ -3196,7 +3705,7 @@ struct CallOpInterface
         resolveSymbol(moduleOp, symbolTableCollection, castedOp.getCallee());
 
     if (!calleeOp) {
-      castedOp.emitOpError()
+      mlir::emitError(castedOp.getLoc())
           << "Can't get callee '" << castedOp.getCallee() << "' to be derived";
 
       return mlir::failure();
@@ -3205,7 +3714,7 @@ struct CallOpInterface
     auto functionOp = mlir::dyn_cast<FunctionOp>(calleeOp);
 
     if (!functionOp) {
-      castedOp.emitOpError()
+      mlir::emitError(castedOp.getLoc())
           << "Can't derive function call, " << castedOp.getCallee()
           << " is not a compatible function type";
 
@@ -3237,7 +3746,7 @@ struct CallOpInterface
     }
 
     if (!derivedFunctionOp) {
-      castedOp.emitOpError() << "Can't create callee derivative";
+      mlir::emitError(castedOp.getLoc()) << "Can't create callee derivative";
       return mlir::failure();
     }
 
@@ -3352,6 +3861,48 @@ struct AlgorithmOpInterface
 };
 } // namespace
 
+namespace {
+struct EquationTemplateOpBlockArgumentModel
+    : public BlockArgumentDerivableOpInterface::ExternalModel<
+          EquationTemplateOpBlockArgumentModel, EquationTemplateOp> {
+  mlir::LogicalResult createBlockArgumentPartialDerivative(
+      mlir::Operation *op, mlir::OpBuilder &builder,
+      mlir::SymbolTableCollection &symbolTables, State &state,
+      mlir::BlockArgument argument) const {
+    // The inductions are independent from the variables.
+    return createZeroDerivative(builder, state, argument);
+  }
+
+  mlir::LogicalResult createBlockArgumentTimeDerivative(
+      mlir::Operation *op, mlir::OpBuilder &builder,
+      mlir::SymbolTableCollection &symbolTables, State &state,
+      mlir::BlockArgument argument) const {
+    // The inductions don't depend on time.
+    return createZeroDerivative(builder, state, argument);
+  }
+};
+
+struct ReductionOpBlockArgumentModel
+    : public BlockArgumentDerivableOpInterface::ExternalModel<
+          ReductionOpBlockArgumentModel, ReductionOp> {
+  mlir::LogicalResult createBlockArgumentPartialDerivative(
+      mlir::Operation *op, mlir::OpBuilder &builder,
+      mlir::SymbolTableCollection &symbolTables, State &state,
+      mlir::BlockArgument argument) const {
+    // The inductions iterate over the iterables, which are not derived.
+    return createZeroDerivative(builder, state, argument);
+  }
+
+  mlir::LogicalResult createBlockArgumentTimeDerivative(
+      mlir::Operation *op, mlir::OpBuilder &builder,
+      mlir::SymbolTableCollection &symbolTables, State &state,
+      mlir::BlockArgument argument) const {
+    // The inductions iterate over the iterables, which are not derived.
+    return createZeroDerivative(builder, state, argument);
+  }
+};
+} // namespace
+
 namespace mlir::bmodelica {
 void registerDerivableOpInterfaceExternalModels(
     mlir::DialectRegistry &registry) {
@@ -3359,6 +3910,7 @@ void registerDerivableOpInterfaceExternalModels(
                             BaseModelicaDialect *dialect) {
     // clang-format off
     EquationSideOp::attachInterface<::EquationSideOpInterface>(*context);
+    EquationTemplateOp::attachInterface<::EquationTemplateOpBlockArgumentModel>(*context);
     TimeOp::attachInterface<::TimeOpInterface>(*context);
 
     // Tensor operations.
@@ -3402,6 +3954,7 @@ void registerDerivableOpInterfaceExternalModels(
     PowEWOp::attachInterface<::PowEWOpInterface>(*context);
 
     ReductionOp::attachInterface<::ReductionOpModel>(*context);
+    ReductionOp::attachInterface<::ReductionOpBlockArgumentModel>(*context);
 
     // Built-in operations.
     AcosOp::attachInterface<::AcosOpInterface>(*context);
@@ -3419,6 +3972,37 @@ void registerDerivableOpInterfaceExternalModels(
     SqrtOp::attachInterface<::SqrtOpInterface>(*context);
     TanOp::attachInterface<::TanOpInterface>(*context);
     TanhOp::attachInterface<::TanhOpInterface>(*context);
+
+    // Non-differentiable operations.
+    EqOp::attachInterface<::NonDifferentiableOpModel<EqOp>>(*context);
+    NotEqOp::attachInterface<::NonDifferentiableOpModel<NotEqOp>>(*context);
+    GtOp::attachInterface<::NonDifferentiableOpModel<GtOp>>(*context);
+    GteOp::attachInterface<::NonDifferentiableOpModel<GteOp>>(*context);
+    LtOp::attachInterface<::NonDifferentiableOpModel<LtOp>>(*context);
+    LteOp::attachInterface<::NonDifferentiableOpModel<LteOp>>(*context);
+    NotOp::attachInterface<::NonDifferentiableOpModel<NotOp>>(*context);
+    AndOp::attachInterface<::NonDifferentiableOpModel<AndOp>>(*context);
+    OrOp::attachInterface<::NonDifferentiableOpModel<OrOp>>(*context);
+
+    // Piecewise constant operations.
+    CeilOp::attachInterface<::PiecewiseConstantOpModel<CeilOp>>(*context);
+    DivTruncOp::attachInterface<::PiecewiseConstantOpModel<DivTruncOp>>(*context);
+    FloorOp::attachInterface<::PiecewiseConstantOpModel<FloorOp>>(*context);
+    IntegerOp::attachInterface<::PiecewiseConstantOpModel<IntegerOp>>(*context);
+    SignOp::attachInterface<::PiecewiseConstantOpModel<SignOp>>(*context);
+
+    // Piecewise differentiable operations.
+    SelectOp::attachInterface<::SelectOpInterface>(*context);
+    AbsOp::attachInterface<::AbsOpInterface>(*context);
+    MaxOp::attachInterface<::ExtremumOpModel<MaxOp, GteOp>>(*context);
+    MinOp::attachInterface<::ExtremumOpModel<MinOp, LteOp>>(*context);
+    ModOp::attachInterface<::RemainderOpModel<ModOp, FloorOp>>(*context);
+    RemOp::attachInterface<::RemainderOpModel<RemOp, DivTruncOp>>(*context);
+
+    // Array operations.
+    ProductOp::attachInterface<::ProductOpInterface>(*context);
+    SumOp::attachInterface<::LinearUnaryOpModel<SumOp>>(*context);
+    TransposeOp::attachInterface<::LinearUnaryOpModel<TransposeOp>>(*context);
 
     // Control flow operations.
     IfOp::attachInterface<::IfOpInterface>(*context);

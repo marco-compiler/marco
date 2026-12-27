@@ -134,6 +134,27 @@ MatchingPass::getCachedVariableAccessAnalysis(EquationTemplateOp op) {
   return analysisManager.getCachedChildAnalysis<VariableAccessAnalysis>(op);
 }
 
+/// Check that the variable accesses of the equations can be computed, as the
+/// graphs built on the equations rely on them.
+static mlir::LogicalResult
+verifyEquationAccesses(llvm::ArrayRef<EquationInstanceOp> equationOps,
+                       mlir::SymbolTableCollection &symbolTableCollection) {
+  for (EquationInstanceOp equationOp : equationOps) {
+    llvm::SmallVector<VariableAccess> accesses;
+
+    if (mlir::failed(equationOp.getAccesses(accesses, symbolTableCollection))) {
+      // Not using emitOpError, which would attach the whole template as a
+      // note.
+      mlir::emitError(equationOp.getTemplate().getLoc())
+          << "the variable accesses of the equation can't be computed";
+
+      return mlir::failure();
+    }
+  }
+
+  return mlir::success();
+}
+
 mlir::LogicalResult MatchingPass::processModelOp(ModelOp modelOp) {
   VariableAccessAnalysis::IRListener variableAccessListener(*this);
   mlir::IRRewriter rewriter(&getContext(), &variableAccessListener);
@@ -147,6 +168,13 @@ mlir::LogicalResult MatchingPass::processModelOp(ModelOp modelOp) {
   // The symbol table collection to be used for caching.
   mlir::SymbolTableCollection symbolTableCollection;
 
+  if (mlir::failed(
+          verifyEquationAccesses(initialEquations, symbolTableCollection)) ||
+      mlir::failed(
+          verifyEquationAccesses(mainEquations, symbolTableCollection))) {
+    return mlir::failure();
+  }
+
   // Get the derivatives map.
   const DerivativesMap &derivativesMap = modelOp.getProperties().derivativesMap;
 
@@ -159,7 +187,7 @@ mlir::LogicalResult MatchingPass::processModelOp(ModelOp modelOp) {
 
     if (mlir::failed(match(rewriter, modelOp, initialEquations,
                            symbolTableCollection, matchableIndicesFn))) {
-      modelOp.emitError()
+      mlir::emitError(modelOp.getLoc())
           << "Matching failed for the 'initial conditions' model";
       return mlir::failure();
     }
@@ -199,7 +227,8 @@ mlir::LogicalResult MatchingPass::processModelOp(ModelOp modelOp) {
 
     if (mlir::failed(match(rewriter, modelOp, mainEquations,
                            symbolTableCollection, matchableIndicesFn))) {
-      modelOp.emitError() << "Matching failed for the 'main' model";
+      mlir::emitError(modelOp.getLoc())
+          << "Matching failed for the 'main' model";
       return mlir::failure();
     }
   }
@@ -427,17 +456,19 @@ MatchingPass::match(mlir::IRRewriter &rewriter, ModelOp modelOp,
   auto numberOfScalarVariables = matchingGraph->getNumberOfScalarVariables();
 
   if (numberOfScalarEquations < numberOfScalarVariables) {
-    modelOp.emitError() << "Underdetermined model. Found "
-                        << numberOfScalarEquations << " scalar equations and "
-                        << numberOfScalarVariables << " scalar variables.";
+    mlir::emitError(modelOp.getLoc())
+        << "Underdetermined model. Found " << numberOfScalarEquations
+        << " scalar equations and " << numberOfScalarVariables
+        << " scalar variables.";
 
     return mlir::failure();
   }
 
   if (numberOfScalarEquations > numberOfScalarVariables) {
-    modelOp.emitError() << "Overdetermined model. Found "
-                        << numberOfScalarEquations << " scalar equations and "
-                        << numberOfScalarVariables << " scalar variables.";
+    mlir::emitError(modelOp.getLoc())
+        << "Overdetermined model. Found " << numberOfScalarEquations
+        << " scalar equations and " << numberOfScalarVariables
+        << " scalar variables.";
 
     return mlir::failure();
   }
@@ -452,7 +483,7 @@ MatchingPass::match(mlir::IRRewriter &rewriter, ModelOp modelOp,
   llvm::SmallVector<MatchingSolution> matchingSolutions;
 
   if (!matchingGraph->match(matchingSolutions, matchingOptions)) {
-    modelOp.emitError()
+    mlir::emitError(modelOp.getLoc())
         << "Matching algorithm could not solve the matching problem";
 
     printMatchingGraph(*matchingGraph);

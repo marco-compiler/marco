@@ -153,14 +153,18 @@ createEquationTimeDerivative(mlir::RewriterBase &rewriter,
   }
 
   // Create the derivatives for the induction variables.
-  rewriter.setInsertionPointToStart(newTemplateOp.getBody());
+  auto argumentsOwner = mlir::cast<BlockArgumentDerivableOpInterface>(
+      newTemplateOp.getOperation());
 
-  for (mlir::Value induction : templateOp.getInductionVariables()) {
-    auto zero = rewriter.create<ConstantOp>(
-        induction.getLoc(), RealAttr::get(rewriter.getContext(), 0));
-
-    state.mapDerivative(induction, zero);
+  for (mlir::Value induction : newTemplateOp.getInductionVariables()) {
+    if (mlir::failed(argumentsOwner.createBlockArgumentTimeDerivative(
+            rewriter, symbolTables, state,
+            mlir::cast<mlir::BlockArgument>(induction)))) {
+      return nullptr;
+    }
   }
+
+  rewriter.setInsertionPointToEnd(newTemplateOp.getBody());
 
   for (mlir::Operation &op : templateOp.getOps()) {
     if (auto equationSidesOp = mlir::dyn_cast<EquationSidesOp>(op)) {

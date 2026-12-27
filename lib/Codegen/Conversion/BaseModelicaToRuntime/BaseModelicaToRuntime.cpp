@@ -148,12 +148,12 @@ void BaseModelicaToRuntimeConversionPass::runOnOperation() {
   moduleOp.walk([&](ModelOp modelOp) { modelOps.push_back(modelOp); });
 
   if (modelOps.empty()) {
-    moduleOp.emitError() << "no model found";
+    mlir::emitError(moduleOp.getLoc()) << "no model found";
     return signalPassFailure();
   }
 
   if (modelOps.size() > 1) {
-    moduleOp.emitError() << "more than one model found";
+    mlir::emitError(moduleOp.getLoc()) << "more than one model found";
     return signalPassFailure();
   }
 
@@ -319,7 +319,8 @@ mlir::LogicalResult BaseModelicaToRuntimeConversionPass::processModelOp(
   std::unique_ptr<marco::VariableFilter> variablesFilterInstance;
 
   if (!expectedVariablesFilter) {
-    getOperation().emitWarning(
+    mlir::emitWarning(
+        getOperation().getLoc(),
         "Invalid variables filter string. No filtering will take place.");
 
     variablesFilterInstance = std::make_unique<marco::VariableFilter>();

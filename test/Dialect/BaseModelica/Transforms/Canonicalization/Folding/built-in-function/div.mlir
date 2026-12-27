@@ -151,3 +151,63 @@ func.func @IntegerReal() -> (!bmodelica.real) {
     // CHECK: %[[cst:.*]] = bmodelica.constant #bmodelica<real 3.000000e+00>
     // CHECK: return %[[cst]]
 }
+
+// -----
+
+// CHECK-LABEL: @IntegerOperandsRealResult
+
+func.func @IntegerOperandsRealResult() -> (!bmodelica.real) {
+    %x = bmodelica.constant #bmodelica<int 7>
+    %y = bmodelica.constant #bmodelica<int 2>
+    %result = bmodelica.div_trunc %x, %y : !bmodelica.int, !bmodelica.int -> !bmodelica.real
+    return %result : !bmodelica.real
+
+    // CHECK: %[[cst:.*]] = bmodelica.constant #bmodelica<real 3.000000e+00>
+    // CHECK: return %[[cst]]
+}
+
+// -----
+
+// CHECK-LABEL: @RealOperandsIntegerResult
+
+func.func @RealOperandsIntegerResult() -> (!bmodelica.int) {
+    %x = bmodelica.constant #bmodelica<real 7.5>
+    %y = bmodelica.constant #bmodelica<real 2.0>
+    %result = bmodelica.div_trunc %x, %y : !bmodelica.real, !bmodelica.real -> !bmodelica.int
+    return %result : !bmodelica.int
+
+    // CHECK: %[[cst:.*]] = bmodelica.constant #bmodelica<int 3>
+    // CHECK: return %[[cst]]
+}
+
+// -----
+
+// COM: The division by zero is left to the runtime checks.
+
+// CHECK-LABEL: @IntegerZeroDivisor
+
+func.func @IntegerZeroDivisor() -> (!bmodelica.real) {
+    %x = bmodelica.constant #bmodelica<int 5>
+    %y = bmodelica.constant #bmodelica<int 0>
+    %result = bmodelica.div_trunc %x, %y : !bmodelica.int, !bmodelica.int -> !bmodelica.real
+    return %result : !bmodelica.real
+
+    // CHECK: %[[result:.*]] = bmodelica.div_trunc
+    // CHECK: return %[[result]]
+}
+
+// -----
+
+// COM: The division by zero is left to the runtime checks.
+
+// CHECK-LABEL: @RealZeroDivisor
+
+func.func @RealZeroDivisor() -> (!bmodelica.real) {
+    %x = bmodelica.constant #bmodelica<real 5.0>
+    %y = bmodelica.constant #bmodelica<real 0.0>
+    %result = bmodelica.div_trunc %x, %y : !bmodelica.real, !bmodelica.real -> !bmodelica.real
+    return %result : !bmodelica.real
+
+    // CHECK: %[[result:.*]] = bmodelica.div_trunc
+    // CHECK: return %[[result]]
+}

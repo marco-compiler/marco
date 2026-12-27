@@ -67,7 +67,7 @@ mlir::ModuleOp EngineBuilder::lowerToLLVM() const {
   pm.addPass(mlir::LLVM::createLLVMLegalizeForExportPass());
 
   if (mlir::failed(pm.run(loweredModule))) {
-    loweredModule.emitOpError() << "Failed to lower module to LLVM";
+    mlir::emitError(loweredModule.getLoc()) << "Failed to lower module to LLVM";
     return nullptr;
   }
 

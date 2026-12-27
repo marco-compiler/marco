@@ -530,8 +530,9 @@ static mlir::LogicalResult enumerateIterators(
     ForEquationOp loop = loops[depth];
 
     auto emitRangeError = [&]() {
-      return loop.emitError("can't evaluate the range of the for-equation "
-                            "containing connect-equations");
+      return mlir::emitError(loop.getLoc(),
+                             "can't evaluate the range of the for-equation "
+                             "containing connect-equations");
     };
 
     mlir::Value range = getLoopRange(loop);
@@ -598,9 +599,10 @@ static mlir::LogicalResult getLoopIndices(llvm::ArrayRef<ForEquationOp> loops,
 
         if (!evaluateLoopRange(innermost, interpreter,
                                dimensions.emplace_back())) {
-          return innermost.emitError("can't evaluate the range of the "
-                                     "for-equation containing "
-                                     "connect-equations");
+          return mlir::emitError(innermost.getLoc(),
+                                 "can't evaluate the range of the "
+                                 "for-equation containing "
+                                 "connect-equations");
         }
 
         addCombinations(dimensions, boxes);
@@ -641,8 +643,9 @@ mlir::LogicalResult ConnectionExpansionPass::resolveConnector(
   auto emitNonAffineError = [&]() {
     // TODO: enumerate the indices once Modelica expressions can be
     // evaluated.
-    return connectOp.emitError("non-affine indices in connect-equations are "
-                               "not supported yet");
+    return mlir::emitError(connectOp.getLoc(),
+                           "non-affine indices in connect-equations are "
+                           "not supported yet");
   };
 
   // Indices selected along each dimension of the last operation of the
@@ -698,7 +701,8 @@ mlir::LogicalResult ConnectionExpansionPass::resolveConnector(
       mlir::Operation *child = lookupChild(modelOp, refOp.getSimpleName());
 
       if (!child) {
-        return refOp.emitError("unknown component '") << refOp.getName() << "'";
+        return mlir::emitError(refOp.getLoc(), "unknown component '")
+               << refOp.getName() << "'";
       }
 
       addLevel(child);
@@ -712,7 +716,7 @@ mlir::LogicalResult ConnectionExpansionPass::resolveConnector(
                                    : nullptr;
 
       if (!child) {
-        return memberOp.emitError("unknown component '")
+        return mlir::emitError(memberOp.getLoc(), "unknown component '")
                << memberOp.getMember() << "'";
       }
 
@@ -824,7 +828,8 @@ mlir::LogicalResult ConnectionExpansionPass::resolveConnector(
         std::optional<int64_t> position = getIndexValue(element);
 
         if (!position) {
-          return subscriptOp.emitError("invalid index of the connector");
+          return mlir::emitError(subscriptOp.getLoc(),
+                                 "invalid index of the connector");
         }
 
         positions.push_back(*position);
@@ -895,8 +900,9 @@ mlir::LogicalResult ConnectionExpansionPass::addEdge(
         std::make_pair(rhs, edge.rhsAccess.get())}) {
     if (!vertex || !isAccessWithin(*accessFunction, edge.equationIndices,
                                    state.graph.getVertex(*vertex).indices)) {
-      return connectOp.emitError("the indices of the connectors are out of "
-                                 "bounds");
+      return mlir::emitError(connectOp.getLoc(),
+                             "the indices of the connectors are out of "
+                             "bounds");
     }
   }
 
@@ -927,8 +933,9 @@ ConnectionExpansionPass::processConnect(ExpansionState &state,
     auto forEquationOp = mlir::dyn_cast<ForEquationOp>(parentOp);
 
     if (!forEquationOp) {
-      return connectOp.emitError("connect-equations can only be nested in "
-                                 "for-equations after the instantiation");
+      return mlir::emitError(connectOp.getLoc(),
+                             "connect-equations can only be nested in "
+                             "for-equations after the instantiation");
     }
 
     loops.push_back(forEquationOp);
@@ -974,7 +981,8 @@ ConnectionExpansionPass::processConnect(ExpansionState &state,
           const ConnectorAccess &rhsAccess) -> mlir::LogicalResult {
     // The dimensions not selected by scalar indices are matched in order.
     if (lhsAccess.sliceSizes != rhsAccess.sliceSizes) {
-      return connectOp.emitError("the connectors have different sizes");
+      return mlir::emitError(connectOp.getLoc(),
+                             "the connectors have different sizes");
     }
 
     // Nothing is connected if a slice is empty.
@@ -1039,8 +1047,8 @@ ConnectionExpansionPass::processConnect(ExpansionState &state,
   llvm::ArrayRef<Leaf> rhsLeaves = getLeaves(state, rhs.op);
 
   if (lhsLeaves.size() != rhsLeaves.size()) {
-    return connectOp.emitError("the connectors have different "
-                               "structures");
+    return mlir::emitError(connectOp.getLoc(), "the connectors have different "
+                                               "structures");
   }
 
   for (const Leaf &lhsLeaf : lhsLeaves) {
@@ -1049,7 +1057,7 @@ ConnectionExpansionPass::processConnect(ExpansionState &state,
     });
 
     if (rhsLeaf == rhsLeaves.end()) {
-      return connectOp.emitError("the connector element '")
+      return mlir::emitError(connectOp.getLoc(), "the connector element '")
              << lhsLeaf.relativePath << "' is missing in the other connector";
     }
 
@@ -1060,7 +1068,7 @@ ConnectionExpansionPass::processConnect(ExpansionState &state,
     auto rhsKind = rhsVariable.op.getConnectorKind();
 
     if (lhsKind != rhsKind) {
-      return connectOp.emitError("the connector element '")
+      return mlir::emitError(connectOp.getLoc(), "the connector element '")
              << lhsLeaf.relativePath
              << "' has different prefixes in the two connectors";
     }
@@ -1072,7 +1080,7 @@ ConnectionExpansionPass::processConnect(ExpansionState &state,
         llvm::ArrayRef(rhsVariable.shape).drop_front(rhsLeaf->numPrefixDims);
 
     if (lhsRelativeShape != rhsRelativeShape) {
-      return connectOp.emitError("the connector element '")
+      return mlir::emitError(connectOp.getLoc(), "the connector element '")
              << lhsLeaf.relativePath
              << "' has different dimensions in the two connectors";
     }
@@ -1454,8 +1462,9 @@ mlir::LogicalResult ConnectionExpansionPass::processModelOp(ModelOp modelOp) {
       llvm::any_of(*modelOp.getBody(), [](mlir::Operation &op) {
         return mlir::isa<ComponentOp, ExtendsOp, ClassInterface>(op);
       })) {
-    return modelOp.emitError("the model must be instantiated before "
-                             "expanding its connections");
+    return mlir::emitError(modelOp.getLoc(),
+                           "the model must be instantiated before "
+                           "expanding its connections");
   }
 
   for (ConnectOp connectOp : connectOps) {

@@ -249,21 +249,30 @@ public:
           ScalarDependencyGraph scalarDependencyGraph(getContext());
           scalarDependencyGraph.addEquations(scalarEquationViews);
 
-          for (const auto &equationDescriptor :
-               scalarDependencyGraph.postOrder()) {
-            const auto &scalarEquation =
-                scalarDependencyGraph[equationDescriptor];
+          // The scalar equations may still depend cyclically on each other
+          // (e.g., x[i] depending on both x[i - 1] and x[i + 1]). Such
+          // equations must be kept together in the same SCC, as they can't
+          // be computed one after the other.
+          for (const auto &scalarSCC : scalarDependencyGraph.getSCCs()) {
+            bool isCycle = scalarSCC.size() > 1;
+            llvm::SmallVector<ScheduledEquation> scheduledEquations;
 
-            llvm::SmallVector<scheduling::Direction> directions(
-                scalarEquation.getProperty().getNumOfIterationVars(),
-                scheduling::Direction::Any);
+            for (const auto &equationDescriptor : scalarSCC) {
+              const auto &scalarEquation =
+                  scalarDependencyGraph[equationDescriptor];
 
-            ScheduledEquation scheduledEquation(
-                *scalarEquation.getProperty(),
-                IndexSet(MultidimensionalRange(scalarEquation.getIndex())),
-                directions);
+              llvm::SmallVector<scheduling::Direction> directions(
+                  scalarEquation.getProperty().getNumOfIterationVars(),
+                  isCycle ? scheduling::Direction::Unknown
+                          : scheduling::Direction::Any);
 
-            result.emplace_back(std::move(scheduledEquation));
+              scheduledEquations.push_back(ScheduledEquation(
+                  *scalarEquation.getProperty(),
+                  IndexSet(MultidimensionalRange(scalarEquation.getIndex())),
+                  directions));
+            }
+
+            result.emplace_back(std::move(scheduledEquations));
           }
         }
       } else {

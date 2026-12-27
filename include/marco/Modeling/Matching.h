@@ -1019,19 +1019,30 @@ private:
 
 template <typename VertexDescriptor>
 class Visits {
-  std::mutex mutex;
+  // The visits are kept in insertion order. Concurrent traversals must record
+  // their visits in separate instances, to be then merged in a deterministic
+  // order.
   llvm::MapVector<VertexDescriptor, IndexSet> visitedVariables;
   llvm::MapVector<VertexDescriptor, IndexSet> visitedEquations;
 
 public:
   void addVariableVisit(VertexDescriptor vertex, const IndexSet &indices) {
-    std::lock_guard lock(mutex);
     visitedVariables[vertex] += indices;
   }
 
   void addEquationVisit(VertexDescriptor vertex, const IndexSet &indices) {
-    std::lock_guard lock(mutex);
     visitedEquations[vertex] += indices;
+  }
+
+  /// Add the visits of another instance, in their insertion order.
+  void merge(const Visits &other) {
+    for (const auto &[vertex, indices] : other.visitedVariables) {
+      visitedVariables[vertex] += indices;
+    }
+
+    for (const auto &[vertex, indices] : other.visitedEquations) {
+      visitedEquations[vertex] += indices;
+    }
   }
 
   auto getVisitedVariables() const { return visitedVariables.getArrayRef(); }
@@ -1117,6 +1128,12 @@ public:
       result::MatchingSolution<EquationProperty, VariableProperty>;
 
 private:
+  /// The matches of the edges and of the vertices, in the order of the graph.
+  struct MatchesSnapshot {
+    llvm::SmallVector<MCIM> edges;
+    llvm::SmallVector<IndexSet> vertices;
+  };
+
   mlir::MLIRContext *context;
   std::unique_ptr<Graph> graph;
 
@@ -1474,10 +1491,21 @@ public:
   }
 
 protected:
+  /// The indices matched through an access function.
+  struct AccessMatch {
+    std::unique_ptr<AccessFunction> accessFunction;
+    IndexSet equationIndices;
+    IndexSet variableIndices;
+  };
+
+  /// The matches of each equation and variable, kept separate for each access
+  /// function. The indices matched through different access functions can't
+  /// be merged, as no access would then map the equation indices to the
+  /// variable ones.
   using MatchingSolutions =
       llvm::MapVector<typename Equation::Id::BaseId,
                       llvm::MapVector<typename Variable::Id::BaseId,
-                                      std::pair<IndexSet, IndexSet>>>;
+                                      llvm::SmallVector<AccessMatch, 1>>>;
 
 public:
   /// Compute a maximum matching between variables and equations.
@@ -1496,8 +1524,10 @@ public:
 
     for (const auto &equation : matchingSolutions) {
       for (const auto &variable : equation.second) {
-        result.emplace_back(equation.first, variable.second.first,
-                            variable.first, variable.second.second);
+        for (const AccessMatch &match : variable.second) {
+          result.emplace_back(equation.first, match.equationIndices,
+                              variable.first, match.variableIndices);
+        }
       }
     }
 
@@ -1526,11 +1556,15 @@ private:
       }
     }
 
-    // Apply the generic matching algorithm.
+    // Apply the generic matching algorithm, starting from the matches chosen
+    // by the heuristic.
+    unmatchedGraph.matchGreedily();
+
     if (!unmatchedGraph.applyHK()) {
       return false;
     }
 
+    unmatchedGraph.mergeSplitMatches();
     unmatchedGraph.collectMatches(matchingSolutions);
     return true;
   }
@@ -1590,10 +1624,55 @@ private:
       auto equationId = equation.getId().getBaseId();
       auto variableId = variable.getId().getBaseId();
 
-      auto &match = result[equationId][variableId];
-      match.first += edge.getMatched().flattenColumns();
-      match.second += edge.getMatched().flattenRows();
+      auto &matches = result[equationId][variableId];
+
+      for (auto &split : splitMatchesByAccess(edge)) {
+        const AccessFunction *accessFunction = split.first;
+        const MCIM &related = split.second;
+
+        auto matchIt = llvm::find_if(matches, [&](const AccessMatch &match) {
+          return *match.accessFunction == *accessFunction;
+        });
+
+        if (matchIt == matches.end()) {
+          matches.push_back({accessFunction->clone(), {}, {}});
+          matchIt = std::prev(matches.end());
+        }
+
+        matchIt->equationIndices += related.flattenColumns();
+        matchIt->variableIndices += related.flattenRows();
+      }
     }
+  }
+
+  /// Split the indices matched through an edge according to the access
+  /// functions relating them.
+  static llvm::SmallVector<std::pair<const AccessFunction *, MCIM>>
+  splitMatchesByAccess(const Edge &edge) {
+    llvm::SmallVector<std::pair<const AccessFunction *, MCIM>> result;
+    MCIM remaining = edge.getMatched();
+
+    for (const AccessFunction &accessFunction : edge.getAccessFunctions()) {
+      if (remaining.empty()) {
+        break;
+      }
+
+      MCIM incidence(remaining.getEquationSpace(),
+                     remaining.getVariableSpace());
+
+      incidence.apply(accessFunction);
+      MCIM related = remaining.intersect(incidence);
+
+      if (!related.empty()) {
+        remaining -= related;
+        result.emplace_back(&accessFunction, std::move(related));
+      }
+    }
+
+    assert(remaining.empty() &&
+           "Matched indices not related by any access function");
+
+    return result;
   }
 
 protected:
@@ -1831,6 +1910,51 @@ protected:
     getBaseGraph()[edge].setVisibility(false);
   }
 
+  VertexDescriptor getOppositeVertex(EdgeDescriptor edge,
+                                     VertexDescriptor vertex) const {
+    return edge.from == vertex ? edge.to : edge.from;
+  }
+
+  /// Add a match to an edge and to its vertices.
+  void addMatch(EdgeDescriptor edgeDescriptor, const MCIM &match) {
+    if (match.empty()) {
+      return;
+    }
+
+    VertexDescriptor equationDescriptor = isEquation(edgeDescriptor.from)
+                                              ? edgeDescriptor.from
+                                              : edgeDescriptor.to;
+
+    getBaseGraph()[edgeDescriptor].addMatch(match);
+
+    getEquationFromDescriptor(equationDescriptor)
+        .addMatch(match.flattenColumns());
+
+    getVariableFromDescriptor(
+        getOppositeVertex(edgeDescriptor, equationDescriptor))
+        .addMatch(match.flattenRows());
+  }
+
+  /// Remove a match from an edge and from its vertices.
+  void removeMatch(EdgeDescriptor edgeDescriptor, MCIM match) {
+    if (match.empty()) {
+      return;
+    }
+
+    VertexDescriptor equationDescriptor = isEquation(edgeDescriptor.from)
+                                              ? edgeDescriptor.from
+                                              : edgeDescriptor.to;
+
+    getBaseGraph()[edgeDescriptor].removeMatch(match);
+
+    getEquationFromDescriptor(equationDescriptor)
+        .removeMatch(match.flattenColumns());
+
+    getVariableFromDescriptor(
+        getOppositeVertex(edgeDescriptor, equationDescriptor))
+        .removeMatch(match.flattenRows());
+  }
+
 private:
   /// Apply the simplification algorithm in order to perform all
   /// the obligatory matches, that is the variables and equations
@@ -1891,6 +2015,15 @@ private:
         // algorithm.
 
         LLVM_DEBUG(llvm::dbgs() << "First vertex not visible\n");
+        continue;
+      }
+
+      if (getVertexVisibilityDegreeUpTo(v1, 1) == 0) {
+        // The current node had only one incident edge when it became a
+        // candidate, but the edge has been removed by the simplifications
+        // performed in the previous iterations, while the node still has
+        // unmatched indices. The matching then fails in the next phases.
+        LLVM_DEBUG(llvm::dbgs() << "First vertex without visible edges\n");
         continue;
       }
 
@@ -2009,22 +2142,210 @@ protected:
   /// edges (which would make the matching process to fail in aby case).
   virtual void
   collectSimplifiableNodes(std::list<VertexDescriptor> &nodes) const {
-    std::mutex resultMutex;
+    // The degrees are computed in parallel, but the candidates are collected
+    // in the order of the vertices, so that the leaf matching does not depend
+    // on the scheduling of the threads.
+    llvm::SmallVector<VertexDescriptor> vertices(getBaseGraph().verticesBegin(),
+                                                 getBaseGraph().verticesEnd());
 
-    auto collectFn = [&](VertexDescriptor vertex) {
-      size_t incidentEdges = getVertexVisibilityDegreeUpTo(vertex, 2);
+    llvm::SmallVector<char> isLeaf(vertices.size(), 0);
 
-      if (incidentEdges == 1) {
-        std::lock_guard<std::mutex> resultLockGuard(resultMutex);
-        nodes.push_back(vertex);
+    mlir::parallelFor(getContext(), 0, vertices.size(), [&](size_t i) {
+      isLeaf[i] = getVertexVisibilityDegreeUpTo(vertices[i], 2) == 1;
+    });
+
+    for (size_t i = 0, e = vertices.size(); i < e; ++i) {
+      if (isLeaf[i]) {
+        nodes.push_back(vertices[i]);
       }
-    };
-
-    mlir::parallelForEach(getContext(), getBaseGraph().verticesBegin(),
-                          getBaseGraph().verticesEnd(), collectFn);
+    }
   }
 
 private:
+  /// The maximum number of candidate variable indices for which a scalar
+  /// equation is matched by the heuristic.
+  static constexpr size_t maxGreedyCandidates = 16;
+
+  /// Choose an initial matching for the augmenting paths, which can still
+  /// change it. The equations are visited in order of increasing number of
+  /// indices, so that the scalar ones, as the ones at the boundaries of the
+  /// arrays, are matched before the array equations involving the same
+  /// variables:
+  /// - a scalar equation is matched with its candidate variable index having
+  ///   the fewest candidate equations, in order to leave the other ones to the
+  ///   equations needing them;
+  /// - an array equation is matched only through an access function relating
+  ///   all its indices to distinct unmatched indices of a variable, so that it
+  ///   is not split among different accesses.
+  void matchGreedily() {
+    llvm::SmallVector<VertexDescriptor> equations(getEquationsBeginIt(),
+                                                  getEquationsEndIt());
+
+    llvm::stable_sort(
+        equations, [&](VertexDescriptor lhs, VertexDescriptor rhs) {
+          return getEquationFromDescriptor(lhs).getUnmatched().size() <
+                 getEquationFromDescriptor(rhs).getUnmatched().size();
+        });
+
+    for (VertexDescriptor equationDescriptor : equations) {
+      const Equation &equation = getEquationFromDescriptor(equationDescriptor);
+      size_t numOfUnmatched = equation.getUnmatched().size();
+
+      if (numOfUnmatched == 1) {
+        matchScalarEquationGreedily(equationDescriptor);
+      } else if (numOfUnmatched > 1) {
+        matchArrayEquationGreedily(equationDescriptor);
+      }
+    }
+
+    LLVM_DEBUG({
+      llvm::dbgs() << "Greedy matching completed\n";
+      dump(llvm::dbgs());
+    });
+  }
+
+  void matchScalarEquationGreedily(VertexDescriptor equationDescriptor) {
+    Equation &equation = getEquationFromDescriptor(equationDescriptor);
+    Point equationIndex = *equation.getUnmatched().begin();
+
+    struct Candidate {
+      EdgeDescriptor edge;
+      VertexDescriptor variable;
+      Point index;
+    };
+
+    llvm::SmallVector<Candidate> candidates;
+
+    for (EdgeDescriptor edgeDescriptor : llvm::make_range(
+             edgesBegin(equationDescriptor), edgesEnd(equationDescriptor))) {
+      VertexDescriptor variableDescriptor =
+          getOppositeVertex(edgeDescriptor, equationDescriptor);
+
+      const Variable &variable = getVariableFromDescriptor(variableDescriptor);
+      const Edge &edge = getBaseGraph()[edgeDescriptor];
+
+      for (const AccessFunction &accessFunction : edge.getAccessFunctions()) {
+        IndexSet indices = accessFunction.map(equationIndex)
+                               .intersect(variable.getUnmatched());
+
+        if (candidates.size() + indices.size() > maxGreedyCandidates) {
+          return;
+        }
+
+        for (Point index : indices) {
+          if (llvm::none_of(candidates, [&](const Candidate &candidate) {
+                return candidate.variable == variableDescriptor &&
+                       candidate.index == index;
+              })) {
+            candidates.push_back({edgeDescriptor, variableDescriptor, index});
+          }
+        }
+      }
+    }
+
+    std::optional<Candidate> best;
+    size_t bestDegree = 0;
+
+    for (const Candidate &candidate : candidates) {
+      size_t degree =
+          getNumberOfCandidateEquations(candidate.variable, candidate.index);
+
+      if (!best || degree < bestDegree) {
+        best = candidate;
+        bestDegree = degree;
+      }
+    }
+
+    if (!best) {
+      return;
+    }
+
+    Edge &edge = getBaseGraph()[best->edge];
+    MCIM match(edge.getMatched().getEquationSpace(),
+               edge.getMatched().getVariableSpace());
+
+    match.set(equationIndex, best->index);
+    addMatch(best->edge, match);
+  }
+
+  /// Get the number of unmatched equation indices that may be matched with a
+  /// variable index. The ones accessing many indices at once, as in 'sum(x)',
+  /// are all counted if they access the given one.
+  size_t getNumberOfCandidateEquations(VertexDescriptor variableDescriptor,
+                                       const Point &variableIndex) const {
+    size_t result = 0;
+    IndexSet variableIndices{llvm::ArrayRef<Point>(variableIndex)};
+
+    for (EdgeDescriptor edgeDescriptor : llvm::make_range(
+             edgesBegin(variableDescriptor), edgesEnd(variableDescriptor))) {
+      const Equation &equation = getEquationFromDescriptor(
+          getOppositeVertex(edgeDescriptor, variableDescriptor));
+
+      const Edge &edge = getBaseGraph()[edgeDescriptor];
+
+      for (const AccessFunction &accessFunction : edge.getAccessFunctions()) {
+        if (accessFunction.isAffine()) {
+          result += accessFunction
+                        .inverseMap(variableIndices, equation.getUnmatched())
+                        .size();
+        } else if (accessFunction.map(equation.getUnmatched())
+                       .contains(variableIndex)) {
+          result += equation.getUnmatched().size();
+        }
+      }
+    }
+
+    return result;
+  }
+
+  void matchArrayEquationGreedily(VertexDescriptor equationDescriptor) {
+    Equation &equation = getEquationFromDescriptor(equationDescriptor);
+    IndexSet equationIndices = equation.getUnmatched();
+
+    for (EdgeDescriptor edgeDescriptor : llvm::make_range(
+             edgesBegin(equationDescriptor), edgesEnd(equationDescriptor))) {
+      VertexDescriptor variableDescriptor =
+          getOppositeVertex(edgeDescriptor, equationDescriptor);
+
+      const Variable &variable = getVariableFromDescriptor(variableDescriptor);
+      Edge &edge = getBaseGraph()[edgeDescriptor];
+
+      for (const AccessFunction &accessFunction : edge.getAccessFunctions()) {
+        if (auto match = getWholeMatch(edge, accessFunction, equationIndices,
+                                       variable.getUnmatched())) {
+          addMatch(edgeDescriptor, *match);
+          return;
+        }
+      }
+    }
+  }
+
+  /// Get the match relating all the given equation indices, through an access
+  /// function, to distinct indices among the available variable ones.
+  static std::optional<MCIM> getWholeMatch(const Edge &edge,
+                                           const AccessFunction &accessFunction,
+                                           const IndexSet &equationIndices,
+                                           const IndexSet &variableIndices) {
+    // Affine access functions map each equation index to a single variable
+    // index.
+    if (!accessFunction.isAffine()) {
+      return std::nullopt;
+    }
+
+    IndexSet accessedIndices = accessFunction.map(equationIndices);
+
+    if (accessedIndices.size() != equationIndices.size() ||
+        !variableIndices.contains(accessedIndices)) {
+      return std::nullopt;
+    }
+
+    MCIM match(edge.getMatched().getEquationSpace(),
+               edge.getMatched().getVariableSpace());
+
+    match.apply(equationIndices, accessFunction);
+    return match;
+  }
+
   /// Apply an array-aware variant of the Hopcroft-Karp algorithm.
   /// Returns true if a full match is obtained.
   bool applyHK() {
@@ -2062,35 +2383,41 @@ private:
 
 protected:
   void collectTraversableEdges(TraversableEdges &traversableEdges) const {
-    std::mutex mutex;
+    // The edges are inspected in parallel, but inserted in the order of the
+    // edges. The insertion order determines the order in which the augmenting
+    // paths are explored, and thus must not depend on the thread scheduling.
+    llvm::SmallVector<EdgeDescriptor> edges(edgesBegin(), edgesEnd());
 
-    mlir::parallelForEach(
-        getContext(), edgesBegin(), edgesEnd(),
-        [&](EdgeDescriptor edgeDescriptor) {
-          const Edge &edge = getBaseGraph()[edgeDescriptor];
+    // For each edge, whether it has matched and unmatched indices.
+    llvm::SmallVector<std::pair<char, char>> status(edges.size());
 
-          if (isEquation(edgeDescriptor.from)) {
-            if (!edge.getMatched().empty()) {
-              std::lock_guard lock(mutex);
-              traversableEdges[edgeDescriptor.to].insert(edgeDescriptor);
-            }
+    mlir::parallelFor(getContext(), 0, edges.size(), [&](size_t i) {
+      const Edge &edge = getBaseGraph()[edges[i]];
+      status[i] = {!edge.getMatched().empty(), !edge.getUnmatched().empty()};
+    });
 
-            if (!edge.getUnmatched().empty()) {
-              std::lock_guard lock(mutex);
-              traversableEdges[edgeDescriptor.from].insert(edgeDescriptor);
-            }
-          } else {
-            if (!edge.getMatched().empty()) {
-              std::lock_guard lock(mutex);
-              traversableEdges[edgeDescriptor.from].insert(edgeDescriptor);
-            }
+    for (size_t i = 0, e = edges.size(); i < e; ++i) {
+      EdgeDescriptor edgeDescriptor = edges[i];
+      auto [hasMatched, hasUnmatched] = status[i];
 
-            if (!edge.getUnmatched().empty()) {
-              std::lock_guard lock(mutex);
-              traversableEdges[edgeDescriptor.to].insert(edgeDescriptor);
-            }
-          }
-        });
+      if (isEquation(edgeDescriptor.from)) {
+        if (hasMatched) {
+          traversableEdges[edgeDescriptor.to].insert(edgeDescriptor);
+        }
+
+        if (hasUnmatched) {
+          traversableEdges[edgeDescriptor.from].insert(edgeDescriptor);
+        }
+      } else {
+        if (hasMatched) {
+          traversableEdges[edgeDescriptor.from].insert(edgeDescriptor);
+        }
+
+        if (hasUnmatched) {
+          traversableEdges[edgeDescriptor.to].insert(edgeDescriptor);
+        }
+      }
+    }
   }
 
 private:
@@ -2275,107 +2602,110 @@ protected:
     // For each traversed node, keep track of the indices that have already
     // been traversed by some augmenting path. A new candidate path can be
     // accepted only if it does not traverse any of them.
+    //
+    // The flows of the candidate paths are computed in parallel, as they do
+    // not depend on each other. The paths are then accepted in the order of
+    // the candidates, so that, among overlapping paths, the accepted one does
+    // not depend on the thread scheduling.
+    struct CandidateInfo {
+      std::list<Flow> flows;
+
+      // The indices touched by each step, from the end of the path to its
+      // beginning.
+      llvm::SmallVector<std::pair<VertexDescriptor, IndexSet>> touched;
+    };
+
+    llvm::SmallVector<CandidateInfo> candidates(candidatePaths.size());
+
+    mlir::parallelFor(getContext(), 0, candidatePaths.size(), [&](size_t i) {
+      const std::shared_ptr<BFSStep> &pathEnd = candidatePaths[i];
+      CandidateInfo &candidate = candidates[i];
+
+      // All the candidate paths consist in at least two nodes by
+      // construction
+      assert(pathEnd->hasPrevious());
+
+      const BFSStep *curStep = pathEnd.get();
+      MCIM map = curStep->getMappedFlow();
+
+      while (curStep) {
+        if (curStep->hasPrevious()) {
+          if (!candidate.flows.empty()) {
+            // Restrict the flow
+            const auto &prevMap = candidate.flows.front().delta;
+
+            if (isVariable(curStep->getNode())) {
+              map =
+                  curStep->getMappedFlow().filterColumns(prevMap.flattenRows());
+            } else {
+              map =
+                  curStep->getMappedFlow().filterRows(prevMap.flattenColumns());
+            }
+          }
+
+          candidate.flows.emplace(candidate.flows.begin(), getBaseGraph(),
+                                  curStep->getPrevious()->getNode(),
+                                  curStep->getEdge(), map);
+        }
+
+        candidate.touched.emplace_back(curStep->getNode(),
+                                       isVariable(curStep->getNode())
+                                           ? map.flattenRows()
+                                           : map.flattenColumns());
+
+        // Move backwards inside the candidate augmenting path.
+        curStep = curStep->getPrevious();
+      }
+    });
+
     llvm::DenseMap<VertexDescriptor, IndexSet> visited;
-    std::mutex mutex;
 
-    mlir::parallelForEach(
-        getContext(), candidatePaths,
-        [&](const std::shared_ptr<BFSStep> &pathEnd) {
-          LLVM_DEBUG({
-            llvm::dbgs() << "Candidate augmenting path: ";
-            pathEnd->dump(llvm::dbgs());
-            llvm::dbgs() << "\n";
-          });
+    for (size_t i = 0, e = candidatePaths.size(); i < e; ++i) {
+      LLVM_DEBUG({
+        llvm::dbgs() << "Candidate augmenting path: ";
+        candidatePaths[i]->dump(llvm::dbgs());
+        llvm::dbgs() << "\n";
+      });
 
-          // All the candidate paths consist in at least two nodes by
-          // construction
-          assert(pathEnd->hasPrevious());
+      CandidateInfo &candidate = candidates[i];
 
-          std::list<Flow> flows;
+      // The path's validity is unknown, so we must avoid polluting the
+      // list of visited scalar nodes. If the path will be marked as valid,
+      // then the new visits will be merged with the already found ones.
+      llvm::DenseMap<VertexDescriptor, IndexSet> newVisits;
+      bool validPath = true;
 
-          // The path's validity is unknown, so we must avoid polluting the
-          // list of visited scalar nodes. If the path will be marked as valid,
-          // then the new visits will be merged with the already found ones.
-          llvm::DenseMap<VertexDescriptor, IndexSet> newVisits;
-
-          const BFSStep *curStep = pathEnd.get();
-          MCIM map = curStep->getMappedFlow();
-          bool validPath = true;
-
-          while (curStep && validPath) {
-            if (curStep->hasPrevious()) {
-              if (!flows.empty()) {
-                // Restrict the flow
-                const auto &prevMap = flows.front().delta;
-
-                if (isVariable(curStep->getNode())) {
-                  map = curStep->getMappedFlow().filterColumns(
-                      prevMap.flattenRows());
-                } else {
-                  map = curStep->getMappedFlow().filterRows(
-                      prevMap.flattenColumns());
-                }
-              }
-
-              flows.emplace(flows.begin(), getBaseGraph(),
-                            curStep->getPrevious()->getNode(),
-                            curStep->getEdge(), map);
-            }
-
-            IndexSet touchedIndices = isVariable(curStep->getNode())
-                                          ? map.flattenRows()
-                                          : map.flattenColumns();
-
-            // Early check for path validity.
-            std::lock_guard lock(mutex);
-
-            if (auto it = visited.find(curStep->getNode());
-                it != visited.end()) {
-              if (touchedIndices.overlaps(it->second)) {
-                // Discard the current path, as it overlaps with another one.
-                validPath = false;
-              } else {
-                newVisits[curStep->getNode()] += touchedIndices;
-              }
-            } else {
-              newVisits[curStep->getNode()] = std::move(touchedIndices);
-            }
-
-            // Move backwards inside the candidate augmenting path.
-            curStep = curStep->getPrevious();
+      for (auto &[node, touchedIndices] : candidate.touched) {
+        // Early check for path validity.
+        if (auto it = visited.find(node); it != visited.end()) {
+          if (touchedIndices.overlaps(it->second)) {
+            // Discard the current path, as it overlaps with another one.
+            validPath = false;
+            break;
           }
 
-          LLVM_DEBUG({
-            if (validPath) {
-              llvm::dbgs() << "Accepted path\n";
-            } else {
-              llvm::dbgs() << "Discarded path\n";
-            }
-          });
+          newVisits[node] += touchedIndices;
+        } else {
+          newVisits[node] = std::move(touchedIndices);
+        }
+      }
 
-          std::lock_guard lock(mutex);
+      LLVM_DEBUG({
+        if (validPath) {
+          llvm::dbgs() << "Accepted path\n";
+        } else {
+          llvm::dbgs() << "Discarded path\n";
+        }
+      });
 
-          if (validPath) {
-            // Check for path validity.
-            for (auto &newVisit : newVisits) {
-              if (auto it = visited.find(newVisit.first); it != visited.end()) {
-                if (newVisit.second.overlaps(it->second)) {
-                  // Discard the current path, as it overlaps with another one.
-                  validPath = false;
-                  break;
-                }
-              }
-            }
-          }
+      if (validPath) {
+        augmentingPaths.emplace_back(std::move(candidate.flows));
 
-          if (validPath) {
-            augmentingPaths.emplace_back(std::move(flows));
-
-            for (auto &newVisit : newVisits) {
-              visited[newVisit.first] += newVisit.second;
-            }
-          }
-        });
+        for (auto &newVisit : newVisits) {
+          visited[newVisit.first] += newVisit.second;
+        }
+      }
+    }
   }
 
   std::vector<std::shared_ptr<BFSStep>>
@@ -2397,34 +2727,41 @@ protected:
     std::vector<std::shared_ptr<BFSStep>> paths;
 
     // Breadth-first search.
-    std::mutex newFrontierMutex;
-    std::mutex pathsMutex;
-
     while (!frontier.empty() && paths.empty()) {
       Frontier newFrontier;
       sortFrontier(frontier);
       LLVM_DEBUG(frontier.dump(llvm::dbgs()));
 
-      auto stepFn = [&](const std::shared_ptr<BFSStep> &step) {
-        std::vector<std::shared_ptr<BFSStep>> localFrontier;
-        std::vector<std::shared_ptr<BFSStep>> localPaths;
+      // Each step of the frontier is expanded in parallel into its own slot.
+      // The slots are then merged in the order of the frontier, so that the
+      // new frontier and the candidate paths do not depend on the thread
+      // scheduling.
+      llvm::SmallVector<std::vector<std::shared_ptr<BFSStep>>> localFrontiers(
+          frontier.size());
 
-        expandFrontier(step, traversableEdges, localFrontier, localPaths,
-                       visits);
+      llvm::SmallVector<std::vector<std::shared_ptr<BFSStep>>> localPaths(
+          frontier.size());
 
-        if (!localFrontier.empty()) {
-          std::lock_guard<std::mutex> lock(newFrontierMutex);
-          llvm::append_range(newFrontier, std::move(localFrontier));
-        }
-
-        if (!localPaths.empty()) {
-          std::lock_guard<std::mutex> lock(pathsMutex);
-          llvm::append_range(paths, std::move(localPaths));
-        }
-      };
+      llvm::SmallVector<Visits> localVisits(visits ? frontier.size() : 0);
 
       LLVM_DEBUG(llvm::dbgs() << "Expanding the frontier\n");
-      mlir::parallelForEach(getContext(), frontier, stepFn);
+
+      mlir::parallelFor(getContext(), 0, frontier.size(), [&](size_t i) {
+        expandFrontier(frontier.at(i), traversableEdges, localFrontiers[i],
+                       localPaths[i], visits ? &localVisits[i] : nullptr);
+      });
+
+      for (size_t i = 0, e = frontier.size(); i < e; ++i) {
+        for (auto &step : localFrontiers[i]) {
+          newFrontier.push_back(std::move(step));
+        }
+
+        llvm::append_range(paths, std::move(localPaths[i]));
+
+        if (visits) {
+          visits->merge(localVisits[i]);
+        }
+      }
 
       // Set the new frontier for the next iteration.
       frontier = std::move(newFrontier);
@@ -2436,21 +2773,18 @@ protected:
 
 private:
   void getInitialFrontier(Frontier &frontier) const {
-    std::mutex mutex;
+    // Collect the steps in the order of the equations, so that the BFS does
+    // not depend on the thread scheduling.
+    for (VertexDescriptor equationDescriptor :
+         llvm::make_range(getEquationsBeginIt(), getEquationsEndIt())) {
+      const Equation &equation = getEquationFromDescriptor(equationDescriptor);
 
-    mlir::parallelForEach(
-        getContext(), getEquationsBeginIt(), getEquationsEndIt(),
-        [&](VertexDescriptor equationDescriptor) {
-          const Equation &equation =
-              getEquationFromDescriptor(equationDescriptor);
-
-          if (const IndexSet &unmatchedEquations = equation.getUnmatched();
-              !unmatchedEquations.empty()) {
-            std::lock_guard lock(mutex);
-            frontier.emplace_back(getBaseGraph(), equationDescriptor,
-                                  std::move(unmatchedEquations));
-          }
-        });
+      if (const IndexSet &unmatchedEquations = equation.getUnmatched();
+          !unmatchedEquations.empty()) {
+        frontier.emplace_back(getBaseGraph(), equationDescriptor,
+                              unmatchedEquations);
+      }
+    }
   }
 
   static void sortFrontier(Frontier &frontier) {
@@ -2706,6 +3040,160 @@ private:
                               << " @ " << indices << "\n");
 
       visits.addEquationVisit(node, indices);
+    }
+  }
+
+  /// Rematch each equation whose indices are matched with a variable through
+  /// different access functions, so that all of them are matched through a
+  /// single one. The new match is kept only if the augmenting paths can then
+  /// complete the matching without splitting the equation again and without
+  /// increasing the splits in the whole graph, as they may split other
+  /// equations. The equations are visited again as long as the number of
+  /// splits decreases, as a rematch may split an equation visited before.
+  void mergeSplitMatches() {
+    llvm::SmallVector<VertexDescriptor> equations(getEquationsBeginIt(),
+                                                  getEquationsEndIt());
+
+    size_t numOfSplits = getNumberOfSplits();
+    size_t previousNumOfSplits;
+
+    do {
+      previousNumOfSplits = numOfSplits;
+
+      for (VertexDescriptor equationDescriptor : equations) {
+        llvm::SmallVector<EdgeDescriptor> edges(edgesBegin(equationDescriptor),
+                                                edgesEnd(equationDescriptor));
+
+        for (EdgeDescriptor edgeDescriptor : edges) {
+          if (splitMatchesByAccess(getBaseGraph()[edgeDescriptor]).size() > 1 &&
+              mergeSplitMatches(equationDescriptor, edgeDescriptor,
+                                numOfSplits)) {
+            break;
+          }
+        }
+      }
+    } while (numOfSplits != 0 && numOfSplits < previousNumOfSplits);
+  }
+
+  bool mergeSplitMatches(VertexDescriptor equationDescriptor,
+                         EdgeDescriptor edgeDescriptor, size_t &numOfSplits) {
+    VertexDescriptor variableDescriptor =
+        getOppositeVertex(edgeDescriptor, equationDescriptor);
+
+    IndexSet equationIndices =
+        getEquationFromDescriptor(equationDescriptor).getIndices();
+
+    IndexSet variableIndices =
+        getVariableFromDescriptor(variableDescriptor).getIndices();
+
+    llvm::SmallVector<const AccessFunction *> accessFunctions(llvm::map_range(
+        getBaseGraph()[edgeDescriptor].getAccessFunctions(),
+        [](const AccessFunction &accessFunction) { return &accessFunction; }));
+
+    for (const AccessFunction *accessFunction : accessFunctions) {
+      auto match =
+          getWholeMatch(getBaseGraph()[edgeDescriptor], *accessFunction,
+                        equationIndices, variableIndices);
+
+      if (!match) {
+        continue;
+      }
+
+      MatchesSnapshot snapshot = saveMatches();
+
+      // Unmatch the equation and the variable indices of the new match.
+      for (EdgeDescriptor edge : llvm::make_range(
+               edgesBegin(equationDescriptor), edgesEnd(equationDescriptor))) {
+        removeMatch(edge, getBaseGraph()[edge].getMatched());
+      }
+
+      IndexSet newVariableMatch = match->flattenRows();
+
+      for (EdgeDescriptor edge : llvm::make_range(
+               edgesBegin(variableDescriptor), edgesEnd(variableDescriptor))) {
+        removeMatch(edge, getBaseGraph()[edge].getMatched().filterColumns(
+                              newVariableMatch));
+      }
+
+      addMatch(edgeDescriptor, *match);
+
+      if (applyHK() &&
+          splitMatchesByAccess(getBaseGraph()[edgeDescriptor]).size() == 1) {
+        size_t newNumOfSplits = getNumberOfSplits();
+
+        if (newNumOfSplits <= numOfSplits) {
+          numOfSplits = newNumOfSplits;
+
+          LLVM_DEBUG({
+            llvm::dbgs() << "Split matches merged\n";
+            dump(llvm::dbgs());
+          });
+
+          return true;
+        }
+      }
+
+      restoreMatches(snapshot);
+    }
+
+    return false;
+  }
+
+  /// Get the number of additional access functions through which the
+  /// equations are matched with the variables, over all the edges.
+  size_t getNumberOfSplits() const {
+    size_t result = 0;
+
+    for (EdgeDescriptor edge : llvm::make_range(edgesBegin(), edgesEnd())) {
+      size_t numOfAccesses = splitMatchesByAccess(getBaseGraph()[edge]).size();
+
+      if (numOfAccesses > 1) {
+        result += numOfAccesses - 1;
+      }
+    }
+
+    return result;
+  }
+
+  MatchesSnapshot saveMatches() const {
+    MatchesSnapshot snapshot;
+
+    for (EdgeDescriptor edge : llvm::make_range(edgesBegin(), edgesEnd())) {
+      snapshot.edges.push_back(getBaseGraph()[edge].getMatched());
+    }
+
+    for (VertexDescriptor vertex : llvm::make_range(
+             getBaseGraph().verticesBegin(), getBaseGraph().verticesEnd())) {
+      snapshot.vertices.push_back(
+          std::visit([](const auto &obj) { return obj.getMatched(); },
+                     getBaseGraph()[vertex]));
+    }
+
+    return snapshot;
+  }
+
+  void restoreMatches(const MatchesSnapshot &snapshot) {
+    for (auto [edgeDescriptor, matched] : llvm::zip(
+             llvm::make_range(edgesBegin(), edgesEnd()), snapshot.edges)) {
+      Edge &edge = getBaseGraph()[edgeDescriptor];
+      MCIM oldMatched = edge.getMatched();
+      edge.removeMatch(oldMatched);
+      edge.addMatch(matched);
+    }
+
+    for (auto [vertex, matched] :
+         llvm::zip(llvm::make_range(getBaseGraph().verticesBegin(),
+                                    getBaseGraph().verticesEnd()),
+                   snapshot.vertices)) {
+      const IndexSet &matchedIndices = matched;
+
+      std::visit(
+          [&](auto &obj) {
+            IndexSet oldMatched = obj.getMatched();
+            obj.removeMatch(oldMatched);
+            obj.addMatch(matchedIndices);
+          },
+          getBaseGraph()[vertex]);
     }
   }
 };

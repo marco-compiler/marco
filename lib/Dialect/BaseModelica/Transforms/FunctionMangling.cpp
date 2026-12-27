@@ -18,7 +18,10 @@ public:
   void runOnOperation() override;
 };
 
-std::string getMangled(llvm::StringRef name) { return "_M" + name.str(); }
+// The dot can't appear in the Modelica identifiers, nor in the names of the
+// runtime library functions (whose prefix is "_M") or of the external C
+// functions, so the mangled names can't collide with them.
+std::string getMangled(llvm::StringRef name) { return "_M." + name.str(); }
 
 mlir::SymbolRefAttr getMangled(mlir::SymbolRefAttr name) {
   return mlir::SymbolRefAttr::get(name.getContext(),

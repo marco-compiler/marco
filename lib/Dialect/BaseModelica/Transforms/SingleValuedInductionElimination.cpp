@@ -107,7 +107,7 @@ mlir::LogicalResult SingleValuedInductionEliminationPass::processEquation(
     }
 
     if (writeAccesses.empty()) {
-      return equation.emitOpError()
+      return mlir::emitError(equation.getLoc())
              << "can't determine the written variable indices";
     }
   }

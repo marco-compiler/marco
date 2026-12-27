@@ -350,7 +350,7 @@ void SchedulersInstantiationPass::mergeVariableAccesses(
       }
     }
 
-    return firstLength <= secondLength;
+    return firstLength < secondLength;
   };
 
   llvm::sort(writtenVariables, sortFn);

@@ -75,3 +75,18 @@ func.func @positiveReal() -> (!bmodelica.real) {
     // CHECK-NEXT: %[[value:.*]] = bmodelica.constant #bmodelica<real 1.500000e+00>
     // CHECK-NEXT: return %[[value]]
 }
+
+// -----
+
+// COM: The overflow is left to the runtime.
+
+// CHECK-LABEL: @IntegerOverflow
+
+func.func @IntegerOverflow() -> (!bmodelica.int) {
+    %x = bmodelica.constant #bmodelica<int -9223372036854775808>
+    %result = bmodelica.abs %x : !bmodelica.int -> !bmodelica.int
+    return %result : !bmodelica.int
+
+    // CHECK: %[[result:.*]] = bmodelica.abs
+    // CHECK: return %[[result]]
+}

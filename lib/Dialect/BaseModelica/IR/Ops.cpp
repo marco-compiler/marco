@@ -10,7 +10,9 @@
 #include "mlir/Transforms/GreedyPatternRewriteDriver.h"
 #include "llvm/ADT/MapVector.h"
 #include "llvm/ADT/ScopeExit.h"
+#include "llvm/Support/MathExtras.h"
 #include <cmath>
+#include <limits>
 
 using namespace ::mlir::bmodelica;
 
@@ -517,9 +519,24 @@ mlir::OpFoldResult RangeSizeOp::fold(FoldAdaptor adaptor) {
     int64_t endValue = intRange.getUpperBound();
     int64_t step = intRange.getStep();
 
+    // The null step is left to the runtime.
+    if (step == 0) {
+      return {};
+    }
+
     // The division truncates toward zero, so empty ranges are handled apart.
     bool isEmpty = step > 0 ? endValue < beginValue : endValue > beginValue;
-    int64_t result = isEmpty ? 0 : 1 + (endValue - beginValue) / step;
+    int64_t result = 0;
+
+    if (!isEmpty) {
+      int64_t distance;
+
+      if (llvm::SubOverflow(endValue, beginValue, distance) ||
+          (distance == std::numeric_limits<int64_t>::min() && step == -1) ||
+          llvm::AddOverflow(distance / step, static_cast<int64_t>(1), result)) {
+        return {};
+      }
+    }
 
     return mlir::IntegerAttr::get(mlir::IndexType::get(getContext()), result);
   }
@@ -528,8 +545,20 @@ mlir::OpFoldResult RangeSizeOp::fold(FoldAdaptor adaptor) {
     double beginValue = realRange.getLowerBound().convertToDouble();
     double endValue = realRange.getUpperBound().convertToDouble();
     double step = realRange.getStep().convertToDouble();
+
+    // The null step is left to the runtime.
+    if (step == 0) {
+      return {};
+    }
+
     bool isEmpty = step > 0 ? endValue < beginValue : endValue > beginValue;
     double result = isEmpty ? 0 : 1 + (endValue - beginValue) / step;
+
+    // Sizes that can't be represented (including the ones of the ranges with
+    // NaN bounds) are left to the runtime.
+    if (!(result < 0x1p63)) {
+      return {};
+    }
 
     return mlir::IntegerAttr::get(mlir::IndexType::get(getContext()),
                                   static_cast<int64_t>(result));
@@ -614,6 +643,24 @@ mlir::OpFoldResult TensorFromElementsOp::fold(FoldAdaptor adaptor) {
 // TensorViewOp
 
 namespace {
+/// Collect the chain of views whose result is viewed by the given value,
+/// starting from the closest one. The chain stops at the first view having a
+/// range subscription: the subscriptions of the views following it refer to
+/// the elements of the range, and can't thus be appended to its ones.
+llvm::SmallVector<TensorViewOp> collectMergeableViews(mlir::Value value) {
+  llvm::SmallVector<TensorViewOp> viewOps;
+  auto viewOp = value.getDefiningOp<TensorViewOp>();
+
+  while (viewOp && llvm::none_of(viewOp.getSubscriptions(), [](mlir::Value s) {
+           return mlir::isa<RangeType>(s.getType());
+         })) {
+    viewOps.push_back(viewOp);
+    viewOp = viewOp.getSource().getDefiningOp<TensorViewOp>();
+  }
+
+  return viewOps;
+}
+
 struct InferTensorViewResultTypePattern
     : public mlir::OpRewritePattern<TensorViewOp> {
   using mlir::OpRewritePattern<TensorViewOp>::OpRewritePattern;
@@ -644,20 +691,13 @@ struct MergeTensorViewsPattern : public mlir::OpRewritePattern<TensorViewOp> {
   mlir::LogicalResult
   matchAndRewrite(TensorViewOp op,
                   mlir::PatternRewriter &rewriter) const override {
-    auto viewOp = op.getSource().getDefiningOp<TensorViewOp>();
+    llvm::SmallVector<TensorViewOp> viewOps =
+        collectMergeableViews(op.getSource());
 
-    if (!viewOp) {
+    if (viewOps.empty()) {
       return mlir::failure();
     }
 
-    llvm::SmallVector<TensorViewOp> viewOps;
-
-    while (viewOp) {
-      viewOps.push_back(viewOp);
-      viewOp = viewOp.getSource().getDefiningOp<TensorViewOp>();
-    }
-
-    assert(!viewOps.empty());
     mlir::Value source = viewOps.back().getSource();
     llvm::SmallVector<mlir::Value, 3> subscriptions;
 
@@ -759,20 +799,13 @@ struct MergeTensorViewIntoTensorExtractPattern
   mlir::LogicalResult
   matchAndRewrite(TensorExtractOp op,
                   mlir::PatternRewriter &rewriter) const override {
-    auto viewOp = op.getTensor().getDefiningOp<TensorViewOp>();
+    llvm::SmallVector<TensorViewOp> viewOps =
+        collectMergeableViews(op.getTensor());
 
-    if (!viewOp) {
+    if (viewOps.empty()) {
       return mlir::failure();
     }
 
-    llvm::SmallVector<TensorViewOp> viewOps;
-
-    while (viewOp) {
-      viewOps.push_back(viewOp);
-      viewOp = viewOp.getSource().getDefiningOp<TensorViewOp>();
-    }
-
-    assert(!viewOps.empty());
     mlir::Value source = viewOps.back().getSource();
     llvm::SmallVector<mlir::Value, 3> subscriptions;
 
@@ -903,10 +936,22 @@ struct DimOpStaticDimensionPattern : public mlir::OpRewritePattern<DimOp> {
       return mlir::failure();
     }
 
-    ArrayType arrayType = op.getArray().getType();
+    auto dimensionAttr =
+        mlir::dyn_cast<mlir::IntegerAttr>(constantOp.getValue());
 
-    int64_t dimSize = arrayType.getDimSize(
-        mlir::cast<mlir::IntegerAttr>(constantOp.getValue()).getInt());
+    if (!dimensionAttr) {
+      return mlir::failure();
+    }
+
+    ArrayType arrayType = op.getArray().getType();
+    int64_t dimension = dimensionAttr.getInt();
+
+    // An out-of-range dimension is left to the runtime checks.
+    if (dimension < 0 || dimension >= arrayType.getRank()) {
+      return mlir::failure();
+    }
+
+    int64_t dimSize = arrayType.getDimSize(dimension);
 
     if (dimSize == ArrayType::kDynamic) {
       return mlir::failure();
@@ -1146,22 +1191,26 @@ struct MergeSubscriptionsPattern
   mlir::LogicalResult
   matchAndRewrite(SubscriptionOp op,
                   mlir::PatternRewriter &rewriter) const override {
+    // The chain stops at the first subscription having a range index: the
+    // indices of the subscriptions following it refer to the elements of the
+    // range, and can't thus be appended to its ones.
+    llvm::SmallVector<SubscriptionOp> subscriptionOps;
     auto subscriptionOp = op.getSource().getDefiningOp<SubscriptionOp>();
 
-    if (!subscriptionOp) {
-      return mlir::failure();
-    }
-
-    llvm::SmallVector<SubscriptionOp> subscriptionOps;
-
-    while (subscriptionOp) {
+    while (subscriptionOp &&
+           llvm::none_of(
+               subscriptionOp.getIndices().getTypes(),
+               [](mlir::Type type) { return mlir::isa<RangeType>(type); })) {
       subscriptionOps.push_back(subscriptionOp);
 
       subscriptionOp =
           subscriptionOp.getSource().getDefiningOp<SubscriptionOp>();
     }
 
-    assert(!subscriptionOps.empty());
+    if (subscriptionOps.empty()) {
+      return mlir::failure();
+    }
+
     mlir::Value source = subscriptionOps.back().getSource();
     llvm::SmallVector<mlir::Value, 3> indices;
 
@@ -1923,7 +1972,14 @@ mlir::OpFoldResult NegateOp::fold(FoldAdaptor adaptor) {
 
   if (isScalar(operand)) {
     if (isScalarIntegerLike(operand)) {
-      return getAttr(resultType, -1 * getScalarIntegerLikeValue(operand));
+      int64_t operandValue = getScalarIntegerLikeValue(operand);
+
+      // The overflow is left to the runtime.
+      if (operandValue == std::numeric_limits<int64_t>::min()) {
+        return {};
+      }
+
+      return getAttr(resultType, -operandValue);
     }
 
     if (isScalarFloatLike(operand)) {
@@ -2258,7 +2314,14 @@ mlir::OpFoldResult AddOp::fold(FoldAdaptor adaptor) {
     if (isScalarIntegerLike(lhs) && isScalarIntegerLike(rhs)) {
       int64_t lhsValue = getScalarIntegerLikeValue(lhs);
       int64_t rhsValue = getScalarIntegerLikeValue(rhs);
-      return getAttr(resultType, lhsValue + rhsValue);
+      int64_t result;
+
+      // The overflow is left to the runtime.
+      if (llvm::AddOverflow(lhsValue, rhsValue, result)) {
+        return {};
+      }
+
+      return getAttr(resultType, result);
     }
 
     if (isScalarFloatLike(lhs) && isScalarFloatLike(rhs)) {
@@ -2284,8 +2347,14 @@ mlir::OpFoldResult AddOp::fold(FoldAdaptor adaptor) {
       lhsRange && isScalar(rhs)) {
     if (isScalarIntegerLike(rhs)) {
       int64_t rhsValue = getScalarIntegerLikeValue(rhs);
-      int64_t lowerBound = lhsRange.getLowerBound() + rhsValue;
-      int64_t upperBound = lhsRange.getUpperBound() + rhsValue;
+      int64_t lowerBound;
+      int64_t upperBound;
+
+      if (llvm::AddOverflow(lhsRange.getLowerBound(), rhsValue, lowerBound) ||
+          llvm::AddOverflow(lhsRange.getUpperBound(), rhsValue, upperBound)) {
+        return {};
+      }
+
       int64_t step = lhsRange.getStep();
 
       return IntegerRangeAttr::get(getContext(), lhsRange.getType(), lowerBound,
@@ -2619,7 +2688,14 @@ mlir::OpFoldResult AddEWOp::fold(FoldAdaptor adaptor) {
     if (isScalarIntegerLike(lhs) && isScalarIntegerLike(rhs)) {
       int64_t lhsValue = getScalarIntegerLikeValue(lhs);
       int64_t rhsValue = getScalarIntegerLikeValue(rhs);
-      return getAttr(resultType, lhsValue + rhsValue);
+      int64_t result;
+
+      // The overflow is left to the runtime.
+      if (llvm::AddOverflow(lhsValue, rhsValue, result)) {
+        return {};
+      }
+
+      return getAttr(resultType, result);
     }
 
     if (isScalarFloatLike(lhs) && isScalarFloatLike(rhs)) {
@@ -2918,7 +2994,14 @@ mlir::OpFoldResult SubOp::fold(FoldAdaptor adaptor) {
     if (isScalarIntegerLike(lhs) && isScalarIntegerLike(rhs)) {
       int64_t lhsValue = getScalarIntegerLikeValue(lhs);
       int64_t rhsValue = getScalarIntegerLikeValue(rhs);
-      return getAttr(resultType, lhsValue - rhsValue);
+      int64_t result;
+
+      // The overflow is left to the runtime.
+      if (llvm::SubOverflow(lhsValue, rhsValue, result)) {
+        return {};
+      }
+
+      return getAttr(resultType, result);
     }
 
     if (isScalarFloatLike(lhs) && isScalarFloatLike(rhs)) {
@@ -2944,8 +3027,14 @@ mlir::OpFoldResult SubOp::fold(FoldAdaptor adaptor) {
       lhsRange && isScalar(rhs)) {
     if (isScalarIntegerLike(rhs)) {
       int64_t rhsValue = getScalarIntegerLikeValue(rhs);
-      int64_t lowerBound = lhsRange.getLowerBound() - rhsValue;
-      int64_t upperBound = lhsRange.getUpperBound() - rhsValue;
+      int64_t lowerBound;
+      int64_t upperBound;
+
+      if (llvm::SubOverflow(lhsRange.getLowerBound(), rhsValue, lowerBound) ||
+          llvm::SubOverflow(lhsRange.getUpperBound(), rhsValue, upperBound)) {
+        return {};
+      }
+
       int64_t step = lhsRange.getStep();
 
       return IntegerRangeAttr::get(getContext(), lhsRange.getType(), lowerBound,
@@ -3274,7 +3363,14 @@ mlir::OpFoldResult SubEWOp::fold(FoldAdaptor adaptor) {
     if (isScalarIntegerLike(lhs) && isScalarIntegerLike(rhs)) {
       int64_t lhsValue = getScalarIntegerLikeValue(lhs);
       int64_t rhsValue = getScalarIntegerLikeValue(rhs);
-      return getAttr(resultType, lhsValue - rhsValue);
+      int64_t result;
+
+      // The overflow is left to the runtime.
+      if (llvm::SubOverflow(lhsValue, rhsValue, result)) {
+        return {};
+      }
+
+      return getAttr(resultType, result);
     }
 
     if (isScalarFloatLike(lhs) && isScalarFloatLike(rhs)) {
@@ -3577,6 +3673,16 @@ mlir::LogicalResult MulOp::inferReturnTypes(
     return mlir::success();
   }
 
+  if (lhsShapedType && isScalar(rhsType)) {
+    mlir::Type resultElementType =
+        getMostGenericScalarType(lhsShapedType.getElementType(), rhsType);
+
+    returnTypes.push_back(mlir::RankedTensorType::get(lhsShapedType.getShape(),
+                                                      resultElementType));
+
+    return mlir::success();
+  }
+
   if (lhsShapedType && rhsShapedType) {
     mlir::Type resultElementType = getMostGenericScalarType(
         lhsShapedType.getElementType(), rhsShapedType.getElementType());
@@ -3670,7 +3776,14 @@ mlir::OpFoldResult MulOp::fold(FoldAdaptor adaptor) {
     if (isScalarIntegerLike(lhs) && isScalarIntegerLike(rhs)) {
       int64_t lhsValue = getScalarIntegerLikeValue(lhs);
       int64_t rhsValue = getScalarIntegerLikeValue(rhs);
-      return getAttr(resultType, lhsValue * rhsValue);
+      int64_t result;
+
+      // The overflow is left to the runtime.
+      if (llvm::MulOverflow(lhsValue, rhsValue, result)) {
+        return {};
+      }
+
+      return getAttr(resultType, result);
     }
 
     if (isScalarFloatLike(lhs) && isScalarFloatLike(rhs)) {
@@ -3898,7 +4011,8 @@ MulOp::distributeDivOp(llvm::SmallVectorImpl<mlir::Value> &results,
 }
 
 bool MulOp::isScalarProduct() {
-  return !mlir::isa<mlir::TensorType>(getLhs().getType()) &&
+  // The scalar may be either the first or the second operand.
+  return mlir::isa<mlir::TensorType>(getLhs().getType()) !=
          mlir::isa<mlir::TensorType>(getRhs().getType());
 }
 
@@ -4051,7 +4165,14 @@ mlir::OpFoldResult MulEWOp::fold(FoldAdaptor adaptor) {
     if (isScalarIntegerLike(lhs) && isScalarIntegerLike(rhs)) {
       int64_t lhsValue = getScalarIntegerLikeValue(lhs);
       int64_t rhsValue = getScalarIntegerLikeValue(rhs);
-      return getAttr(resultType, lhsValue * rhsValue);
+      int64_t result;
+
+      // The overflow is left to the runtime.
+      if (llvm::MulOverflow(lhsValue, rhsValue, result)) {
+        return {};
+      }
+
+      return getAttr(resultType, result);
     }
 
     if (isScalarFloatLike(lhs) && isScalarFloatLike(rhs)) {
@@ -4377,6 +4498,11 @@ mlir::OpFoldResult DivOp::fold(FoldAdaptor adaptor) {
   auto resultType = getResult().getType();
 
   if (isScalar(lhs) && isScalar(rhs)) {
+    // The division by zero is left to the runtime checks.
+    if (getScalarAttributeValue<double>(rhs) == 0) {
+      return {};
+    }
+
     if (isScalarIntegerLike(lhs) && isScalarIntegerLike(rhs)) {
       auto lhsValue = static_cast<double>(getScalarIntegerLikeValue(lhs));
       auto rhsValue = static_cast<double>(getScalarIntegerLikeValue(rhs));
@@ -4690,6 +4816,11 @@ mlir::OpFoldResult DivEWOp::fold(FoldAdaptor adaptor) {
   auto resultType = getResult().getType();
 
   if (isScalar(lhs) && isScalar(rhs)) {
+    // The division by zero is left to the runtime checks.
+    if (getScalarAttributeValue<double>(rhs) == 0) {
+      return {};
+    }
+
     if (isScalarIntegerLike(lhs) && isScalarIntegerLike(rhs)) {
       auto lhsValue = static_cast<double>(getScalarIntegerLikeValue(lhs));
       auto rhsValue = static_cast<double>(getScalarIntegerLikeValue(rhs));
@@ -4910,11 +5041,10 @@ struct PowConstantExponentPattern : public mlir::OpRewritePattern<PowOp> {
 
   mlir::LogicalResult
   matchAndRewrite(PowOp op, mlir::PatternRewriter &rewriter) const override {
-    mlir::Value base = op.getBase();
     mlir::Value exponent = op.getExponent();
 
     if (isScalarConstant(exponent)) {
-      mlir::Value replacement = createReplacement(rewriter, base);
+      mlir::Value replacement = createReplacement(rewriter, op);
       replacement = castIfNeeded(rewriter, replacement, op.getType());
       rewriter.replaceOp(op, replacement);
       return mlir::success();
@@ -4924,7 +5054,7 @@ struct PowConstantExponentPattern : public mlir::OpRewritePattern<PowOp> {
   }
 
   virtual mlir::Value createReplacement(mlir::RewriterBase &rewriter,
-                                        mlir::Value base) const = 0;
+                                        PowOp op) const = 0;
 
   bool isScalarConstant(mlir::Value value) const {
     auto constantOp = value.getDefiningOp<ConstantOp>();
@@ -4967,9 +5097,22 @@ struct PowExponentZeroPattern : public PowConstantExponentPattern<0> {
   using PowConstantExponentPattern::PowConstantExponentPattern;
 
   mlir::Value createReplacement(mlir::RewriterBase &rewriter,
-                                mlir::Value base) const override {
-    return rewriter.create<ConstantOp>(
-        base.getLoc(), IntegerAttr::get(rewriter.getContext(), 1));
+                                PowOp op) const override {
+    mlir::Value base = op.getBase();
+
+    if (isScalar(base.getType())) {
+      return rewriter.create<ConstantOp>(
+          base.getLoc(), IntegerAttr::get(rewriter.getContext(), 1));
+    }
+
+    // The power of a matrix with a zero exponent is the identity matrix.
+    mlir::Value dimension =
+        rewriter.create<ConstantOp>(base.getLoc(), rewriter.getIndexAttr(0));
+
+    mlir::Value size = rewriter.create<SizeOp>(
+        base.getLoc(), rewriter.getIndexType(), base, dimension);
+
+    return rewriter.create<IdentityOp>(op.getLoc(), op.getType(), size);
   }
 };
 
@@ -4977,8 +5120,8 @@ struct PowExponentOnePattern : public PowConstantExponentPattern<1> {
   using PowConstantExponentPattern::PowConstantExponentPattern;
 
   mlir::Value createReplacement(mlir::RewriterBase &rewriter,
-                                mlir::Value base) const override {
-    return base;
+                                PowOp op) const override {
+    return op.getBase();
   }
 };
 } // namespace
@@ -5069,16 +5212,6 @@ mlir::OpFoldResult PowOp::fold(FoldAdaptor adaptor) {
 
       return getAttr(resultType, std::pow(baseValue, exponentValue));
     }
-  }
-
-  if (exponent && isScalar(exponent) &&
-      getScalarAttributeValue<double>(exponent) == 0) {
-    return getAttr(resultType, static_cast<int64_t>(0));
-  }
-
-  if (exponent && isScalar(exponent) &&
-      getScalarAttributeValue<double>(exponent) == 1) {
-    return base;
   }
 
   return {};
@@ -6132,6 +6265,12 @@ mlir::OpFoldResult AbsOp::fold(FoldAdaptor adaptor) {
   if (isScalar(operand)) {
     if (isScalarIntegerLike(operand)) {
       int64_t operandValue = getScalarIntegerLikeValue(operand);
+
+      // The overflow is left to the runtime.
+      if (operandValue == std::numeric_limits<int64_t>::min()) {
+        return {};
+      }
+
       return getAttr(resultType, std::abs(operandValue));
     }
 
@@ -6159,6 +6298,12 @@ mlir::OpFoldResult AcosOp::fold(FoldAdaptor adaptor) {
   auto resultType = getResult().getType();
 
   if (isScalar(operand)) {
+    // The arguments outside of the domain are left to the runtime checks.
+    if (auto value = getScalarAttributeValue<double>(operand);
+        value && (*value < -1 || *value > 1)) {
+      return {};
+    }
+
     if (isScalarIntegerLike(operand)) {
       auto operandValue =
           static_cast<double>(getScalarIntegerLikeValue(operand));
@@ -6190,6 +6335,12 @@ mlir::OpFoldResult AsinOp::fold(FoldAdaptor adaptor) {
   auto resultType = getResult().getType();
 
   if (isScalar(operand)) {
+    // The arguments outside of the domain are left to the runtime checks.
+    if (auto value = getScalarAttributeValue<double>(operand);
+        value && (*value < -1 || *value > 1)) {
+      return {};
+    }
+
     if (isScalarIntegerLike(operand)) {
       auto operandValue =
           static_cast<double>(getScalarIntegerLikeValue(operand));
@@ -6344,10 +6495,15 @@ mlir::OpFoldResult DivTruncOp::fold(FoldAdaptor adaptor) {
   auto resultType = getResult().getType();
 
   if (isScalar(x) && isScalar(y)) {
+    // The division by zero is left to the runtime checks.
+    if (getScalarAttributeValue<double>(y) == 0) {
+      return {};
+    }
+
     if (isScalarIntegerLike(x) && isScalarIntegerLike(y)) {
       auto xValue = static_cast<double>(getScalarIntegerLikeValue(x));
       auto yValue = static_cast<double>(getScalarIntegerLikeValue(y));
-      return getAttr(resultType, xValue / yValue);
+      return getAttr(resultType, std::trunc(xValue / yValue));
     }
 
     if (isScalarFloatLike(x) && isScalarFloatLike(y)) {
@@ -6476,6 +6632,12 @@ mlir::OpFoldResult LogOp::fold(FoldAdaptor adaptor) {
   auto resultType = getResult().getType();
 
   if (isScalar(operand)) {
+    // The arguments outside of the domain are left to the runtime checks.
+    if (auto value = getScalarAttributeValue<double>(operand);
+        value && (*value <= 0)) {
+      return {};
+    }
+
     if (isScalarIntegerLike(operand)) {
       auto operandValue =
           static_cast<double>(getScalarIntegerLikeValue(operand));
@@ -6739,6 +6901,11 @@ mlir::OpFoldResult ModOp::fold(FoldAdaptor adaptor) {
   auto resultType = getResult().getType();
 
   if (isScalar(x) && isScalar(y)) {
+    // The division by zero is left to the runtime checks.
+    if (getScalarAttributeValue<double>(y) == 0) {
+      return {};
+    }
+
     if (isScalarIntegerLike(x) && isScalarIntegerLike(y)) {
       auto xValue = static_cast<double>(getScalarIntegerLikeValue(x));
       auto yValue = static_cast<double>(getScalarIntegerLikeValue(y));
@@ -6787,9 +6954,20 @@ mlir::OpFoldResult RemOp::fold(FoldAdaptor adaptor) {
   auto resultType = getResult().getType();
 
   if (isScalar(x) && isScalar(y)) {
+    // The division by zero is left to the runtime checks.
+    if (getScalarAttributeValue<double>(y) == 0) {
+      return {};
+    }
+
     if (isScalarIntegerLike(x) && isScalarIntegerLike(y)) {
       int64_t xValue = getScalarIntegerLikeValue(x);
       int64_t yValue = getScalarIntegerLikeValue(y);
+
+      // Avoid the overflow of the division of the minimum value by -1.
+      if (yValue == -1) {
+        return getAttr(resultType, static_cast<int64_t>(0));
+      }
+
       return getAttr(resultType, xValue % yValue);
     }
 
@@ -6891,6 +7069,43 @@ mlir::OpFoldResult SinOp::fold(FoldAdaptor adaptor) {
 } // namespace mlir::bmodelica
 
 //===---------------------------------------------------------------------===//
+// SizeOp
+
+namespace mlir::bmodelica {
+mlir::OpFoldResult SizeOp::fold(FoldAdaptor adaptor) {
+  if (!hasDimension()) {
+    return {};
+  }
+
+  auto dimension = adaptor.getDimension();
+
+  if (!dimension || !isScalar(dimension) || !isScalarIntegerLike(dimension)) {
+    return {};
+  }
+
+  auto resultType = getResult().getType();
+
+  if (!isScalar(resultType)) {
+    return {};
+  }
+
+  auto tensorType = mlir::cast<mlir::RankedTensorType>(getTensor().getType());
+  int64_t dimensionValue = getScalarIntegerLikeValue(dimension);
+
+  // An out-of-range dimension is left to the runtime checks.
+  if (dimensionValue < 0 || dimensionValue >= tensorType.getRank()) {
+    return {};
+  }
+
+  if (tensorType.isDynamicDim(dimensionValue)) {
+    return {};
+  }
+
+  return getAttr(resultType, tensorType.getDimSize(dimensionValue));
+}
+} // namespace mlir::bmodelica
+
+//===---------------------------------------------------------------------===//
 // SinhOp
 
 namespace mlir::bmodelica {
@@ -6935,6 +7150,12 @@ mlir::OpFoldResult SqrtOp::fold(FoldAdaptor adaptor) {
   auto resultType = getResult().getType();
 
   if (isScalar(operand)) {
+    // The arguments outside of the domain are left to the runtime checks.
+    if (auto value = getScalarAttributeValue<double>(operand);
+        value && (*value < 0)) {
+      return {};
+    }
+
     if (isScalarIntegerLike(operand)) {
       auto operandValue =
           static_cast<double>(getScalarIntegerLikeValue(operand));
@@ -9699,7 +9920,7 @@ struct EquationSideTypePropagationPattern
     }
 
     rewriter.replaceOpWithNewOp<EquationSideOp>(op, op.getValues());
-    return mlir::failure();
+    return mlir::success();
   }
 };
 } // namespace
@@ -10118,7 +10339,15 @@ void RawVariableOp::getEffects(
       mlir::dyn_cast<mlir::MemRefType>(getVariable().getType());
 
   if (variableMemRefType) {
-    if (!getHeap() || isDynamicArrayVariable()) {
+    // The dynamically sized variables whose sizes are given at the
+    // declaration are allocated once, as the statically sized ones, and must
+    // thus be deallocated. The other dynamically sized variables manage their
+    // own memory, as it is reallocated whenever their sizes change.
+    bool hasDeclaredSizes =
+        getDynamicSizes().size() ==
+        static_cast<size_t>(variableMemRefType.getNumDynamicDims());
+
+    if (!getHeap() || (isDynamicArrayVariable() && !hasDeclaredSizes)) {
       effects.emplace_back(
           mlir::MemoryEffects::Allocate::get(), getOperation()->getResult(0),
           mlir::SideEffects::AutomaticAllocationScopeResource::get());

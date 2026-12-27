@@ -1,5 +1,30 @@
 // RUN: marco-opt %s --split-input-file --derivatives-materialization --canonicalize | FileCheck %s
 
+// CHECK-LABEL: @scalarVariable
+// CHECK-SAME:  der = [<@x, @der_x>]
+
+bmodelica.model @scalarVariable {
+    bmodelica.variable @x : !bmodelica.variable<!bmodelica.real>
+    bmodelica.variable @y : !bmodelica.variable<!bmodelica.real>
+
+    bmodelica.initial {
+        bmodelica.algorithm {
+            %0 = bmodelica.variable.get @x : !bmodelica.real
+            %1 = bmodelica.der %0 : !bmodelica.real -> !bmodelica.real
+            bmodelica.variable.set @y, %1 : !bmodelica.real
+        }
+
+        // CHECK:       bmodelica.algorithm {
+        // CHECK-NEXT:      %[[der_x:.*]] = bmodelica.variable.get @der_x : !bmodelica.real
+        // CHECK-NEXT:      bmodelica.variable.set @y, %[[der_x]]
+        // CHECK-NEXT:  }
+    }
+
+    // CHECK: bmodelica.variable @der_x : !bmodelica.variable<!bmodelica.real>
+}
+
+// -----
+
 // CHECK-LABEL: @arrayVariable
 
 bmodelica.model @arrayVariable {

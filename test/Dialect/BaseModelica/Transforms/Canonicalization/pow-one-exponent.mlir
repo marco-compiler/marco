@@ -50,3 +50,19 @@ func.func @RealInteger(%0: !bmodelica.real) -> (!bmodelica.real) {
 
     // CHECK: return %[[arg]]
 }
+
+// -----
+
+// COM: The power of a matrix with a unitary exponent is the matrix itself.
+
+// CHECK-LABEL: @Matrix
+// CHECK-SAME: (%[[arg0:.*]]: tensor<2x2x!bmodelica.real>)
+
+func.func @Matrix(%0: tensor<2x2x!bmodelica.real>) -> (tensor<2x2x!bmodelica.real>) {
+    %cst = bmodelica.constant #bmodelica<int 1>
+    %result = bmodelica.pow %0, %cst : tensor<2x2x!bmodelica.real>, !bmodelica.int -> tensor<2x2x!bmodelica.real>
+    return %result : tensor<2x2x!bmodelica.real>
+
+    // CHECK-NOT: bmodelica.pow
+    // CHECK: return %[[arg0]]
+}

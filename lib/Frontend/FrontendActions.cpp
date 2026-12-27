@@ -513,8 +513,25 @@ llvm::LLVMContext &CodeGenAction::getLLVMContext() {
 
 bool CodeGenAction::generateMLIR() {
   CompilerInstance &ci = getInstance();
+  bool isMLIRInput =
+      getCurrentInputs()[0].getKind().getLanguage() == Language::MLIR;
 
-  if (getCurrentInputs()[0].getKind().getLanguage() == Language::MLIR) {
+  // Unless set through -mmlir, the operations are printed within the notes of
+  // the diagnostics only if the input is MLIR, as they would refer to an IR the
+  // user has not written otherwise. The MLIR files can't be combined with other
+  // files, so the kind of the first input applies to all of them.
+  bool isPrintOpOnDiagnosticSet =
+      llvm::any_of(ci.getFrontendOptions().mlirArgs, [](llvm::StringRef arg) {
+        arg = arg.ltrim('-');
+        return arg == "mlir-print-op-on-diagnostic" ||
+               arg.starts_with("mlir-print-op-on-diagnostic=");
+      });
+
+  if (!isPrintOpOnDiagnosticSet) {
+    getMLIRContext().printOpOnDiagnostic(isMLIRInput);
+  }
+
+  if (isMLIRInput) {
     // If the input is an MLIR file, parse it.
     if (getCurrentInputs().size() > 1) {
       auto &diags = ci.getDiagnostics();
@@ -722,6 +739,17 @@ void CodeGenAction::configureMLIRPassManager(mlir::PassManager &pm) {
   pm.enableVerifier(true);
 #endif
 
+  // Apply the options received through -mmlir, if any. They are registered
+  // only in that case. This does not alter the multithreading setting of the
+  // context.
+  if (!ci.getFrontendOptions().mlirArgs.empty() &&
+      mlir::failed(mlir::applyPassManagerCLOptions(pm))) {
+    auto &diags = ci.getDiagnostics();
+
+    diags.Report(diags.getCustomDiagID(clang::DiagnosticsEngine::Error,
+                                       "Invalid MLIR pass manager options"));
+  }
+
   // If requested, print the statistics.
   if (ci.getFrontendOptions().printStatistics) {
     pm.enableTiming();
@@ -863,12 +891,10 @@ void CodeGenAction::buildMLIRModelCanonicalizationPipeline(
   // Try to simplify the starting IR.
   pm.addPass(mlir::createCanonicalizerPass());
 
-  if (ci.getCodeGenOptions().readOnlyVariablesPropagation) {
-    // Propagate the read-only variables and try to fold the constants right
-    // after.
-    pm.addPass(mlir::bmodelica::createReadOnlyVariablesPropagationPass());
-    pm.addPass(mlir::createCanonicalizerPass());
-  }
+  // Propagate the read-only variables and try to fold the constants right
+  // after.
+  pm.addPass(createMLIRReadOnlyVariablesPropagationPass());
+  pm.addPass(mlir::createCanonicalizerPass());
 
   pm.addPass(mlir::bmodelica::createAutomaticDifferentiationPass());
   pm.addPass(mlir::bmodelica::createDerivativeChainRulePass());
@@ -1163,6 +1189,20 @@ std::unique_ptr<mlir::Pass> CodeGenAction::createMLIRInstantiationPass() {
   return mlir::modelica::createInstantiationPass(options);
 }
 
+std::unique_ptr<mlir::Pass>
+CodeGenAction::createMLIRReadOnlyVariablesPropagationPass() {
+  CompilerInstance &ci = getInstance();
+  mlir::bmodelica::ReadOnlyVariablesPropagationPassOptions options;
+
+  // Without the full propagation, the subscripts depending on read-only
+  // variables are propagated anyway, as they are needed to compute the
+  // accesses of the equations.
+  // TODO Remove once an interpreter can compute the values of the subscripts.
+  options.subscriptsOnly = !ci.getCodeGenOptions().readOnlyVariablesPropagation;
+
+  return mlir::bmodelica::createReadOnlyVariablesPropagationPass(options);
+}
+
 std::unique_ptr<mlir::Pass> CodeGenAction::createMLIRMatchingPass() {
   CompilerInstance &ci = getInstance();
   mlir::bmodelica::MatchingPassOptions options;
@@ -1270,6 +1310,10 @@ CodeGenAction::createMLIRBaseModelicaExternalCallsConversionPass() {
 std::unique_ptr<mlir::Pass> CodeGenAction::createMLIROneShotBufferizePass() {
   mlir::bufferization::OneShotBufferizePassOptions options;
   options.bufferizeFunctionBoundaries = true;
+
+  // Loops may yield newly allocated buffers, such as the ones iteratively
+  // computing the power of a matrix.
+  options.allowReturnAllocsFromLoops = true;
 
   return mlir::bufferization::createOneShotBufferizePass(options);
 }

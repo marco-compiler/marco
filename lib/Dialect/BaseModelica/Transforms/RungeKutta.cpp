@@ -84,7 +84,15 @@ public:
 
   double getAdaptiveWeight(int column) const;
 
-  void setAdaptiveWeights(llvm::ArrayRef<double> adaptiveWeights);
+  /// Set the weights of the embedded method, together with the order of the
+  /// error estimate (the lower order between the two methods).
+  void setAdaptiveWeights(llvm::ArrayRef<double> adaptiveWeights,
+                          int errorOrder);
+
+  /// Get the order of the error estimate, or zero if the method is not
+  /// adaptive. The local error is proportional to the time step raised to the
+  /// order plus one.
+  int getErrorOrder() const;
 
   double getNode(int row) const;
 
@@ -96,6 +104,7 @@ private:
   llvm::SmallVector<double, 16> coefficients;
   llvm::SmallVector<double, 4> weights;
   llvm::SmallVector<double, 4> adaptiveWeights;
+  int errorOrder = 0;
   llvm::SmallVector<double, 4> nodes;
 };
 } // namespace
@@ -192,7 +201,7 @@ std::unique_ptr<ButcherTableau> ButcherTableau::heunEuler() {
 
   tableau->setNodes({0, 1});
   tableau->setWeights({1.0 / 2, 1.0 / 2});
-  tableau->setAdaptiveWeights({1, 0});
+  tableau->setAdaptiveWeights({1, 0}, 1);
 
   return tableau;
   // clang-format on
@@ -220,7 +229,7 @@ std::unique_ptr<ButcherTableau> ButcherTableau::bogackiShampine() {
 
   tableau->setNodes({0, 1.0 / 2, 3.0 / 4, 1});
   tableau->setWeights({2.0 / 9, 1.0 / 3, 4.0 / 9, 0});
-  tableau->setAdaptiveWeights({7.0 / 24, 1.0 / 4, 1.0 / 3, 1.0 / 8});
+  tableau->setAdaptiveWeights({7.0 / 24, 1.0 / 4, 1.0 / 3, 1.0 / 8}, 2);
 
   return tableau;
   // clang-format on
@@ -252,7 +261,7 @@ std::unique_ptr<ButcherTableau> ButcherTableau::fehlberg() {
 
   tableau->setNodes({0, 1.0 / 4, 3.0 / 8, 12.0 / 13, 1, 1.0 / 2});
   tableau->setWeights({16.0 / 135, 0, 6656.0 / 12825, 28561.0 / 56430, -9.0 / 50, 2.0 / 55});
-  tableau->setAdaptiveWeights({25.0 / 216, 0, 1408.0 / 2565, 2197.0 / 4104, -1.0 / 5, 0});
+  tableau->setAdaptiveWeights({25.0 / 216, 0, 1408.0 / 2565, 2197.0 / 4104, -1.0 / 5, 0}, 4);
 
   return tableau;
   // clang-format on
@@ -284,7 +293,7 @@ std::unique_ptr<ButcherTableau> ButcherTableau::cashKarp() {
 
   tableau->setNodes({0, 1.0 / 5, 3.0 / 10, 3.0 / 5, 1, 7.0 / 8});
   tableau->setWeights({37.0 / 378, 0, 250.0 / 621, 125.0 / 594, 0, 512.0 / 1771});
-  tableau->setAdaptiveWeights({2825.0 / 27648, 0, 18575.0 / 48384, 13525.0 / 55296, 277.0 / 14336, 1.0 / 4});
+  tableau->setAdaptiveWeights({2825.0 / 27648, 0, 18575.0 / 48384, 13525.0 / 55296, 277.0 / 14336, 1.0 / 4}, 4);
 
   return tableau;
   // clang-format on
@@ -318,7 +327,7 @@ std::unique_ptr<ButcherTableau> ButcherTableau::dormandPrince() {
 
   tableau->setNodes({0, 1.0 / 5, 3.0 / 10, 4.0 / 5, 8.0 / 9, 1, 1});
   tableau->setWeights({35.0 / 384, 0, 500.0 / 1113, 125.0 / 192, -2187.0 / 6784, 11.0 / 84, 0});
-  tableau->setAdaptiveWeights({5179.0 / 57600, 0, 7571.0 / 16695, 393.0 / 640, -92097.0 / 339200, 187.0 / 2100, 1.0 / 40});
+  tableau->setAdaptiveWeights({5179.0 / 57600, 0, 7571.0 / 16695, 393.0 / 640, -92097.0 / 339200, 187.0 / 2100, 1.0 / 40}, 4);
 
   return tableau;
   // clang-format on
@@ -399,10 +408,15 @@ double ButcherTableau::getAdaptiveWeight(int column) const {
 }
 
 void ButcherTableau::setAdaptiveWeights(
-    llvm::ArrayRef<double> newAdaptiveWeights) {
+    llvm::ArrayRef<double> newAdaptiveWeights, int newErrorOrder) {
   assert(newAdaptiveWeights.size() == static_cast<size_t>(columns));
   adaptiveWeights.clear();
   adaptiveWeights.append(newAdaptiveWeights.begin(), newAdaptiveWeights.end());
+  errorOrder = newErrorOrder;
+}
+
+int ButcherTableau::getErrorOrder() const {
+  return isAdaptive() ? errorOrder : 0;
 }
 
 double ButcherTableau::getNode(int row) const {
@@ -1418,6 +1432,24 @@ mlir::LogicalResult RungeKuttaPass::createEstimateErrorFunction(
   }
 
   rewriter.create<mlir::runtime::ReturnOp>(modelOp.getLoc(), functionResults);
+
+  // Create the function returning the order of the error estimate, used by the
+  // runtime library to choose the time step.
+  rewriter.setInsertionPointToEnd(moduleOp.getBody());
+
+  auto errorOrderFunctionOp = rewriter.create<mlir::runtime::FunctionOp>(
+      modelOp.getLoc(), "getErrorEstimateOrder",
+      rewriter.getFunctionType({}, rewriter.getI64Type()));
+
+  rewriter.setInsertionPointToStart(errorOrderFunctionOp.addEntryBlock());
+
+  mlir::Value errorOrder = rewriter.create<ConstantOp>(
+      errorOrderFunctionOp.getLoc(),
+      rewriter.getI64IntegerAttr(tableau.getErrorOrder()));
+
+  rewriter.create<mlir::runtime::ReturnOp>(errorOrderFunctionOp.getLoc(),
+                                           errorOrder);
+
   return mlir::success();
 }
 

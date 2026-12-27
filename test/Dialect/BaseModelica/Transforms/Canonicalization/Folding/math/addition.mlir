@@ -151,3 +151,35 @@ func.func @RealRangeAndReal() -> (!bmodelica<range !bmodelica.real>) {
     // CHECK: %[[cst:.*]] = bmodelica.constant #bmodelica.real_range<7.000000e+00, 9.000000e+00, 1.000000e+00>
     // CHECK: return %[[cst]]
 }
+
+// -----
+
+// COM: The overflow is left to the runtime.
+
+// CHECK-LABEL: @IntegerOverflow
+
+func.func @IntegerOverflow() -> (!bmodelica.int) {
+    %x = bmodelica.constant #bmodelica<int 9223372036854775807>
+    %y = bmodelica.constant #bmodelica<int 1>
+    %result = bmodelica.add %x, %y : !bmodelica.int, !bmodelica.int -> !bmodelica.int
+    return %result : !bmodelica.int
+
+    // CHECK: %[[result:.*]] = bmodelica.add
+    // CHECK: return %[[result]]
+}
+
+// -----
+
+// COM: The overflow is left to the runtime.
+
+// CHECK-LABEL: @IntegerRangeAndIntegerOverflow
+
+func.func @IntegerRangeAndIntegerOverflow() -> (!bmodelica<range !bmodelica.int>) {
+    %x = bmodelica.constant #bmodelica.int_range<5, 9223372036854775807, 1>
+    %y = bmodelica.constant #bmodelica<int 2>
+    %result = bmodelica.add %x, %y : !bmodelica<range !bmodelica.int>, !bmodelica.int -> !bmodelica<range !bmodelica.int>
+    return %result : !bmodelica<range !bmodelica.int>
+
+    // CHECK: %[[result:.*]] = bmodelica.add
+    // CHECK: return %[[result]]
+}

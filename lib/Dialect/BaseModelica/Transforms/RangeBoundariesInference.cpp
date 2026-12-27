@@ -155,7 +155,7 @@ public:
 
     if (mlir::failed(mlir::applyPatternsGreedily(moduleOp, std::move(patterns),
                                                  config))) {
-      moduleOp.emitOpError() << "Can't infer range boundaries";
+      mlir::emitError(moduleOp.getLoc()) << "Can't infer range boundaries";
       return signalPassFailure();
     }
   }

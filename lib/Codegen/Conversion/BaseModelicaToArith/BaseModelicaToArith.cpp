@@ -1496,7 +1496,7 @@ struct SubEWOpLowering : public mlir::OpConversionPattern<SubEWOp> {
           op, "Incompatible right-hand side operand");
     }
 
-    rewriter.replaceOpWithNewOp<AddOp>(op, op.getResult().getType(),
+    rewriter.replaceOpWithNewOp<SubOp>(op, op.getResult().getType(),
                                        op.getLhs(), op.getRhs());
 
     return mlir::success();
@@ -1689,6 +1689,32 @@ struct DivEWOpLowering : public mlir::OpConversionPattern<DivEWOp> {
 
     rewriter.replaceOpWithNewOp<DivOp>(op, op.getResult().getType(),
                                        op.getLhs(), op.getRhs());
+
+    return mlir::success();
+  }
+};
+
+struct PowEWOpLowering : public mlir::OpConversionPattern<PowEWOp> {
+  using mlir::OpConversionPattern<PowEWOp>::OpConversionPattern;
+
+  mlir::LogicalResult
+  matchAndRewrite(PowEWOp op, OpAdaptor adaptor,
+                  mlir::ConversionPatternRewriter &rewriter) const override {
+    mlir::Value base = adaptor.getBase();
+    mlir::Value exponent = adaptor.getExponent();
+
+    if (!mlir::isa<mlir::IndexType, mlir::IntegerType, mlir::FloatType>(
+            base.getType())) {
+      return rewriter.notifyMatchFailure(op, "Incompatible base operand");
+    }
+
+    if (!mlir::isa<mlir::IndexType, mlir::IntegerType, mlir::FloatType>(
+            exponent.getType())) {
+      return rewriter.notifyMatchFailure(op, "Incompatible exponent operand");
+    }
+
+    rewriter.replaceOpWithNewOp<PowOp>(op, op.getResult().getType(),
+                                       op.getBase(), op.getExponent());
 
     return mlir::success();
   }
@@ -2203,6 +2229,11 @@ mlir::LogicalResult BaseModelicaToArithConversionPass::convertOperations() {
   target.addDynamicallyLegalOp<PowOp>(
       [](PowOp op) { return !mlir::isa<ArrayType>(op.getBase().getType()); });
 
+  target.addDynamicallyLegalOp<PowEWOp>([](PowEWOp op) {
+    return !isScalar(op.getBase().getType()) ||
+           !isScalar(op.getExponent().getType());
+  });
+
   target.addIllegalOp<ReductionOp, SelectOp>();
 
   mlir::DataLayout dataLayout(moduleOp);
@@ -2237,7 +2268,7 @@ void populateBaseModelicaToArithConversionPatterns(
       typeConverter, context);
 
   patterns.insert<AddEWOpLowering, SubEWOpLowering, MulEWOpLowering,
-                  DivEWOpLowering>(context);
+                  DivEWOpLowering, PowEWOpLowering>(typeConverter, context);
 
   // TODO use runtime library
   // patterns.insert<

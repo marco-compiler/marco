@@ -452,6 +452,7 @@ static void parseFrontendArgs(marco::frontend::FrontendOptions &options,
   }
 
   options.printIROnFailure = args.hasArg(options::OPT_print_ir_on_failure);
+  options.mlirArgs = llvm::to_vector(args.getAllArgValues(options::OPT_mmlir));
 
   if (const llvm::opt::Arg *arg =
           args.getLastArg(options::OPT_emit_verification_model)) {

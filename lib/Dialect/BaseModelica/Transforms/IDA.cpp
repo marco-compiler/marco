@@ -11,6 +11,7 @@
 #include "mlir/Dialect/MemRef/IR/MemRef.h"
 #include "mlir/Transforms/GreedyPatternRewriteDriver.h"
 #include "llvm/ADT/ScopeExit.h"
+#include "llvm/ADT/SetVector.h"
 #include "llvm/Support/Debug.h"
 
 namespace mlir::bmodelica {
@@ -1748,19 +1749,33 @@ mlir::LogicalResult IDAInstance::createJacobianFunction(
   // Create the global seeds for the variables.
   llvm::SmallVector<mlir::Value> varSeeds(numOfIndependentVars, nullptr);
 
+  // Order the independent variables by their position among the arguments of
+  // the template function.
+  llvm::SmallVector<VariableOp> orderedIndependentVars(numOfIndependentVars,
+                                                       nullptr);
+
   for (VariableOp independentVariableOp : independentVariables) {
     auto pos = pderTemplates.getVariablePos(equationOp.getTemplate(),
                                             independentVariableOp);
 
-    if (!pos) {
+    if (!pos || *pos >= numOfIndependentVars) {
+      return mlir::failure();
+    }
+
+    orderedIndependentVars[*pos] = independentVariableOp;
+  }
+
+  for (const auto &[pos, independentVariableOp] :
+       llvm::enumerate(orderedIndependentVars)) {
+    if (!independentVariableOp) {
       return mlir::failure();
     }
 
     mlir::Value seed = builder.create<PoolVariableGetOp>(
         loc, independentVariableOp.getType().toArrayType(),
-        jacobianFunction.getMemoryPool(), jacobianFunction.getADSeeds()[*pos]);
+        jacobianFunction.getMemoryPool(), jacobianFunction.getADSeeds()[pos]);
 
-    varSeeds[*pos] = seed;
+    varSeeds[pos] = seed;
   }
 
   for (mlir::Value seed : varSeeds) {
@@ -2174,10 +2189,10 @@ IDAPass::solveMainModel(mlir::IRRewriter &rewriter,
     }
 
     // The SCCs with cyclic dependencies among their equations.
-    llvm::DenseSet<SCCOp> cycles;
+    llvm::SetVector<SCCOp> cycles;
 
     // The SCCs whose equations could not be made explicit.
-    llvm::DenseSet<SCCOp> implicitSCCs;
+    llvm::SetVector<SCCOp> implicitSCCs;
 
     // Categorize the equations.
     LLVM_DEBUG(llvm::dbgs() << "Categorizing the equations\n");

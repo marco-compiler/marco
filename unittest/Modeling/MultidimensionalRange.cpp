@@ -170,3 +170,17 @@ TEST(MultidimensionalRange, subtraction) {
 
   EXPECT_THAT(a.subtract(e), testing::IsEmpty());
 }
+
+TEST(MultidimensionalRange, equalityWithPoint) {
+  EXPECT_TRUE(MultidimensionalRange({Range(3, 4), Range(5, 6)}) ==
+              Point({3, 5}));
+
+  EXPECT_FALSE(MultidimensionalRange({Range(3, 5), Range(5, 6)}) ==
+               Point({3, 5}));
+
+  EXPECT_FALSE(MultidimensionalRange({Range(2, 4), Range(5, 6)}) ==
+               Point({3, 5}));
+
+  EXPECT_TRUE(MultidimensionalRange({Range(3, 5), Range(5, 6)}) !=
+              Point({3, 5}));
+}

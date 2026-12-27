@@ -97,6 +97,9 @@ public:
 
   MCIM operator-(const MCIM &rhs) const;
 
+  /// Get the points belonging to both the matrices.
+  MCIM intersect(const MCIM &other) const;
+
   void apply(const AccessFunction &access);
 
   void apply(const MultidimensionalRange &equations,

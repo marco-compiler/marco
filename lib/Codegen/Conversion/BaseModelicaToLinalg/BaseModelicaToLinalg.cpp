@@ -54,6 +54,23 @@ static void collectDynamicDimensionSizes(
   }
 }
 
+/// Create a tensor filled with zeros, to be used as destination of the linalg
+/// operations accumulating their results into it (e.g., matmul).
+static mlir::Value createZeroTensor(mlir::OpBuilder &builder,
+                                    mlir::Location loc,
+                                    mlir::TensorType tensorType,
+                                    mlir::ValueRange dynamicSizes) {
+  mlir::Value destination =
+      builder.create<mlir::tensor::EmptyOp>(loc, tensorType, dynamicSizes);
+
+  mlir::Value zero = builder.create<mlir::arith::ConstantOp>(
+      loc, mlir::cast<mlir::TypedAttr>(
+               builder.getZeroAttr(tensorType.getElementType())));
+
+  return builder.create<mlir::linalg::FillOp>(loc, zero, destination)
+      .getResult(0);
+}
+
 namespace {
 class CastOpLowering : public mlir::OpConversionPattern<CastOp> {
 public:
@@ -497,6 +514,11 @@ public:
           tensor.getLoc(), tensorType.clone(genericElementType), tensor);
     }
 
+    if (scalar.getType() != genericElementType) {
+      scalar =
+          rewriter.create<CastOp>(scalar.getLoc(), genericElementType, scalar);
+    }
+
     llvm::SmallVector<mlir::Value, 10> dynamicSizes;
 
     collectDynamicDimensionSizes(rewriter, tensor,
@@ -705,9 +727,9 @@ public:
     inputs.push_back(rhs);
 
     mlir::Value destination = rewriter.create<mlir::tensor::EmptyOp>(
-        loc, rhsTensorType, dynamicSizes);
+        loc, rhs.getType(), dynamicSizes);
 
-    auto subOp = rewriter.create<mlir::linalg::SubOp>(loc, rhsTensorType,
+    auto subOp = rewriter.create<mlir::linalg::SubOp>(loc, rhs.getType(),
                                                       inputs, destination);
 
     mlir::Value result = subOp.getResult(0);
@@ -768,9 +790,9 @@ public:
     inputs.push_back(splatOp);
 
     mlir::Value destination = rewriter.create<mlir::tensor::EmptyOp>(
-        loc, lhsTensorType, dynamicSizes);
+        loc, lhs.getType(), dynamicSizes);
 
-    auto subOp = rewriter.create<mlir::linalg::SubOp>(loc, lhsTensorType,
+    auto subOp = rewriter.create<mlir::linalg::SubOp>(loc, lhs.getType(),
                                                       inputs, destination);
 
     mlir::Value result = subOp.getResult(0);
@@ -804,6 +826,10 @@ public:
     mlir::Value scalar = adaptor.getLhs();
     mlir::Value tensor = adaptor.getRhs();
 
+    if (mlir::isa<mlir::TensorType>(scalar.getType())) {
+      std::swap(scalar, tensor);
+    }
+
     auto tensorType = mlir::cast<mlir::TensorType>(tensor.getType());
 
     mlir::Type genericElementType =
@@ -812,6 +838,11 @@ public:
     if (tensorType.getElementType() != genericElementType) {
       tensor = rewriter.create<CastOp>(
           tensor.getLoc(), tensorType.clone(genericElementType), tensor);
+    }
+
+    if (scalar.getType() != genericElementType) {
+      scalar =
+          rewriter.create<CastOp>(scalar.getLoc(), genericElementType, scalar);
     }
 
     llvm::SmallVector<mlir::Value, 10> dynamicSizes;
@@ -893,8 +924,10 @@ public:
     inputs.push_back(lhs);
     inputs.push_back(rhs);
 
-    mlir::Value destination = rewriter.create<mlir::tensor::EmptyOp>(
-        loc, resultType, mlir::ValueRange());
+    // The dot product accumulates into the destination.
+    mlir::Value destination = createZeroTensor(
+        rewriter, loc, mlir::cast<mlir::TensorType>(resultType),
+        mlir::ValueRange());
 
     auto dotOp = rewriter.create<mlir::linalg::DotOp>(
         op.getLoc(), destination.getType(), inputs, destination);
@@ -963,8 +996,10 @@ public:
     inputs.push_back(lhs);
     inputs.push_back(rhs);
 
-    mlir::Value destination = rewriter.create<mlir::tensor::EmptyOp>(
-        loc, requestedResultTensorType.clone(genericElementType), dynamicSizes);
+    // The product accumulates into the destination.
+    mlir::Value destination = createZeroTensor(
+        rewriter, loc, requestedResultTensorType.clone(genericElementType),
+        dynamicSizes);
 
     auto vecMatOp =
         rewriter.create<mlir::linalg::VecmatOp>(loc, inputs, destination);
@@ -1079,8 +1114,9 @@ public:
           rewriter.create<mlir::tensor::DimOp>(loc, rhs, dimIndex));
     }
 
-    mlir::Value destination = rewriter.create<mlir::tensor::EmptyOp>(
-        loc, resultTensorType, dynamicSizes);
+    // The product accumulates into the destination.
+    mlir::Value destination =
+        createZeroTensor(rewriter, loc, resultTensorType, dynamicSizes);
 
     auto matmulOp = rewriter.create<mlir::linalg::MatmulOp>(
         op.getLoc(), destination.getType(), inputs, destination);
@@ -1186,6 +1222,11 @@ public:
           tensor.getLoc(), tensorType.clone(genericElementType), tensor);
     }
 
+    if (scalar.getType() != genericElementType) {
+      scalar =
+          rewriter.create<CastOp>(scalar.getLoc(), genericElementType, scalar);
+    }
+
     llvm::SmallVector<mlir::Value, 10> dynamicSizes;
 
     collectDynamicDimensionSizes(rewriter, tensor,
@@ -1286,6 +1327,11 @@ public:
     if (tensorType.getElementType() != genericElementType) {
       tensor = rewriter.create<CastOp>(
           tensor.getLoc(), tensorType.clone(genericElementType), tensor);
+    }
+
+    if (scalar.getType() != genericElementType) {
+      scalar =
+          rewriter.create<CastOp>(scalar.getLoc(), genericElementType, scalar);
     }
 
     llvm::SmallVector<mlir::Value, 10> dynamicSizes;
@@ -1436,9 +1482,9 @@ public:
     inputs.push_back(rhs);
 
     mlir::Value destination = rewriter.create<mlir::tensor::EmptyOp>(
-        loc, rhsTensorType, dynamicSizes);
+        loc, rhs.getType(), dynamicSizes);
 
-    auto divOp = rewriter.create<mlir::linalg::DivOp>(loc, rhsTensorType,
+    auto divOp = rewriter.create<mlir::linalg::DivOp>(loc, rhs.getType(),
                                                       inputs, destination);
 
     mlir::Value result = divOp.getResult(0);
@@ -1499,9 +1545,9 @@ public:
     inputs.push_back(splatOp);
 
     mlir::Value destination = rewriter.create<mlir::tensor::EmptyOp>(
-        loc, lhsTensorType, dynamicSizes);
+        loc, lhs.getType(), dynamicSizes);
 
-    auto divOp = rewriter.create<mlir::linalg::DivOp>(loc, lhsTensorType,
+    auto divOp = rewriter.create<mlir::linalg::DivOp>(loc, lhs.getType(),
                                                       inputs, destination);
 
     mlir::Value result = divOp.getResult(0);
@@ -1515,6 +1561,88 @@ public:
     }
 
     rewriter.replaceOp(op, result);
+    return mlir::success();
+  }
+};
+
+class PowEWOpLowering : public mlir::OpConversionPattern<PowEWOp> {
+public:
+  using mlir::OpConversionPattern<PowEWOp>::OpConversionPattern;
+
+  mlir::LogicalResult
+  matchAndRewrite(PowEWOp op, OpAdaptor adaptor,
+                  mlir::ConversionPatternRewriter &rewriter) const override {
+    mlir::Location loc = op.getLoc();
+
+    mlir::Value base = adaptor.getBase();
+    mlir::Value exponent = adaptor.getExponent();
+
+    auto baseTensorType = mlir::dyn_cast<mlir::TensorType>(base.getType());
+
+    auto exponentTensorType =
+        mlir::dyn_cast<mlir::TensorType>(exponent.getType());
+
+    if (!baseTensorType && !exponentTensorType) {
+      return rewriter.notifyMatchFailure(op, "Incompatible operands");
+    }
+
+    auto requestedResultTensorType = mlir::cast<mlir::TensorType>(
+        getTypeConverter()->convertType(op.getResult().getType()));
+
+    if ((baseTensorType &&
+         baseTensorType.getRank() != requestedResultTensorType.getRank()) ||
+        (exponentTensorType &&
+         exponentTensorType.getRank() != requestedResultTensorType.getRank())) {
+      return rewriter.notifyMatchFailure(op, "Incompatible ranks");
+    }
+
+    llvm::SmallVector<mlir::Value, 10> dynamicSizes;
+
+    collectDynamicDimensionSizes(rewriter, baseTensorType ? base : exponent,
+                                 requestedResultTensorType, dynamicSizes);
+
+    // The tensor operands are iterated element by element, while the scalar
+    // ones are used as they are.
+    llvm::SmallVector<mlir::Value, 2> inputs;
+
+    if (baseTensorType) {
+      inputs.push_back(base);
+    }
+
+    if (exponentTensorType) {
+      inputs.push_back(exponent);
+    }
+
+    mlir::Value destination = rewriter.create<mlir::tensor::EmptyOp>(
+        loc, requestedResultTensorType, dynamicSizes);
+
+    auto identityMap = mlir::AffineMap::getMultiDimIdentityMap(
+        requestedResultTensorType.getRank(), rewriter.getContext());
+
+    llvm::SmallVector<mlir::AffineMap, 3> indexingMaps(inputs.size() + 1,
+                                                       identityMap);
+
+    llvm::SmallVector<mlir::utils::IteratorType, 10> iteratorTypes(
+        requestedResultTensorType.getRank(),
+        mlir::utils::IteratorType::parallel);
+
+    rewriter.replaceOpWithNewOp<mlir::linalg::GenericOp>(
+        op, requestedResultTensorType, inputs, destination, indexingMaps,
+        iteratorTypes,
+        [&](mlir::OpBuilder &builder, mlir::Location nestedLoc,
+            mlir::ValueRange blockArgs) {
+          mlir::Value baseElement = baseTensorType ? blockArgs[0] : base;
+
+          mlir::Value exponentElement =
+              exponentTensorType ? blockArgs[baseTensorType ? 1 : 0] : exponent;
+
+          mlir::Value result = builder.create<PowOp>(
+              nestedLoc, requestedResultTensorType.getElementType(),
+              baseElement, exponentElement);
+
+          builder.create<mlir::linalg::YieldOp>(nestedLoc, result);
+        });
+
     return mlir::success();
   }
 };
@@ -1553,8 +1681,27 @@ public:
       one = rewriter.create<CastOp>(loc, baseElementType, one);
     }
 
-    mlir::Value onesMatrix = rewriter.create<mlir::tensor::SplatOp>(
-        loc, one, baseTensorType, dynamicDimensions);
+    mlir::Value zero = rewriter.create<mlir::arith::ConstantOp>(
+        loc, rewriter.getI64IntegerAttr(0));
+
+    if (zero.getType() != baseElementType) {
+      zero = rewriter.create<CastOp>(loc, baseElementType, zero);
+    }
+
+    // The power with a zero exponent is the identity matrix.
+    mlir::Value identityMatrix = rewriter.create<mlir::tensor::GenerateOp>(
+        loc, baseTensorType, dynamicDimensions,
+        [&](mlir::OpBuilder &builder, mlir::Location nestedLoc,
+            mlir::ValueRange indices) {
+          mlir::Value isDiagonal = builder.create<mlir::arith::CmpIOp>(
+              nestedLoc, mlir::arith::CmpIPredicate::eq, indices[0],
+              indices[1]);
+
+          mlir::Value element = builder.create<mlir::arith::SelectOp>(
+              nestedLoc, isDiagonal, one, zero);
+
+          builder.create<mlir::tensor::YieldOp>(nestedLoc, element);
+        });
 
     if (!mlir::isa<mlir::IndexType>(exponent.getType())) {
       exponent =
@@ -1568,20 +1715,13 @@ public:
         rewriter.create<mlir::arith::ConstantOp>(loc, rewriter.getIndexAttr(1));
 
     auto forOp = rewriter.create<mlir::scf::ForOp>(loc, lowerBound, exponent,
-                                                   step, onesMatrix);
+                                                   step, identityMatrix);
 
     rewriter.setInsertionPointToStart(forOp.getBody());
 
     llvm::SmallVector<mlir::Value, 2> matmulArgs;
     matmulArgs.push_back(forOp.getRegionIterArg(0));
     matmulArgs.push_back(base);
-
-    mlir::Value zero = rewriter.create<mlir::arith::ConstantOp>(
-        loc, rewriter.getI64IntegerAttr(0));
-
-    if (zero.getType() != baseElementType) {
-      zero = rewriter.create<CastOp>(loc, baseElementType, zero);
-    }
 
     mlir::Value destination = rewriter.create<mlir::tensor::SplatOp>(
         loc, zero, baseTensorType, dynamicDimensions);
@@ -1633,8 +1773,12 @@ public:
       }
     }
 
+    // The destination has the element type of the converted matrix.
+    auto matrixTensorType = mlir::cast<mlir::TensorType>(matrix.getType());
+
     mlir::Value destination = rewriter.create<mlir::tensor::EmptyOp>(
-        loc, resultTensorType, dynamicSizes);
+        loc, resultTensorType.clone(matrixTensorType.getElementType()),
+        dynamicSizes);
 
     llvm::SmallVector<int64_t, 2> permutation;
     permutation.push_back(1);
@@ -1883,6 +2027,11 @@ mlir::LogicalResult BaseModelicaToLinalgConversionPass::convertOperations() {
     return true;
   });
 
+  target.addDynamicallyLegalOp<PowEWOp>([](PowEWOp op) {
+    return !mlir::isa<mlir::TensorType>(op.getBase().getType()) &&
+           !mlir::isa<mlir::TensorType>(op.getExponent().getType());
+  });
+
   target.addIllegalOp<TransposeOp>();
 
   addDynamicallyLegalVectorizedOneOperandAndResultOp<
@@ -2071,7 +2220,7 @@ void populateBaseModelicaToLinalgConversionPatterns(
                   DivEWOpScalarTensorLowering, DivEWOpTensorScalarLowering>(
       typeConverter, context);
 
-  patterns.insert<PowOpLowering>(typeConverter, context);
+  patterns.insert<PowOpLowering, PowEWOpLowering>(typeConverter, context);
 
   patterns.insert<TransposeOpLowering>(typeConverter, context);
 

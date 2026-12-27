@@ -4,6 +4,7 @@
 #include "marco/Modeling/Point.h"
 #include "llvm/ADT/DenseMapInfo.h"
 #include "llvm/ADT/Hashing.h"
+#include <limits>
 
 namespace llvm {
 class raw_ostream;
@@ -116,36 +117,28 @@ struct DenseMapInfo<marco::modeling::Range> {
   using Key = marco::modeling::Range;
 
   static inline Key getEmptyKey() {
-    auto key = llvm::DenseMapInfo<Key::data_type>::getEmptyKey();
-
-    auto begin = key - 1;
-    auto end = key;
-
-    if (begin > end) {
-      begin = key;
-      end = key + 1;
-    }
-
-    return {begin, end};
+    return getSentinelRange(llvm::DenseMapInfo<Key::data_type>::getEmptyKey());
   }
 
   static inline Key getTombstoneKey() {
-    auto key = llvm::DenseMapInfo<Key::data_type>::getTombstoneKey();
-
-    auto begin = key - 1;
-    auto end = key;
-
-    if (begin > end) {
-      begin = key;
-      end = key + 1;
-    }
-
-    return {begin, end};
+    return getSentinelRange(
+        llvm::DenseMapInfo<Key::data_type>::getTombstoneKey());
   }
 
   static unsigned getHashValue(const Key &val) { return hash_value(val); }
 
   static bool isEqual(const Key &lhs, const Key &rhs) { return lhs == rhs; }
+
+private:
+  /// Get the one-element range ending at the given sentinel value, or starting
+  /// at it if the sentinel is the minimum representable value.
+  static Key getSentinelRange(Key::data_type key) {
+    if (key == std::numeric_limits<Key::data_type>::min()) {
+      return {key, key + 1};
+    }
+
+    return {key - 1, key};
+  }
 };
 } // namespace llvm
 

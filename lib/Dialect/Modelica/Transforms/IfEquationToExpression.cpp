@@ -75,7 +75,7 @@ mlir::LogicalResult IfEquationMerger::merge(IfEquationOp op) {
   // The branches must have the same number of equations,
   // which are merged pairwise.
   if (thenEquations.size() != elseEquations.size()) {
-    return op.emitError()
+    return mlir::emitError(op.getLoc())
            << "the branches of an if-equation whose condition is not known at "
               "compile time must have the same number of equations";
   }
@@ -90,8 +90,9 @@ mlir::LogicalResult IfEquationMerger::merge(IfEquationOp op) {
 
     if (thenSides.getLhsValues().size() != elseSides.getLhsValues().size() ||
         thenSides.getRhsValues().size() != elseSides.getRhsValues().size()) {
-      return op.emitError() << "the equations of the branches of the "
-                               "if-equation have different numbers of values";
+      return mlir::emitError(op.getLoc())
+             << "the equations of the branches of the "
+                "if-equation have different numbers of values";
     }
   }
 
@@ -119,18 +120,20 @@ mlir::LogicalResult IfEquationMerger::collectEquations(
     }
 
     if (mlir::isa<ForEquationOp>(op)) {
-      return op.emitError()
+      return mlir::emitError(op.getLoc())
              << "for-equations within if-equations whose condition is not "
                 "known at compile time are not supported";
     }
 
     if (mlir::isa<WhenEquationOp>(op)) {
-      return op.emitError() << "when-equations are not supported yet";
+      return mlir::emitError(op.getLoc())
+             << "when-equations are not supported yet";
     }
 
-    return op.emitError() << "'" << op.getName()
-                          << "' is not supported within if-equations whose "
-                             "condition is not known at compile time";
+    return mlir::emitError(op.getLoc())
+           << "'" << op.getName()
+           << "' is not supported within if-equations whose "
+              "condition is not known at compile time";
   }
 
   return mlir::success();

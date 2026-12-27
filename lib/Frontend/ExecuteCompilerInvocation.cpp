@@ -1,5 +1,8 @@
 #include "marco/Frontend/CompilerInstance.h"
 #include "marco/Frontend/FrontendActions.h"
+#include "mlir/IR/AsmState.h"
+#include "mlir/IR/MLIRContext.h"
+#include "mlir/Pass/PassManager.h"
 #include "clang/Driver/Options.h"
 #include "llvm/Support/CommandLine.h"
 
@@ -78,6 +81,27 @@ bool executeCompilerInvocation(CompilerInstance *ci) {
 #endif
 
     return true;
+  }
+
+  // Honor -mmlir. The options must be registered and parsed before the MLIR
+  // context and the pass managers are created.
+  if (const auto &mlirArgs = ci->getFrontendOptions().mlirArgs;
+      !mlirArgs.empty()) {
+    mlir::registerMLIRContextCLOptions();
+    mlir::registerPassManagerCLOptions();
+    mlir::registerAsmPrinterCLOptions();
+
+    llvm::SmallVector<const char *> args;
+    args.push_back("marco (MLIR option parsing)");
+
+    for (const std::string &arg : mlirArgs) {
+      args.push_back(arg.c_str());
+    }
+
+    if (!llvm::cl::ParseCommandLineOptions(args.size(), args.data(), "",
+                                           &llvm::errs())) {
+      return false;
+    }
   }
 
   // If there were errors in processing arguments, don't do anything else.

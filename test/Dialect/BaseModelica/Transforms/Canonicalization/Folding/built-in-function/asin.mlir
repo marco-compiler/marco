@@ -88,3 +88,33 @@ func.func @Test6() -> (!bmodelica.real) {
     // CHECK: %[[cst:.*]] = bmodelica.constant #bmodelica<real -1.570796
     // CHECK: return %[[cst]]
 }
+
+// -----
+
+// COM: The argument outside of the domain is left to the runtime checks.
+
+// CHECK-LABEL: @IntegerOutOfDomain
+
+func.func @IntegerOutOfDomain() -> (!bmodelica.real) {
+    %x = bmodelica.constant #bmodelica<int -2>
+    %result = bmodelica.asin %x : !bmodelica.int -> !bmodelica.real
+    return %result : !bmodelica.real
+
+    // CHECK: %[[result:.*]] = bmodelica.asin
+    // CHECK: return %[[result]]
+}
+
+// -----
+
+// COM: The argument outside of the domain is left to the runtime checks.
+
+// CHECK-LABEL: @RealOutOfDomain
+
+func.func @RealOutOfDomain() -> (!bmodelica.real) {
+    %x = bmodelica.constant #bmodelica<real -2.0>
+    %result = bmodelica.asin %x : !bmodelica.real -> !bmodelica.real
+    return %result : !bmodelica.real
+
+    // CHECK: %[[result:.*]] = bmodelica.asin
+    // CHECK: return %[[result]]
+}

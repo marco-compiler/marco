@@ -1774,11 +1774,14 @@ struct SignOpLowering : public RuntimeOpConversionPattern<SignOp> {
       return mlir::failure();
     }
 
-    // Create the call to the runtime library.
+    // Create the call to the runtime library, which computes the sign as an
+    // integer value.
+    mlir::Type callResultType = rewriter.getI64Type();
+
     auto callee = getOrDeclareRuntimeFunction(
         rewriter, op->getParentOfType<mlir::ModuleOp>(),
-        getMangledFunctionName("sign", operand.getType(), arguments),
-        operand.getType(), arguments);
+        getMangledFunctionName("sign", callResultType, arguments),
+        callResultType, arguments);
 
     auto callOp =
         rewriter.create<mlir::runtime::CallOp>(loc, callee, arguments);
