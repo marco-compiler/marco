@@ -10978,3 +10978,31 @@ mlir::OpFoldResult CastOp::fold(FoldAdaptor adaptor) {
   return {};
 }
 } // namespace mlir::bmodelica
+
+//===---------------------------------------------------------------------===//
+// Normalization
+//===---------------------------------------------------------------------===//
+
+namespace mlir::bmodelica {
+void populateNormalizationPatterns(mlir::RewritePatternSet &patterns) {
+  mlir::MLIRContext *context = patterns.getContext();
+
+  // Keep the types consistent with the ones of the operands.
+  patterns.add<EquationSideTypePropagationPattern,
+               InferSubscriptionResultTypePattern,
+               InferTensorViewResultTypePattern>(context);
+
+  // Express each access with a single operation.
+  patterns.add<LoadOpMergeSubscriptionPattern, MergeSubscriptionsPattern,
+               MergeTensorViewIntoTensorExtractPattern, MergeTensorViewsPattern,
+               StoreOpMergeSubscriptionPattern>(context);
+
+  // Use a unique form for the operations on ranges.
+  patterns.add<AddOpRangeOrderingPattern>(context);
+
+  // Remove the operations left empty or unused by the transformations.
+  patterns.add<EmptyForEquationOpErasePattern, EmptyInitialModelPattern,
+               EmptyMainModelPattern, EmptySCCPattern,
+               UnusedEquationTemplatePattern>(context);
+}
+} // namespace mlir::bmodelica

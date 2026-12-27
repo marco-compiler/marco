@@ -895,12 +895,12 @@ void CodeGenAction::buildMLIRModelCanonicalizationPipeline(
   }
 
   // Try to simplify the starting IR.
-  pm.addPass(mlir::createCanonicalizerPass());
+  pm.addPass(createMLIRSimplificationPass());
 
   // Propagate the read-only variables and try to fold the constants right
   // after.
   pm.addPass(createMLIRReadOnlyVariablesPropagationPass());
-  pm.addPass(mlir::createCanonicalizerPass());
+  pm.addPass(createMLIRSimplificationPass());
 
   pm.addPass(mlir::bmodelica::createAutomaticDifferentiationPass());
   pm.addPass(mlir::bmodelica::createDerivativeChainRulePass());
@@ -912,11 +912,11 @@ void CodeGenAction::buildMLIRModelCanonicalizationPipeline(
   pm.addPass(mlir::bmodelica::createRecordInliningPass());
   pm.addPass(mlir::bmodelica::createFunctionUnwrapPass());
   pm.addPass(mlir::bmodelica::createFunctionManglingPass());
-  pm.addPass(mlir::createCanonicalizerPass());
+  pm.addPass(createMLIRSimplificationPass());
 
   // Infer the range boundaries for subscriptions.
   pm.addPass(mlir::bmodelica::createRangeBoundariesInferencePass());
-  pm.addPass(mlir::createCanonicalizerPass());
+  pm.addPass(createMLIRSimplificationPass());
 
   // Make the equations having only one element on its left and right-hand
   // sides.
@@ -964,7 +964,7 @@ void CodeGenAction::buildMLIRModelSolvingPipeline(mlir::PassManager &pm) {
     pm.addPass(mlir::bmodelica::createPrintModelInfoPass());
   }
 
-  pm.addPass(mlir::createCanonicalizerPass());
+  pm.addPass(createMLIRSimplificationPass());
 
   // Perform index reduction.
   pm.addPass(mlir::bmodelica::createPantelidesPass());
@@ -999,7 +999,7 @@ void CodeGenAction::buildMLIRModelSolvingPipeline(mlir::PassManager &pm) {
 
   // Simplify the possibly complex accesses introduced by equations
   // substitutions.
-  pm.addPass(mlir::createCanonicalizerPass());
+  pm.addPass(createMLIRSimplificationPass());
 
   if (ci.getCodeGenOptions().singleValuedInductionElimination) {
     pm.addPass(mlir::bmodelica::createSingleValuedInductionEliminationPass());
@@ -1085,7 +1085,10 @@ void CodeGenAction::buildMLIRLoweringPipeline(mlir::PassManager &pm) {
 
   pm.addPass(mlir::createKINSOLToFuncConversionPass());
   pm.addPass(mlir::createRuntimeToFuncConversionPass());
-  pm.addNestedPass<mlir::func::FuncOp>(mlir::createCanonicalizerPass());
+
+  if (ci.getCodeGenOptions().optLevel != llvm::OptimizationLevel::O0) {
+    pm.addNestedPass<mlir::func::FuncOp>(mlir::createCanonicalizerPass());
+  }
 
   // Recreate structured control flow whenever possible.
   pm.addNestedPass<mlir::func::FuncOp>(mlir::createLiftControlFlowToSCFPass());
@@ -1177,7 +1180,9 @@ void CodeGenAction::buildMLIRLoweringPipeline(mlir::PassManager &pm) {
   pm.addNestedPass<mlir::LLVM::LLVMFuncOp>(
       mlir::createReconcileUnrealizedCastsPass());
 
-  pm.addNestedPass<mlir::LLVM::LLVMFuncOp>(mlir::createCanonicalizerPass());
+  if (ci.getCodeGenOptions().optLevel != llvm::OptimizationLevel::O0) {
+    pm.addNestedPass<mlir::LLVM::LLVMFuncOp>(mlir::createCanonicalizerPass());
+  }
 
   if (ci.getCodeGenOptions().debug) {
     // Attach debug information attributes.
@@ -1193,6 +1198,18 @@ std::unique_ptr<mlir::Pass> CodeGenAction::createMLIRInstantiationPass() {
   mlir::modelica::InstantiationPassOptions options;
   options.modelName = getInstance().getSimulationOptions().modelName;
   return mlir::modelica::createInstantiationPass(options);
+}
+
+std::unique_ptr<mlir::Pass> CodeGenAction::createMLIRSimplificationPass() {
+  CompilerInstance &ci = getInstance();
+
+  // The canonicalizer also simplifies the computations, so it is not used when
+  // the optimizations are disabled.
+  if (ci.getCodeGenOptions().optLevel == llvm::OptimizationLevel::O0) {
+    return mlir::bmodelica::createNormalizationPass();
+  }
+
+  return mlir::createCanonicalizerPass();
 }
 
 std::unique_ptr<mlir::Pass>

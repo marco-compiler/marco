@@ -4010,6 +4010,7 @@ void registerDerivableOpInterfaceExternalModels(
     WhileOp::attachInterface<::WhileOpInterface>(*context);
 
     // Function operations.
+    CastOp::attachInterface<::CastOpInterface>(*context);
     CallOp::attachInterface<::CallOpInterface>(*context);
     AlgorithmOp::attachInterface<::AlgorithmOpInterface>(*context);
     // clang-format on

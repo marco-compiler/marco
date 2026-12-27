@@ -29,4 +29,11 @@
 #define GET_OP_CLASSES
 #include "marco/Dialect/BaseModelica/IR/Ops.h.inc"
 
+namespace mlir::bmodelica {
+/// Collect the patterns that bring the IR to the form expected by the
+/// transformations. They don't simplify the computations, and must thus be
+/// applied regardless of the optimization level.
+void populateNormalizationPatterns(mlir::RewritePatternSet &patterns);
+} // namespace mlir::bmodelica
+
 #endif // MARCO_DIALECT_BASEMODELICA_IR_OPS_H

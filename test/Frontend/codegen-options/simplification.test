@@ -1,0 +1,13 @@
+// RUN: marco -mc1 %S/../../Driver/mmlir-forwarding.bmo -emit-mlir-llvm -O0 -mmlir --mlir-print-ir-after-all -o /dev/null 2>&1 | FileCheck %s --check-prefix="CHECK-O0"
+
+// COM: The computations are not simplified when the optimizations are disabled.
+
+// CHECK-O0-NOT: (canonicalize)
+// CHECK-O0: IR Dump After NormalizationPass (normalize)
+// CHECK-O0-NOT: (canonicalize)
+
+// RUN: marco -mc1 %S/../../Driver/mmlir-forwarding.bmo -emit-mlir-llvm -O1 -mmlir --mlir-print-ir-after-all -o /dev/null 2>&1 | FileCheck %s --check-prefix="CHECK-O1"
+
+// CHECK-O1-NOT: (normalize)
+// CHECK-O1: IR Dump After Canonicalizer (canonicalize)
+// CHECK-O1-NOT: (normalize)

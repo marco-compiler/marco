@@ -49,3 +49,35 @@ func.func @foo(%arg0: !bmodelica.array<6x5x4x3x2x!bmodelica.int>) -> !bmodelica.
     %2 = bmodelica.array.subscription %arg0[%0, %1] : !bmodelica.array<6x5x4x3x2x!bmodelica.int>, !bmodelica<range !bmodelica.int>, !bmodelica<range !bmodelica.real> -> !bmodelica.array<?x?x4x3x2x!bmodelica.int>
     func.return %2 : !bmodelica.array<?x?x4x3x2x!bmodelica.int>
 }
+
+// -----
+
+// COM: The accesses to a subscription take into account its position.
+
+// CHECK-LABEL: @accesses
+// CHECK: %[[subview:.*]] = memref.subview %{{.*}} : memref<3x2xi64> to memref<2xi64, strided<[1], offset: ?>>
+// CHECK: %[[value:.*]] = memref.load %[[subview]][%{{.*}}] : memref<2xi64, strided<[1], offset: ?>>
+// CHECK: memref.store %[[value]], %[[subview]][%{{.*}}] : memref<2xi64, strided<[1], offset: ?>>
+
+func.func @accesses(%arg0: !bmodelica.array<3x2x!bmodelica.int>, %arg1: index, %arg2: index, %arg3: index) {
+    %0 = bmodelica.array.subscription %arg0[%arg1] : !bmodelica.array<3x2x!bmodelica.int>, index -> !bmodelica.array<2x!bmodelica.int>
+    %1 = bmodelica.array.load %0[%arg2] : !bmodelica.array<2x!bmodelica.int>
+    bmodelica.array.store %0[%arg3], %1 : !bmodelica.array<2x!bmodelica.int>
+    func.return
+}
+
+// -----
+
+// COM: Nested subscriptions.
+
+// CHECK-LABEL: @nestedSubscriptions
+// CHECK: %[[outer:.*]] = memref.subview %{{.*}} : memref<4x3x2xi64> to memref<3x2xi64, strided<[2, 1], offset: ?>>
+// CHECK: %[[inner:.*]] = memref.subview %[[outer]]{{.*}} : memref<3x2xi64, strided<[2, 1], offset: ?>> to memref<2xi64, strided<[1], offset: ?>>
+// CHECK: memref.load %[[inner]][%{{.*}}]
+
+func.func @nestedSubscriptions(%arg0: !bmodelica.array<4x3x2x!bmodelica.int>, %arg1: index, %arg2: index, %arg3: index) -> !bmodelica.int {
+    %0 = bmodelica.array.subscription %arg0[%arg1] : !bmodelica.array<4x3x2x!bmodelica.int>, index -> !bmodelica.array<3x2x!bmodelica.int>
+    %1 = bmodelica.array.subscription %0[%arg2] : !bmodelica.array<3x2x!bmodelica.int>, index -> !bmodelica.array<2x!bmodelica.int>
+    %2 = bmodelica.array.load %1[%arg3] : !bmodelica.array<2x!bmodelica.int>
+    func.return %2 : !bmodelica.int
+}
