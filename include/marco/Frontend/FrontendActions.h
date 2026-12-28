@@ -197,6 +197,8 @@ protected:
 
   std::unique_ptr<mlir::Pass> createMLIRInstantiationPass();
 
+  std::unique_ptr<mlir::Pass> createMLIRSimplificationPass();
+
   std::unique_ptr<mlir::Pass> createMLIRReadOnlyVariablesPropagationPass();
 
   std::unique_ptr<mlir::Pass> createMLIRMatchingPass();

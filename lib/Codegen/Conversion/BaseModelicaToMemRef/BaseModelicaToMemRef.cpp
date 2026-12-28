@@ -92,6 +92,31 @@ protected:
 } // namespace
 
 namespace {
+/// Get the memref with the actual layout of an array.
+/// The arrays are always converted to memrefs with the identity layout, so the
+/// offset and the strides of a subscription are not visible in the type of the
+/// converted value. Accessing the elements through it would ignore them.
+mlir::Value getMemRefWithLayout(mlir::Value memRef) {
+  mlir::Value current = memRef;
+
+  while (auto castOp = current.getDefiningOp<mlir::memref::CastOp>()) {
+    current = castOp.getSource();
+    auto type = mlir::dyn_cast<mlir::MemRefType>(current.getType());
+
+    if (!type) {
+      return memRef;
+    }
+
+    if (!type.getLayout().isIdentity()) {
+      return current;
+    }
+  }
+
+  return memRef;
+}
+} // namespace
+
+namespace {
 struct ArrayCastOpLowering : public ModelicaOpConversionPattern<ArrayCastOp> {
   using ModelicaOpConversionPattern<ArrayCastOp>::ModelicaOpConversionPattern;
 
@@ -195,7 +220,7 @@ class ArrayToTensorOpLowering
     auto tensorType = getTypeConverter()->convertType(op.getResult().getType());
 
     rewriter.replaceOpWithNewOp<mlir::bufferization::ToTensorOp>(
-        op, tensorType, adaptor.getArray(), true, true);
+        op, tensorType, getMemRefWithLayout(adaptor.getArray()), true, true);
 
     return mlir::success();
   }
@@ -389,6 +414,7 @@ class SubscriptionOpLowering
 
     auto sourceArrayType = mlir::cast<ArrayType>(op.getSource().getType());
     int64_t sourceRank = sourceArrayType.getRank();
+    mlir::Value source = getMemRefWithLayout(adaptor.getSource());
 
     llvm::SmallVector<mlir::OpFoldResult, 3> offsets;
     llvm::SmallVector<mlir::OpFoldResult, 3> sizes;
@@ -433,7 +459,7 @@ class SubscriptionOpLowering
 
         if (sourceDimension == mlir::ShapedType::kDynamic) {
           mlir::Value size =
-              rewriter.create<mlir::memref::DimOp>(loc, adaptor.getSource(), i);
+              rewriter.create<mlir::memref::DimOp>(loc, source, i);
 
           sizes.push_back(size);
         } else {
@@ -446,12 +472,12 @@ class SubscriptionOpLowering
 
     auto resultType = mlir::memref::SubViewOp::inferRankReducedResultType(
         mlir::cast<ArrayType>(op.getResult().getType()).getShape(),
-        mlir::cast<mlir::MemRefType>(adaptor.getSource().getType()), offsets,
-        sizes, strides);
+        mlir::cast<mlir::MemRefType>(source.getType()), offsets, sizes,
+        strides);
 
     mlir::Value result = rewriter.create<mlir::memref::SubViewOp>(
-        loc, mlir::cast<mlir::MemRefType>(resultType), adaptor.getSource(),
-        offsets, sizes, strides);
+        loc, mlir::cast<mlir::MemRefType>(resultType), source, offsets, sizes,
+        strides);
 
     rewriter.replaceOpWithNewOp<mlir::memref::CastOp>(
         op, getTypeConverter()->convertType(op.getResult().getType()), result);
@@ -466,8 +492,8 @@ class LoadOpLowering : public ModelicaOpConversionPattern<LoadOp> {
   mlir::LogicalResult
   matchAndRewrite(LoadOp op, OpAdaptor adaptor,
                   mlir::ConversionPatternRewriter &rewriter) const override {
-    rewriter.replaceOpWithNewOp<mlir::memref::LoadOp>(op, adaptor.getArray(),
-                                                      adaptor.getIndices());
+    rewriter.replaceOpWithNewOp<mlir::memref::LoadOp>(
+        op, getMemRefWithLayout(adaptor.getArray()), adaptor.getIndices());
 
     return mlir::success();
   }
@@ -480,7 +506,8 @@ class StoreOpLowering : public ModelicaOpConversionPattern<StoreOp> {
   matchAndRewrite(StoreOp op, OpAdaptor adaptor,
                   mlir::ConversionPatternRewriter &rewriter) const override {
     rewriter.replaceOpWithNewOp<mlir::memref::StoreOp>(
-        op, adaptor.getValue(), adaptor.getArray(), adaptor.getIndices());
+        op, adaptor.getValue(), getMemRefWithLayout(adaptor.getArray()),
+        adaptor.getIndices());
 
     return mlir::success();
   }
@@ -611,8 +638,9 @@ struct ArrayCopyOpSameTypeLowering
       return rewriter.notifyMatchFailure(op, "Expected equal types");
     }
 
-    rewriter.replaceOpWithNewOp<mlir::memref::CopyOp>(op, adaptor.getSource(),
-                                                      adaptor.getDestination());
+    rewriter.replaceOpWithNewOp<mlir::memref::CopyOp>(
+        op, getMemRefWithLayout(adaptor.getSource()),
+        getMemRefWithLayout(adaptor.getDestination()));
 
     return mlir::success();
   }

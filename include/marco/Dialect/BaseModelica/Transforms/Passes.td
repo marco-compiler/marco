@@ -306,6 +306,26 @@ def RecordInliningPass : Pass<"inline-records", "mlir::ModuleOp">
     let constructor = "mlir::bmodelica::createRecordInliningPass()";
 }
 
+def NormalizationPass : Pass<"normalize", "mlir::ModuleOp">
+{
+    let summary = "Bring the IR to the form expected by the transformations.";
+
+    let description = [{
+        Apply the rewrites the other passes rely on, such as merging the nested
+        views and removing the empty equations.
+
+        Differently from the canonicalizer, the computations are neither
+        simplified nor folded. The pass is thus suited to be used also when the
+        optimizations are disabled.
+    }];
+
+    let dependentDialects = [
+        "mlir::bmodelica::BaseModelicaDialect",
+    ];
+
+    let constructor = "mlir::bmodelica::createNormalizationPass()";
+}
+
 def ViewAccessFoldingPass : Pass<"fold-view-accesses", "mlir::ModuleOp">
 {
     let dependentDialects = [

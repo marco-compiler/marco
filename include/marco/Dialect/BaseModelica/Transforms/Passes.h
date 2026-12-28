@@ -28,6 +28,7 @@
 #include "marco/Dialect/BaseModelica/Transforms/Matching.h"
 #include "marco/Dialect/BaseModelica/Transforms/ModelAlgorithmConversion.h"
 #include "marco/Dialect/BaseModelica/Transforms/ModelDebugCanonicalization.h"
+#include "marco/Dialect/BaseModelica/Transforms/Normalization.h"
 #include "marco/Dialect/BaseModelica/Transforms/OpDistribution.h"
 #include "marco/Dialect/BaseModelica/Transforms/Pantelides.h"
 #include "marco/Dialect/BaseModelica/Transforms/PrintModelInfo.h"

@@ -545,7 +545,25 @@ void PureFunctionInliningPass::inlineFunction(
     newResults.push_back(varMapping.lookup(variableOp.getSymName()));
   }
 
+  // The values computed by the body may have more specific, or less specific,
+  // types than the results of the call. The types of the equation sides have to
+  // be kept consistent with the ones of their operands.
+  llvm::SmallVector<EquationSideOp> equationSides;
+
+  for (mlir::Operation *user : callOp->getUsers()) {
+    if (auto equationSideOp = mlir::dyn_cast<EquationSideOp>(user)) {
+      equationSides.push_back(equationSideOp);
+    }
+  }
+
   rewriter.replaceOp(callOp, newResults);
+
+  for (EquationSideOp equationSideOp : equationSides) {
+    rewriter.modifyOpInPlace(equationSideOp, [&]() {
+      equationSideOp.getResult().setType(rewriter.getTupleType(
+          llvm::to_vector(equationSideOp.getValues().getTypes())));
+    });
+  }
 }
 
 namespace mlir::bmodelica {

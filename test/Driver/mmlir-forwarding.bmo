@@ -1,4 +1,4 @@
-// RUN: marco -mc1 %s -emit-mlir-llvm -mmlir --mlir-print-ir-after-all -o /dev/null 2>&1 | FileCheck %s
+// RUN: marco -mc1 -O1 %s -emit-mlir-llvm -mmlir --mlir-print-ir-after-all -o /dev/null 2>&1 | FileCheck %s
 
 // CHECK: IR Dump After Canonicalizer (canonicalize)
 

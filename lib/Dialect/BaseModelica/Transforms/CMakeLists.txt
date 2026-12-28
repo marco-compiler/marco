@@ -43,6 +43,7 @@ add_mlir_dialect_library(MLIRBaseModelicaTransforms
     Matching.cpp
     ModelAlgorithmConversion.cpp
     ModelDebugCanonicalization.cpp
+    Normalization.cpp
     OpDistribution.cpp
     Pantelides.cpp
     Passes.cpp
