@@ -36,6 +36,7 @@
 #include "marco/Import/Modelica/MemberAccessLowerer.h"
 #include "marco/Import/Modelica/ModificationLowerer.h"
 #include "marco/Import/Modelica/RangeLowerer.h"
+#include "marco/Import/Modelica/ReferencesCollector.h"
 #include "marco/Import/Modelica/ReturnStatementLowerer.h"
 #include "marco/Import/Modelica/StatementLowerer.h"
 #include "marco/Import/Modelica/SubscriptedLowerer.h"
@@ -62,7 +63,9 @@ public:
 
   mlir::LogicalResult addFile(const StoredDefinition &file);
 
-  mlir::LogicalResult lower(mlir::ModuleOp module);
+  void setLibraries(std::vector<std::string> paths, LibraryLoader loader);
+
+  mlir::LogicalResult lower(mlir::ModuleOp module, llvm::StringRef modelName);
 
   LoweringContext &getContext() override;
 
@@ -378,7 +381,13 @@ mlir::LogicalResult Bridge::Impl::addFile(const StoredDefinition &file) {
   return mlir::success();
 }
 
-mlir::LogicalResult Bridge::Impl::lower(mlir::ModuleOp module) {
+void Bridge::Impl::setLibraries(std::vector<std::string> paths,
+                                LibraryLoader loader) {
+  context->getClassTree().setLibraries(std::move(paths), std::move(loader));
+}
+
+mlir::LogicalResult Bridge::Impl::lower(mlir::ModuleOp module,
+                                        llvm::StringRef modelName) {
   mlir::OpBuilder &builder = context->getBuilder();
 
   // Errors may also be emitted by the type inference of the operations, so
@@ -401,14 +410,41 @@ mlir::LogicalResult Bridge::Impl::lower(mlir::ModuleOp module) {
                            duplicate->getName().str() + "'");
   }
 
-  for (const std::unique_ptr<ClassNode> &child :
-       context->getClassTree().getRoot()->getChildren()) {
-    if (!child->isPredefined()) {
-      lowerClass(child.get());
+  // Determine the classes of the libraries to be lowered.
+  ClassTree &classTree = context->getClassTree();
+  ReferencesCollector referencesCollector(classTree);
+
+  for (ClassNode *classNode : classTree.getUserClasses()) {
+    referencesCollector.collect(classNode);
+  }
+
+  if (!modelName.empty()) {
+    Name name;
+    llvm::SmallVector<llvm::StringRef> parts;
+    modelName.split(parts, '.');
+
+    for (llvm::StringRef part : parts) {
+      name.parts.push_back(part.str());
+    }
+
+    referencesCollector.collect(name);
+  }
+
+  for (const ClassTree::LibraryIssue &issue : classTree.getLibraryIssues()) {
+    mlir::emitWarning(context->getLocation(issue.location)) << issue.message;
+  }
+
+  if (classTree.hasLibraryErrors()) {
+    return mlir::failure();
+  }
+
+  for (ClassNode *child : getNodes(classTree.getRoot()->getChildren())) {
+    if (!child->isPredefined() && child->getUsage() != ClassUsage::None) {
+      lowerClass(child);
     }
   }
 
-  return mlir::failure(context->hasErrors());
+  return mlir::failure(context->hasErrors() || classTree.hasLibraryErrors());
 }
 
 LoweringContext &Bridge::Impl::getContext() { return *context; }
@@ -769,7 +805,13 @@ mlir::LogicalResult Bridge::addFile(const StoredDefinition &file) {
   return impl->addFile(file);
 }
 
-mlir::LogicalResult Bridge::lower(mlir::ModuleOp module) {
-  return impl->lower(module);
+void Bridge::setLibraries(std::vector<std::string> paths,
+                          LibraryLoader loader) {
+  impl->setLibraries(std::move(paths), std::move(loader));
+}
+
+mlir::LogicalResult Bridge::lower(mlir::ModuleOp module,
+                                  llvm::StringRef modelName) {
+  return impl->lower(module, modelName);
 }
 } // namespace marco::import::modelica

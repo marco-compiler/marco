@@ -122,17 +122,35 @@ bool ASTAction::beginSourceFilesAction() {
   return true;
 }
 
-bool ASTAction::parseModelica(const InputFile &input) {
+std::unique_ptr<ast::modelica::StoredDefinition>
+ASTAction::parseStoredDefinition(const InputFile &input) {
   CompilerInstance &ci = getInstance();
   auto &diags = ci.getDiagnostics();
   auto sourceFile = loadSourceFile(input);
 
   if (!sourceFile) {
-    return false;
+    return nullptr;
   }
 
   parser::modelica::Parser parser(diags, ci.getSourceManager(), sourceFile);
-  auto file = parser.parseStoredDefinition();
+  return parser.parseStoredDefinition();
+}
+
+const ast::modelica::StoredDefinition *
+ASTAction::loadLibraryFile(llvm::StringRef file) {
+  auto definition =
+      parseStoredDefinition(InputFile(file, InputKind(Language::Modelica)));
+
+  if (!definition) {
+    return nullptr;
+  }
+
+  libraryASTs.push_back(std::move(definition));
+  return libraryASTs.back().get();
+}
+
+bool ASTAction::parseModelica(const InputFile &input) {
+  auto file = parseStoredDefinition(input);
 
   if (!file) {
     return false;
@@ -624,13 +642,18 @@ bool CodeGenAction::generateMLIR() {
     if (!modelicaASTs.empty()) {
       import::modelica::Bridge modelicaBridge(getMLIRContext());
 
+      modelicaBridge.setLibraries(
+          ci.getFrontendOptions().modelicaPaths,
+          [this](llvm::StringRef file) { return loadLibraryFile(file); });
+
       for (const auto &file : modelicaASTs) {
         if (mlir::failed(modelicaBridge.addFile(*file))) {
           return false;
         }
       }
 
-      if (mlir::failed(modelicaBridge.lower(*mlirModule))) {
+      if (mlir::failed(modelicaBridge.lower(
+              *mlirModule, ci.getSimulationOptions().modelName))) {
         auto &diags = ci.getDiagnostics();
 
         diags.Report(diags.getCustomDiagID(clang::DiagnosticsEngine::Fatal,

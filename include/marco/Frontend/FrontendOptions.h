@@ -5,6 +5,7 @@
 #include "marco/VariableFilter/VariableFilter.h"
 #include "llvm/ADT/SmallVector.h"
 #include <string>
+#include <vector>
 
 namespace marco::frontend {
 enum ActionKind {
@@ -44,6 +45,9 @@ struct FrontendOptions {
 
   /// The input files and their types.
   std::vector<io::InputFile> inputs;
+
+  /// The ordered list of directories containing the Modelica libraries.
+  std::vector<std::string> modelicaPaths;
 
   /// The output file, if any.
   std::string outputFile;

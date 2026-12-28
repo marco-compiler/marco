@@ -354,9 +354,10 @@ ClassLowerer::lowerClassDefinition(const ClassDefinition &definition,
     // Classes defined in other files through within-clauses
     // are not elements of the definition.
     if (classNode) {
-      for (const std::unique_ptr<ClassNode> &child : classNode->getChildren()) {
-        if (child->getDefinition()->getParent() != &definition) {
-          lowerClass(child.get());
+      for (ClassNode *child : getNodes(classNode->getChildren())) {
+        if (child->getDefinition()->getParent() != &definition &&
+            child->getUsage() != ClassUsage::None) {
+          lowerClass(child);
         }
       }
     }

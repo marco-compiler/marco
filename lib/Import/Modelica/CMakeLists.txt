@@ -38,6 +38,7 @@ set(SOURCES
     MemberAccessLowerer.cpp
     ModificationLowerer.cpp
     RangeLowerer.cpp
+    ReferencesCollector.cpp
     ReturnStatementLowerer.cpp
     StatementLowerer.cpp
     SubscriptedLowerer.cpp

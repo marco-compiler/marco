@@ -59,6 +59,15 @@ private:
   /// the file can't be read.
   std::shared_ptr<SourceFile> loadSourceFile(const io::InputFile &input);
 
+  /// Parse a Modelica file. Returns a null pointer in case of error.
+  std::unique_ptr<ast::modelica::StoredDefinition>
+  parseStoredDefinition(const io::InputFile &input);
+
+protected:
+  /// Parse a file of a library, keeping its AST alive. Returns a null pointer
+  /// in case of error.
+  const ast::modelica::StoredDefinition *loadLibraryFile(llvm::StringRef file);
+
 private:
   ASTActionKind action;
 
@@ -70,6 +79,10 @@ protected:
   /// follow the ones defining the enclosing packages.
   llvm::SmallVector<std::unique_ptr<ast::modelica::StoredDefinition>>
       modelicaASTs;
+
+  /// The ASTs of the files loaded from the libraries.
+  llvm::SmallVector<std::unique_ptr<ast::modelica::StoredDefinition>>
+      libraryASTs;
 
   /// The AST of the Base Modelica source file, if any.
   std::unique_ptr<ast::bmodelica::Root> baseModelicaAST;
