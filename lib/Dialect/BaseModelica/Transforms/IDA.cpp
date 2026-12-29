@@ -2015,6 +2015,14 @@ private:
                  ModelOp modelOp, llvm::ArrayRef<VariableOp> variables,
                  llvm::ArrayRef<SCCOp> SCCs);
 
+  /// Collect the SCCs that are needed, directly or through other SCCs, to
+  /// compute the state and derivative variables.
+  mlir::LogicalResult collectSCCsNeededByStates(
+      mlir::SymbolTableCollection &symbolTableCollection, ModelOp modelOp,
+      const DerivativesMap &derivativesMap,
+      llvm::ArrayRef<VariableOp> variables, llvm::ArrayRef<SCCOp> SCCs,
+      llvm::DenseSet<SCCOp> &neededSCCs) const;
+
   /// Add a SCC to the IDA instance.
   mlir::LogicalResult
   addMainModelSCC(mlir::SymbolTableCollection &symbolTableCollection,
@@ -2188,6 +2196,16 @@ IDAPass::solveMainModel(mlir::IRRewriter &rewriter,
       }
     }
 
+    // The cyclic and implicit equations have to be managed by IDA only if the
+    // states depend on them. The other ones can be solved after each step.
+    llvm::DenseSet<SCCOp> neededSCCs;
+
+    if (mlir::failed(collectSCCsNeededByStates(symbolTableCollection, modelOp,
+                                               derivativesMap, variables, SCCs,
+                                               neededSCCs))) {
+      return mlir::failure();
+    }
+
     // The SCCs with cyclic dependencies among their equations.
     llvm::SetVector<SCCOp> cycles;
 
@@ -2198,6 +2216,10 @@ IDAPass::solveMainModel(mlir::IRRewriter &rewriter,
     LLVM_DEBUG(llvm::dbgs() << "Categorizing the equations\n");
 
     for (SCCOp scc : SCCs) {
+      if (!neededSCCs.contains(scc)) {
+        continue;
+      }
+
       // The content of an SCC may be modified, so we need to freeze the
       // initial list of equations.
       llvm::SmallVector<EquationInstanceOp> sccEquations;
@@ -2347,6 +2369,58 @@ IDAPass::solveMainModel(mlir::IRRewriter &rewriter,
   if (mlir::failed(createGetIDATimeFunction(
           rewriter, moduleOp, modelOp.getLoc(), idaInstance.get()))) {
     return mlir::failure();
+  }
+
+  return mlir::success();
+}
+
+mlir::LogicalResult IDAPass::collectSCCsNeededByStates(
+    mlir::SymbolTableCollection &symbolTableCollection, ModelOp modelOp,
+    const DerivativesMap &derivativesMap, llvm::ArrayRef<VariableOp> variables,
+    llvm::ArrayRef<SCCOp> SCCs, llvm::DenseSet<SCCOp> &neededSCCs) const {
+  // The dependencies are tracked at the granularity of the whole variables,
+  // because IDA manages either all the elements of a variable or none of them.
+  llvm::DenseMap<mlir::SymbolRefAttr, llvm::SmallVector<SCCOp>> writingSCCs;
+
+  for (SCCOp scc : SCCs) {
+    for (EquationInstanceOp equationOp : scc.getOps<EquationInstanceOp>()) {
+      writingSCCs[equationOp.getProperties().match.name].push_back(scc);
+    }
+  }
+
+  llvm::SetVector<mlir::SymbolRefAttr> neededVariables;
+
+  for (VariableOp variable : variables) {
+    auto name = mlir::SymbolRefAttr::get(variable.getSymNameAttr());
+
+    if (auto derivative = derivativesMap.getDerivative(name)) {
+      neededVariables.insert(name);
+      neededVariables.insert(*derivative);
+    }
+  }
+
+  // The set grows while being visited.
+  for (size_t i = 0; i < neededVariables.size(); ++i) {
+    for (SCCOp scc : writingSCCs.lookup(neededVariables[i])) {
+      if (!neededSCCs.insert(scc).second) {
+        continue;
+      }
+
+      for (EquationInstanceOp equationOp : scc.getOps<EquationInstanceOp>()) {
+        neededVariables.insert(equationOp.getProperties().match.name);
+
+        llvm::SmallVector<VariableAccess> accesses;
+
+        if (mlir::failed(
+                equationOp.getAccesses(accesses, symbolTableCollection))) {
+          return mlir::failure();
+        }
+
+        for (const VariableAccess &access : accesses) {
+          neededVariables.insert(access.getVariable());
+        }
+      }
+    }
   }
 
   return mlir::success();
