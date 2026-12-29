@@ -429,6 +429,7 @@ static void parseFrontendArgs(marco::frontend::FrontendOptions &options,
     }
   }
 
+  options.modelicaPaths = args.getAllArgValues(options::OPT_modelica_path);
   options.outputFile = args.getLastArgValue(options::OPT_o);
   options.showHelp = args.hasArg(options::OPT_help);
   options.showVersion = args.hasArg(options::OPT_version);

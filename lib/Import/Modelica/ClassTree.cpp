@@ -1,6 +1,8 @@
 #include "marco/Import/Modelica/ClassTree.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
+#include "llvm/Support/FileSystem.h"
+#include "llvm/Support/Path.h"
 
 using namespace ::marco;
 using namespace ::marco::ast::modelica;
@@ -63,6 +65,17 @@ ClassNode *ClassNode::addChild(std::unique_ptr<ClassNode> child) {
   return result;
 }
 
+llvm::SmallVector<ClassNode *>
+getNodes(llvm::ArrayRef<std::unique_ptr<ClassNode>> nodes) {
+  llvm::SmallVector<ClassNode *> result;
+
+  for (const std::unique_ptr<ClassNode> &node : nodes) {
+    result.push_back(node.get());
+  }
+
+  return result;
+}
+
 void ClassNode::populate() {
   if (!definition) {
     return;
@@ -77,6 +90,8 @@ void ClassNode::populate() {
     if (auto classDefinition = element->dyn_cast<ClassDefinition>()) {
       auto child = std::make_unique<ClassNode>(classDefinition->getName().str(),
                                                this, classDefinition);
+
+      child->library = library;
 
       if (ClassNode *added = addChild(std::move(child))) {
         added->populate();
@@ -120,6 +135,146 @@ namespace {
 const char inheritedLookupTag = 0;
 const char shortClassTag = 0;
 const char inheritedClassTag = 0;
+
+/// The file defining a class stored as a directory.
+constexpr llvm::StringLiteral packageFileName = "package.mo";
+constexpr llvm::StringLiteral fileExtension = ".mo";
+
+/// File defining a library.
+struct LibraryCandidate {
+  std::string file;
+
+  /// The version within the name of the file or of the directory, if any.
+  std::string version;
+};
+
+/// Get the file defining the class corresponding to an entry of a directory,
+/// together with the name of the entry without the extension. An empty path is
+/// returned if the entry is not a class.
+std::pair<std::string, std::string>
+getClassFile(const llvm::sys::fs::directory_entry &entry) {
+  llvm::StringRef path = entry.path();
+  llvm::StringRef name = llvm::sys::path::filename(path);
+
+  if (llvm::sys::fs::is_directory(path)) {
+    llvm::SmallString<128> file(path);
+    llvm::sys::path::append(file, packageFileName);
+
+    if (llvm::sys::fs::exists(file)) {
+      return {file.str().str(), name.str()};
+    }
+  } else if (name != packageFileName && name.consume_back(fileExtension)) {
+    return {path.str(), name.str()};
+  }
+
+  return {};
+}
+
+/// Remove the build information from a version, which doesn't affect the
+/// compatibility (e.g. '4.0.0+maint.om').
+llvm::StringRef getVersionWithoutBuild(llvm::StringRef version) {
+  return version.split('+').first;
+}
+
+/// Find the versions of a library within a directory. The one without a
+/// version in its name comes first, followed by the other ones from the most
+/// recent to the oldest.
+void findLibraryCandidates(llvm::StringRef path, llvm::StringRef name,
+                           std::vector<LibraryCandidate> &candidates) {
+  std::vector<LibraryCandidate> result;
+  std::error_code errorCode;
+
+  for (llvm::sys::fs::directory_iterator it(path, errorCode), end;
+       !errorCode && it != end; it.increment(errorCode)) {
+    auto [file, entryName] = getClassFile(*it);
+    llvm::StringRef version(entryName);
+
+    if (!file.empty() && version.consume_front(name) &&
+        (version.empty() || version.consume_front(" "))) {
+      result.push_back({file, getVersionWithoutBuild(version).str()});
+    }
+  }
+
+  llvm::sort(result, [](const auto &first, const auto &second) {
+    if (first.version.empty() != second.version.empty()) {
+      return first.version.empty();
+    }
+
+    int order = llvm::StringRef(first.version).compare_numeric(second.version);
+    return order != 0 ? order > 0 : first.file < second.file;
+  });
+
+  candidates.insert(candidates.end(), result.begin(), result.end());
+}
+
+/// Find the files defining the classes nested into a class stored as a
+/// directory.
+void findNestedFiles(llvm::StringRef path,
+                     llvm::StringMap<std::string> &files) {
+  std::error_code errorCode;
+
+  for (llvm::sys::fs::directory_iterator it(path, errorCode), end;
+       !errorCode && it != end; it.increment(errorCode)) {
+    auto [file, name] = getClassFile(*it);
+
+    if (!file.empty()) {
+      files.try_emplace(name, file);
+    }
+  }
+}
+
+/// Get the argument of a modification with the given name, if any.
+const Argument *findArgument(const ClassModification *modification,
+                             llvm::StringRef name) {
+  if (!modification) {
+    return nullptr;
+  }
+
+  for (const Child<Argument> &argument : modification->getArguments()) {
+    if (auto element = argument->dyn_cast<ElementModification>();
+        element && element->getName().toString() == name) {
+      return argument.get();
+    }
+  }
+
+  return nullptr;
+}
+
+/// Get the nested modification of an argument, if any.
+const ClassModification *getClassModification(const Argument *argument) {
+  auto element = argument ? argument->dyn_cast<ElementModification>() : nullptr;
+
+  if (!element || !element->getModification()) {
+    return nullptr;
+  }
+
+  return element->getModification()->getClassModification();
+}
+
+/// Get the value of a string argument, which is empty if it is not present.
+std::string getStringArgument(const ClassModification *modification,
+                              llvm::StringRef name) {
+  const Argument *argument = findArgument(modification, name);
+  auto element = argument ? argument->dyn_cast<ElementModification>() : nullptr;
+
+  if (!element || !element->getModification() ||
+      !element->getModification()->getValue()) {
+    return "";
+  }
+
+  auto literal =
+      element->getModification()->getValue()->dyn_cast<StringLiteral>();
+
+  return literal ? literal->getValue().str() : "";
+}
+
+/// Get the version declared by a library, which is empty if unknown.
+std::string getLibraryVersion(const ClassDefinition &definition) {
+  return getVersionWithoutBuild(
+             getStringArgument(definition.getDescription().annotation.get(),
+                               "version"))
+      .str();
+}
 } // namespace
 
 namespace marco::import::modelica {
@@ -193,8 +348,13 @@ std::optional<std::string> ClassTree::add(const StoredDefinition &file) {
     auto child = std::make_unique<ClassNode>(classDefinition->getName().str(),
                                              target, classDefinition.get());
 
+    if (target->isRoot()) {
+      collectRequiredVersions(*classDefinition);
+    }
+
     if (ClassNode *added = target->addChild(std::move(child))) {
       added->populate();
+      userClasses.push_back(added);
     } else {
       duplicateClasses.push_back(classDefinition.get());
     }
@@ -207,7 +367,7 @@ ClassNode *ClassTree::getClassByPath(llvm::ArrayRef<llvm::StringRef> path) {
   ClassNode *node = root.get();
 
   for (llvm::StringRef part : path) {
-    node = node->getChild(part);
+    node = getChild(node, part);
 
     if (!node) {
       return nullptr;
@@ -215,6 +375,178 @@ ClassNode *ClassTree::getClassByPath(llvm::ArrayRef<llvm::StringRef> path) {
   }
 
   return node;
+}
+
+void ClassTree::setLibraries(std::vector<std::string> paths,
+                             LibraryLoader loader) {
+  libraryPaths = std::move(paths);
+  libraryLoader = std::move(loader);
+}
+
+ClassNode *ClassTree::getChild(ClassNode *classNode, llvm::StringRef name) {
+  if (ClassNode *child = classNode->getChild(name)) {
+    return child;
+  }
+
+  if (classNode->isRoot()) {
+    return loadLibrary(name);
+  }
+
+  auto it = classNode->unloadedFiles.find(name);
+
+  if (it == classNode->unloadedFiles.end()) {
+    return nullptr;
+  }
+
+  std::string file = std::move(it->second);
+  classNode->unloadedFiles.erase(it);
+  return loadClass(classNode, name, file);
+}
+
+void ClassTree::loadChildren(ClassNode *classNode) {
+  std::vector<std::string> names;
+
+  for (const auto &entry : classNode->unloadedFiles) {
+    names.push_back(entry.getKey().str());
+  }
+
+  // The order of the map is not deterministic.
+  llvm::sort(names);
+
+  for (const std::string &name : names) {
+    getChild(classNode, name);
+  }
+}
+
+ClassNode *ClassTree::loadLibrary(llvm::StringRef name) {
+  auto requirement = requiredVersions.find(name);
+  bool isRequired = requirement != requiredVersions.end();
+
+  if ((libraryPaths.empty() && !isRequired) ||
+      !searchedLibraries.insert(name).second) {
+    return nullptr;
+  }
+
+  llvm::StringRef requiredVersion =
+      isRequired ? llvm::StringRef(requirement->second.first) : "";
+
+  std::vector<LibraryCandidate> candidates;
+
+  for (const std::string &path : libraryPaths) {
+    findLibraryCandidates(path, name, candidates);
+  }
+
+  if (candidates.empty()) {
+    if (isRequired) {
+      libraryIssues.push_back(
+          {"can't find the library '" + name.str() +
+               (requiredVersion.empty() ? "" : " " + requiredVersion.str()) +
+               "' in the directories given by '--modelica-path'",
+           requirement->second.second});
+    }
+
+    return nullptr;
+  }
+
+  // Prefer the required version, and then the first library being found.
+  const LibraryCandidate *candidate = &candidates.front();
+
+  if (!requiredVersion.empty()) {
+    auto match = llvm::find_if(candidates, [&](const auto &current) {
+      return current.version == requiredVersion;
+    });
+
+    if (match != candidates.end()) {
+      candidate = &*match;
+    }
+  }
+
+  ClassNode *library = loadClass(root.get(), name, candidate->file);
+
+  if (!library) {
+    return nullptr;
+  }
+
+  // The names of the files and of the directories may not include the version.
+  std::string version = candidate->version;
+
+  if (version.empty()) {
+    version = getLibraryVersion(*library->getDefinition());
+  }
+
+  if (!requiredVersion.empty() && !version.empty() &&
+      version != requiredVersion) {
+    libraryIssues.push_back({"the version " + requiredVersion.str() +
+                                 " of the library '" + name.str() +
+                                 "' is required, but the version " + version +
+                                 " is used",
+                             requirement->second.second});
+  }
+
+  return library;
+}
+
+ClassNode *ClassTree::loadClass(ClassNode *parent, llvm::StringRef name,
+                                llvm::StringRef file) {
+  const StoredDefinition *storedDefinition = libraryLoader(file);
+
+  if (!storedDefinition) {
+    libraryErrors = true;
+    return nullptr;
+  }
+
+  for (const Child<ClassDefinition> &definition :
+       storedDefinition->getClasses()) {
+    if (definition->getName() != name) {
+      continue;
+    }
+
+    if (parent->isRoot()) {
+      collectRequiredVersions(*definition);
+    }
+
+    ClassNode *result = parent->addChild(
+        std::make_unique<ClassNode>(name.str(), parent, definition.get()));
+
+    result->library = true;
+    result->populate();
+
+    if (llvm::sys::path::filename(file) == packageFileName) {
+      findNestedFiles(llvm::sys::path::parent_path(file),
+                      result->unloadedFiles);
+    }
+
+    return result;
+  }
+
+  libraryIssues.push_back(
+      {"the class '" + name.str() + "' is not defined by its file",
+       storedDefinition->getLocation()});
+
+  return nullptr;
+}
+
+void ClassTree::collectRequiredVersions(const ClassDefinition &definition) {
+  const Argument *uses =
+      findArgument(definition.getDescription().annotation.get(), "uses");
+
+  const ClassModification *libraries = getClassModification(uses);
+
+  if (!libraries) {
+    return;
+  }
+
+  for (const Child<Argument> &argument : libraries->getArguments()) {
+    auto library = argument->dyn_cast<ElementModification>();
+
+    if (library && library->getName().parts.size() == 1) {
+      // The first requirement takes the precedence.
+      requiredVersions.try_emplace(
+          library->getName().parts[0],
+          getStringArgument(getClassModification(library), "version"),
+          library->getLocation());
+    }
+  }
 }
 
 std::optional<Element> ClassTree::lookupLocal(ClassNode *classNode,
@@ -248,7 +580,7 @@ std::optional<Element> ClassTree::lookupLocal(ClassNode *classNode,
     return std::nullopt;
   }
 
-  if (ClassNode *child = classNode->getChild(name)) {
+  if (ClassNode *child = getChild(classNode, name)) {
     Element element;
     element.kind = Element::Kind::Class;
     element.classNode = child;

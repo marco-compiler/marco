@@ -5,6 +5,8 @@
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/StringMap.h"
+#include "llvm/ADT/StringSet.h"
+#include <functional>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -22,6 +24,18 @@ enum class PredefinedClass {
   ExternalObject,
   Connections,
   Clock
+};
+
+/// How much of a class of a library is needed by the classes of the user.
+enum class ClassUsage {
+  /// The class is not needed.
+  None,
+
+  /// Only some elements of the package are needed.
+  Partial,
+
+  /// The whole class is needed.
+  Whole
 };
 
 class ClassNode;
@@ -69,6 +83,16 @@ public:
 
   PredefinedClass getPredefined() const { return predefined; }
   bool isPredefined() const { return predefined != PredefinedClass::None; }
+
+  /// Whether the class has been loaded from a library, rather than being
+  /// defined in the files given by the user.
+  bool isLibrary() const { return library; }
+
+  /// Get how much of the class is needed. The classes of the user are always
+  /// needed.
+  ClassUsage getUsage() const { return library ? usage : ClassUsage::Whole; }
+
+  void setUsage(ClassUsage newUsage) { usage = newUsage; }
 
   /// Get the names from the root to this class.
   llvm::SmallVector<llvm::StringRef> getPath() const;
@@ -120,8 +144,20 @@ private:
   std::vector<const ast::modelica::ImportClause *> imports;
   std::vector<std::string> literals;
 
+  bool library = false;
+  ClassUsage usage = ClassUsage::None;
+
+  /// The files defining the nested classes that have not been loaded yet, by
+  /// class name.
+  llvm::StringMap<std::string> unloadedFiles;
+
   friend class ClassTree;
 };
+
+/// Get the pointers to the given nodes. They remain valid also if other nodes
+/// are added by the lookups, which load the files of the libraries.
+llvm::SmallVector<ClassNode *>
+getNodes(llvm::ArrayRef<std::unique_ptr<ClassNode>> nodes);
 
 /// Class tree built from the parsed files, implementing the lookup of names.
 /// Replaceable classes are resolved to their constraining
@@ -130,7 +166,22 @@ private:
 /// resolved to their declared classes.
 class ClassTree {
 public:
+  /// Function parsing a file of a library. The AST must outlive the tree. A
+  /// null pointer is returned if the file can't be parsed.
+  using LibraryLoader =
+      std::function<const ast::modelica::StoredDefinition *(llvm::StringRef)>;
+
+  /// Issue about the libraries, to be reported to the user.
+  struct LibraryIssue {
+    std::string message;
+    SourceRange location;
+  };
+
   ClassTree();
+
+  /// Set the ordered list of directories containing the libraries, whose files
+  /// are loaded when the lookup reaches the classes they define.
+  void setLibraries(std::vector<std::string> paths, LibraryLoader loader);
 
   ClassNode *getRoot() { return root.get(); }
 
@@ -139,11 +190,42 @@ public:
   /// Returns the package that could not be found, if any.
   std::optional<std::string> add(const ast::modelica::StoredDefinition &file);
 
+  /// Get the outermost classes of the files that have been added, which
+  /// excludes the ones loaded from the libraries.
+  llvm::ArrayRef<ClassNode *> getUserClasses() const { return userClasses; }
+
   /// Get the classes of the files that have not been added, as the package
   /// containing them already has a class with the same name.
   llvm::ArrayRef<const ast::modelica::ClassDefinition *>
   getDuplicateClasses() const {
     return duplicateClasses;
+  }
+
+  /// Get a class nested into another one, loading it if it belongs to a
+  /// library.
+  ClassNode *getChild(ClassNode *classNode, llvm::StringRef name);
+
+  /// Load all the classes directly nested into a class of a library.
+  void loadChildren(ClassNode *classNode);
+
+  /// Mark a component clause of a package of a library as needed. Returns
+  /// whether it was not already marked.
+  bool addUsedClause(const ast::modelica::ComponentClause *clause) {
+    return usedClauses.insert(clause).second;
+  }
+
+  /// Get whether a component clause is needed, given the class declaring it.
+  bool isUsed(const ast::modelica::ComponentClause *clause,
+              const ClassNode *owner) const {
+    return owner->getUsage() != ClassUsage::Partial ||
+           usedClauses.contains(clause);
+  }
+
+  /// Get whether the parsing of any file of the libraries has failed.
+  bool hasLibraryErrors() const { return libraryErrors; }
+
+  llvm::ArrayRef<LibraryIssue> getLibraryIssues() const {
+    return libraryIssues;
   }
 
   /// Look up a simple name starting from the given scope.
@@ -212,8 +294,40 @@ private:
   getRedeclaredClass(const ast::modelica::ClassDefinition &definition,
                      ClassNode *classNode);
 
+  /// Get the class of a library, looking for it in the directories.
+  ClassNode *loadLibrary(llvm::StringRef name);
+
+  /// Load a class of a library from its file, which is the 'package.mo' one
+  /// for the classes stored as directories.
+  ClassNode *loadClass(ClassNode *parent, llvm::StringRef name,
+                       llvm::StringRef file);
+
+  /// Collect the versions of the libraries required by a top-level class.
+  void
+  collectRequiredVersions(const ast::modelica::ClassDefinition &definition);
+
 private:
   std::unique_ptr<ClassNode> root;
+
+  std::vector<ClassNode *> userClasses;
+
+  /// The directories containing the libraries.
+  std::vector<std::string> libraryPaths;
+
+  LibraryLoader libraryLoader;
+
+  /// The versions of the libraries required by the classes, with the locations
+  /// of the requirements.
+  llvm::StringMap<std::pair<std::string, SourceRange>> requiredVersions;
+
+  /// The names of the libraries already looked for.
+  llvm::StringSet<> searchedLibraries;
+
+  llvm::SmallVector<LibraryIssue> libraryIssues;
+  bool libraryErrors = false;
+
+  /// The needed component clauses of the packages of the libraries.
+  llvm::DenseSet<const ast::modelica::ComponentClause *> usedClauses;
 
   /// The classes of the files clashing with the ones already added.
   std::vector<const ast::modelica::ClassDefinition *> duplicateClasses;

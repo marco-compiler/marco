@@ -21,6 +21,10 @@ mlir::LogicalResult ElementLowerer::lowerElement(const Node &element,
                            classDefinition->getName().str() + "'");
     }
 
+    if (child->getUsage() == ClassUsage::None) {
+      return mlir::success();
+    }
+
     // Nested classes are lowered independently, so that their failure
     // doesn't affect the enclosing class.
     lowerClass(child);
@@ -28,6 +32,10 @@ mlir::LogicalResult ElementLowerer::lowerElement(const Node &element,
   }
 
   if (auto clause = element.dyn_cast<ComponentClause>()) {
+    if (!getClassTree().isUsed(clause, classNode)) {
+      return mlir::success();
+    }
+
     return lower(*clause, classNode);
   }
 

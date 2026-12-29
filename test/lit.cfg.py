@@ -60,6 +60,7 @@ llvm_config.use_default_substitutions()
 
 # List of directories to exclude from the testsuite.
 config.excludes = [
+    "Inputs",
     "CMakeLists.txt",
     "README.txt",
     "LICENSE.txt",
